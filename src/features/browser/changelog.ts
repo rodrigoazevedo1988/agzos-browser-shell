@@ -7,6 +7,13 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.0.7",
+    date: "2026-11-01",
+    items: [
+      'Novo: "Enviar ao Flix". Clique com o botão direito num link, num vídeo ou na página e o servidor do Flix baixa o vídeo (YouTube, X, links diretos de mp4 e m3u8) e guarda na sua biblioteca. O navegador manda junto só os cookies daquele site, então vídeos que pedem login também funcionam. Configure em Configurações › Ferramentas › Flix com o token que o bot do Flix gera no comando /token.',
+    ],
+  },
+  {
     version: "5.0.6",
     date: "2026-10-26",
     items: [
