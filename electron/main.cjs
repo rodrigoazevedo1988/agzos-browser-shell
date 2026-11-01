@@ -106,6 +106,7 @@ const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
+const flixLib = require("./flix.cjs");
 // 5.0.3: respostas de vídeo/áudio por guia (plano B do yt-dlp), alimentadas pelo onHeadersReceived.
 const ytdlpMedia = ytdlp.createMediaLog();
 const { INSPECTOR_WORLD, inspectorSource } = require("./inspector.cjs");
@@ -1101,6 +1102,30 @@ function buildPageContextMenu(contents, params) {
           }),
       },
     );
+  }
+
+  // Enviar ao Flix: página, link ou vídeo sob o cursor, com os cookies do site.
+  const flixTab = tabOfContents.get(contents.id);
+  if (flixTab) {
+    flixTargets.set(contents.id, { linkURL: params.linkURL, srcURL: params.srcURL });
+    const flixReady = flixService().status().configured;
+    const flixSend = (mode, linkUrl, srcUrl) => () =>
+      void flixService().send({ mode, contents, linkUrl, srcUrl });
+    const flixItem = (label, mode, linkUrl, srcUrl) =>
+      flixReady
+        ? { label, click: flixSend(mode, linkUrl, srcUrl) }
+        : { label: `${label} (configure em Configurações > Ferramentas)`, enabled: false };
+    const flixItems = [];
+    if (isWebUrl(params.linkURL)) {
+      flixItems.push(flixItem("Enviar link ao Flix", "link", params.linkURL, ""));
+    }
+    if (params.mediaType === "video") {
+      flixItems.push(flixItem("Enviar vídeo ao Flix", "media", "", params.srcURL ?? ""));
+    }
+    if (!flixItems.length && isWebUrl(contents.getURL())) {
+      flixItems.push(flixItem("Enviar página ao Flix", "page", "", ""));
+    }
+    if (flixItems.length) template.push({ type: "separator" }, ...flixItems);
   }
 
   if (params.mediaType === "image" && isWebUrl(params.srcURL)) {
@@ -2989,6 +3014,7 @@ function dropView(ctx, id, entry = ctx.views.get(id)) {
   const contents = entry.view.webContents;
   if (!ctx.window.isDestroyed()) ctx.window.contentView.removeChildView(entry.view);
   tabOfContents.delete(contents.id);
+  flixTargets.delete(contents.id);
   lastFormFrame.delete(contents.id);
   clearTimeout(thumbnailTimers.get(contents.id));
   thumbnailTimers.delete(contents.id);
@@ -3226,6 +3252,32 @@ function castSessionsOfTab(contentsId, tabId) {
       .sessionsOf(contentsId)
       .map(({ ownerKey: _ownerKey, ...session }) => session),
   };
+}
+
+// Enviar ao Flix (electron/flix.cjs): token cifrado no safeStorage, cookies só do site enviado.
+let flixInstance = null;
+// Último clique direito por guia (webContents.id): os comandos flix.sendLink/sendMedia leem daqui.
+const flixTargets = new Map();
+function flixService() {
+  allowTestKeyring();
+  flixInstance ??= flixLib.createFlix({
+    userDataDir: app.getPath("userData"),
+    safeStorage,
+    fetch: async (url, init) => {
+      try {
+        return await net.fetch(url, init);
+      } catch (error) {
+        if (init?.signal?.aborted) throw error;
+        return fetch(url, init);
+      }
+    },
+    getMeta: (key) => database?.getMeta(key) ?? null,
+    setMeta: (key, value) => database?.setMeta(key, value),
+    emit: (channel, payload) => broadcast(channel, payload),
+    cookiesOf: (contents) => contents.session.cookies.get({}),
+    mediaOf: (contents) => ytdlpPageMedia(contents),
+  });
+  return flixInstance;
 }
 
 // 5.0: yt-dlp (downloads de vídeo). O gerenciador de downloads nasce em startServices; aqui
@@ -5287,6 +5339,41 @@ function registerIpc() {
     }
     database?.setMeta("cloudflaredPath", file);
     return { ok: true, binary: file };
+  });
+
+  // Enviar ao Flix: o token e os cookies ficam aqui; a casca só vê estado e avisos.
+  ipcMain.handle("flix:status", (event) => (ctxOfEvent(event) ? flixService().status() : null));
+  ipcMain.handle("flix:configure", (event, payload) =>
+    ctxOfEvent(event) ? flixService().configure(payload) : { ok: false, error: "window" },
+  );
+  ipcMain.handle("flix:clear", (event) =>
+    ctxOfEvent(event) ? flixService().clear() : { ok: false, error: "window" },
+  );
+  ipcMain.handle("flix:test", (event) =>
+    ctxOfEvent(event) ? flixService().test() : { ok: false, error: "window" },
+  );
+  ipcMain.handle("flix:job", (event, payload) =>
+    ctxOfEvent(event) ? flixService().job(payload) : { ok: false, error: "window" },
+  );
+  ipcMain.handle("flix:send", async (event, payload) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx) return { ok: false, error: "window" };
+    const parsed = flixLib.parseIpcPayload("send", payload);
+    if (!parsed) return { ok: false, error: "payload", message: flixLib.errorText("payload") };
+    const entry = parsed.tabId != null ? ctx.views.get(parsed.tabId) : null;
+    const contents = entry?.view?.webContents;
+    if (!contents || contents.isDestroyed()) {
+      return { ok: false, error: "tab", message: flixLib.errorText("tab") };
+    }
+    const remembered = flixTargets.get(contents.id) ?? {};
+    const result = await flixService().send({
+      mode: parsed.mode,
+      contents,
+      linkUrl: parsed.mode === "link" ? (parsed.url ?? remembered.linkURL ?? "") : "",
+      srcUrl: parsed.mode === "media" ? (parsed.url ?? remembered.srcURL ?? "") : "",
+    });
+    if (!result.ok) return { ok: false, error: result.error, message: result.message };
+    return { ok: true };
   });
 
   // 5.0: yt-dlp: estado, instalação (SHA-256 do release), binário escolhido e início.
@@ -9562,6 +9649,7 @@ function macMenuTemplate() {
         command("Modo leitura", "page.reader", "Alt+Cmd+R"),
         command("Traduzir página", "page.translate"),
         command("Baixar vídeo com yt-dlp", "ytdlp.download"),
+        command("Enviar página ao Flix", "flix.sendPage"),
         command("Notas desta página", "notes.toggle", "Shift+Cmd+M"),
         command("Editor de texto", "editor.open"),
         command("Mira de elemento", "page.inspect", "Shift+Cmd+C"),

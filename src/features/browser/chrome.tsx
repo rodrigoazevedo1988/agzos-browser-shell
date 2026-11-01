@@ -93,6 +93,7 @@ import { PdfHelpPage } from "@/features/pdf/help";
 import { comboLabel, comboOfHotkey } from "./feature-prefs";
 import { useTranslateShell, type TranslatePanelKind } from "@/features/translate/use-translate";
 import { useCastShell, type CastPanelKind } from "@/features/cast/use-cast";
+import { useFlixShell } from "@/features/flix/use-flix";
 import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
@@ -1436,6 +1437,8 @@ export function AgzosBrowser() {
     },
     setNotice,
   });
+  // Enviar ao Flix: estado configurado e avisos do main.
+  const flix = useFlixShell({ desktop, setNotice });
   // 4.8: flags por bloco e DevTools encaixado.
   const v48 = useV48Shell({
     desktop,
@@ -1739,6 +1742,8 @@ export function AgzosBrowser() {
       togglePageTheme: (tabId) => v47.togglePageTheme(tabId),
       translatePage: (tabId) => translate.togglePage(tabId),
       openYtdlp: (tabId) => ytdlp.openTab(tabId, null),
+      sendToFlix: (tabId, mode) => flix.send(tabId, mode),
+      flixConfigured: () => flix.configured,
       openEditor: () =>
         openInternal(editorUrlOf({ session: newEditorSession() }), "Editor de texto"),
       devtools: (tabId, action) => void v48.run(tabId, action),

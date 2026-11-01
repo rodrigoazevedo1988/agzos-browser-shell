@@ -2,6 +2,7 @@ import type { DesktopV47, DownloadFileType, V47TabEvent } from "./desktop-v47";
 import type { DesktopV48 } from "./desktop-v48";
 import type { DesktopTranslate, TranslateTabEvent } from "@/features/translate/bridge";
 import type { DesktopCast } from "@/features/cast/bridge";
+import type { DesktopFlix } from "@/features/flix/bridge";
 import type { DesktopYtdlp } from "@/features/ytdlp/bridge";
 import type { DesktopEditor } from "@/features/editor/bridge";
 import type { DesktopFormFill, FormFillTabEvent } from "@/features/key/form-fill";
@@ -489,6 +490,7 @@ type DesktopExtras = DesktopV47 &
   DesktopTranslate &
   DesktopFormFill &
   DesktopYtdlp &
+  DesktopFlix &
   DesktopCast &
   DesktopEditor;
 

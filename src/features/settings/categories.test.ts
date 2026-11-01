@@ -63,6 +63,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "recurso-tema": "ferramentas/tema-pagina",
   "recurso-devtools": "ferramentas/devtools",
   "recurso-traducao": "ferramentas/traducao",
+  "recurso-flix": "ferramentas/flix",
   "preenchimento-formularios": "privacidade/preenchimento",
   "ia-chave": "ia/ia-groq",
   "terminal-shell": "terminal/terminal-basico",

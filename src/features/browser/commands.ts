@@ -56,6 +56,9 @@ export type CommandId =
   | "page.reader"
   | "page.translate"
   | "ytdlp.download"
+  | "flix.sendPage"
+  | "flix.sendLink"
+  | "flix.sendMedia"
   | "notes.toggle"
   | "ports.open"
   | "scratchpad.open"
@@ -186,6 +189,10 @@ export type CommandContext = {
     translatePage: (tabId: number) => void;
     /** 5.0: baixar o vídeo da guia com o yt-dlp (popup de qualidade). */
     openYtdlp: (tabId: number) => void;
+    /** Enviar ao Flix: a página da guia, o link ou o vídeo do último clique direito. */
+    sendToFlix: (tabId: number, mode: "page" | "link" | "media") => void;
+    /** O Flix tem endereço e token (Configurações > Ferramentas). */
+    flixConfigured: () => boolean;
     /** 5.0.3: editor de texto e código (agzos://editor), numa guia nova. */
     openEditor: () => void;
     /** 4.8: DevTools encaixado da guia (abrir/fechar, Console, seletor, modo dispositivo). */
@@ -214,6 +221,10 @@ const onDesktopPage = (ctx: CommandContext, tabId: number) => {
   const tab = tabById(ctx, tabId);
   return ctx.desktop !== null && tab !== undefined && entryOf(tab).kind === "page";
 };
+
+/** Sem Flix configurado o rótulo diz onde configurar (o comando fica desabilitado). */
+const flixLabel = (text: string) => (ctx: CommandContext) =>
+  ctx.ui.flixConfigured() ? text : `${text} (configure em Configurações)`;
 
 const selectCommands: Command[] = ([1, 2, 3, 4, 5, 6, 7, 8] as const).map((n) => ({
   id: `tab.select-${n}` as const,
@@ -840,6 +851,28 @@ export const commands: Command[] = [
     enabled: ({ desktop }) => desktop !== null,
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }, tabId) => ui.openYtdlp(tabId),
+  },
+  // Enviar ao Flix: sendLink e sendMedia usam o alvo do último clique direito na guia (main).
+  {
+    id: "flix.sendPage",
+    label: flixLabel("Enviar página ao Flix"),
+    enabled: (ctx, tabId) => onDesktopPage(ctx, tabId) && ctx.ui.flixConfigured(),
+    visible: ({ desktop }) => desktop !== null,
+    run: ({ ui }, tabId) => ui.sendToFlix(tabId, "page"),
+  },
+  {
+    id: "flix.sendLink",
+    label: flixLabel("Enviar link ao Flix"),
+    enabled: (ctx, tabId) => onDesktopPage(ctx, tabId) && ctx.ui.flixConfigured(),
+    visible: ({ desktop }) => desktop !== null,
+    run: ({ ui }, tabId) => ui.sendToFlix(tabId, "link"),
+  },
+  {
+    id: "flix.sendMedia",
+    label: flixLabel("Enviar vídeo ao Flix"),
+    enabled: (ctx, tabId) => onDesktopPage(ctx, tabId) && ctx.ui.flixConfigured(),
+    visible: ({ desktop }) => desktop !== null,
+    run: ({ ui }, tabId) => ui.sendToFlix(tabId, "media"),
   },
   {
     id: "notes.toggle",

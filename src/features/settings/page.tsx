@@ -58,6 +58,7 @@ import {
 import { FormAutofillSettings } from "./autofill-rows";
 import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
+import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
 import {
@@ -997,6 +998,14 @@ export function buildSettingsRows(
       keywords:
         "traduzir tradução idioma língua destino bilíngue glossário não traduzir tom sempre nunca cache",
       node: <TranslateSettings {...featureProps} />,
+    },
+    {
+      id: "recurso-flix",
+      category: "ferramentas",
+      group: "flix",
+      label: "Flix",
+      keywords: "flix enviar servidor token importar vídeo cookies login bot telegram",
+      node: <FlixSettings />,
     },
   );
 

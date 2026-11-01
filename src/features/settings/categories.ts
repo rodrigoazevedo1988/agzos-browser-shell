@@ -261,6 +261,7 @@ export const CATEGORIES: SettingsCategory[] = [
       "!tradu",
       "idioma",
       "glossario",
+      "!flix",
     ],
     groups: [
       {
@@ -283,6 +284,11 @@ export const CATEGORIES: SettingsCategory[] = [
         id: "traducao",
         label: "Tradução",
         keywords: ["tradu", "idioma", "lingua", "glossario", "bilingue"],
+      },
+      {
+        id: "flix",
+        label: "Flix",
+        keywords: ["flix", "enviar", "token", "servidor", "importar"],
       },
     ],
   },

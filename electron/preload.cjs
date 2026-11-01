@@ -346,6 +346,15 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
     ipcRenderer.invoke("translate:menu-target", { code, label }),
   onTranslateAction: subscribe("agzos:translate-action"),
   onPdfProgress: subscribe("agzos:pdf-progress"),
+  // Enviar ao Flix (electron/flix.cjs). O token e os cookies ficam no main.
+  flixStatus: () => ipcRenderer.invoke("flix:status"),
+  flixConfigure: (payload) => ipcRenderer.invoke("flix:configure", payload),
+  flixClear: () => ipcRenderer.invoke("flix:clear"),
+  flixTest: () => ipcRenderer.invoke("flix:test"),
+  flixSend: (payload) => ipcRenderer.invoke("flix:send", payload),
+  flixJob: (id) => ipcRenderer.invoke("flix:job", { id }),
+  onFlixNotice: subscribe("agzos:flix-notice"),
+  onFlixState: subscribe("agzos:flix-state"),
   // 5.0: yt-dlp (electron/ytdlp.cjs). O binário e os processos ficam no main.
   ytdlpStatus: () => ipcRenderer.invoke("ytdlp:status"),
   ytdlpInstall: (payload) => ipcRenderer.invoke("ytdlp:install", payload),
