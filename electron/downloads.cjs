@@ -266,6 +266,15 @@ function createDownloadManager({
           record.filename = fields.filename;
         if (Date.now() - entry.lastEmit >= PROGRESS_INTERVAL_MS) send(entry);
       },
+      /** Pausa da fila do yt-dlp (5.1): a linha sai de todas as janelas; a retomada cria outra. */
+      discard() {
+        if (closing) return;
+        entry.item = null;
+        active.delete(record.id);
+        privateRecords.delete(record.id);
+        if (database && record.id > 0) database.removeDownload(record.id);
+        emit({ ...snapshot(entry), removed: true });
+      },
       finish(state, filePath = "") {
         if (closing) return;
         record.state = state;

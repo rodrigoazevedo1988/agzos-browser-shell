@@ -352,6 +352,8 @@ export function parsePrefs(value: unknown): Prefs {
       ? [...new Set(raw["pausedHosts"].filter(isString))]
       : [],
     castOrigins: parseCastOrigins(raw["castOrigins"]),
+    passkeys:
+      raw["passkeys"] === "block" || raw["passkeys"] === "allow" ? raw["passkeys"] : "click",
     // 4.5: o vermelho padrão antigo (#D43420) vira o novo padrão (#D10A11).
     accentColor:
       isString(raw["accentColor"]) && /^#[0-9a-f]{6}$/i.test(raw["accentColor"])

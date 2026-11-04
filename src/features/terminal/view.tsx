@@ -38,6 +38,17 @@ import {
 } from "./config";
 import { AgentCanvas } from "./agent-canvas";
 import {
+  copyableText,
+  forcesSelection,
+  parseOsc52,
+  pasteLines,
+  rightClickAction,
+  sanitizePaste,
+  selectionOverrideKey,
+  shouldConfirmPaste,
+  shouldShowMouseHint,
+} from "./clipboard";
+import {
   cdCommand,
   clipboardKey,
   pasteErrorText,
@@ -112,6 +123,9 @@ export function TerminalView({
 }) {
   const [shells, setShells] = useState<TerminalShell[] | null>(null);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  // 5.1.0: colagem grande esperando confirmação (texto já normalizado).
+  const [pendingPaste, setPendingPaste] = useState<{ id: number; text: string } | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -463,6 +477,62 @@ export function TerminalView({
   const actionRef = useRef(runAction);
   actionRef.current = runAction;
 
+  /** Aviso que some sozinho (dica do mouse, cópia por OSC 52). */
+  function flashNotice(text: string, ms = 5000) {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setPasteNotice(text);
+    noticeTimer.current = setTimeout(() => setPasteNotice(null), ms);
+  }
+
+  /** Entrega o texto ao programa: `term.paste` respeita o bracketed paste (modo 2004). */
+  function deliverPaste(id: number, text: string) {
+    const term = live.current.get(id)?.term;
+    if (!term) return;
+    term.paste(text);
+    term.focus();
+  }
+
+  /** Colagem de texto: confirma antes se for grande demais (opção em Configurações). */
+  function requestPaste(id: number, raw: string) {
+    const term = live.current.get(id)?.term;
+    if (!term) return;
+    const text = sanitizePaste(raw);
+    const confirm = shouldConfirmPaste(text, {
+      enabled: settingsRef.current.clipboard.confirmPaste,
+      bracketed: term.modes.bracketedPasteMode,
+    });
+    if (confirm) setPendingPaste({ id, text });
+    else deliverPaste(id, text);
+  }
+
+  /**
+   * Ctrl+V/Ctrl+Shift+V/botão direito. Como no Windows Terminal, o texto vence quando a área
+   * de transferência tem texto e imagem; a imagem entra sozinha só se não houver texto, ou
+   * sempre com Ctrl+Alt+V (`imageFirst`).
+   */
+  async function pasteClipboard(session: Session, imageFirst = false) {
+    if (!imageFirst) {
+      const text = await desktop.clipboardRead();
+      if (text) return requestPaste(session.id, text);
+    }
+    // Imagem (print): cola o caminho do PNG salvo pelo main (na sessão SSH, o caminho na
+    // máquina remota).
+    if (session.ssh) setPasteNotice("Enviando o print para o servidor…");
+    const result = await desktop.clipboardImage(session.id);
+    setPasteNotice(null);
+    if (result && "error" in result) {
+      setPasteNotice(pasteErrorText(result.error));
+      return;
+    }
+    const pasted = result ? pastedImageText(session, result.file) : null;
+    if (pasted) deliverPaste(session.id, pasted);
+    else if (imageFirst) flashNotice("Não há imagem na área de transferência.");
+  }
+  const pasteRef = useRef(pasteClipboard);
+  pasteRef.current = pasteClipboard;
+  const flashRef = useRef(flashNotice);
+  flashRef.current = flashNotice;
+
   /** Cria o xterm da sessão quando a área dela aparece no DOM. */
   function attach(session: Session, host: HTMLDivElement | null) {
     if (!host || live.current.has(session.id)) return;
@@ -480,6 +550,9 @@ export function TerminalView({
         cursorBlink: true,
         allowProposedApi: false,
         scrollback: 5000,
+        // 5.1.0: com o mouse capturado (tmux), Shift+arrastar seleciona (Option no Mac).
+        macOptionClickForcesSelection: true,
+        rightClickSelectsWord: false,
         theme: themeOf(current),
         // Windows (ConPTY) reflui as linhas no resize sozinho.
         ...(platform === "windows" ? { windowsPty: { backend: "conpty" as const } } : {}),
@@ -497,32 +570,80 @@ export function TerminalView({
           actionRef.current(action);
           return false;
         }
-        const clip = clipboardKey(event, platform, term.hasSelection());
+        const clip = clipboardKey(event, platform, term.hasSelection(), {
+          ctrlVPaste: settingsRef.current.clipboard.ctrlV,
+        });
         if (clip === "copy") {
-          void desktop.clipboardWrite(term.getSelection());
-          term.clearSelection();
+          event.preventDefault();
+          const selected = copyableText(term.getSelection());
+          if (selected !== null) {
+            void desktop.clipboardWrite(selected);
+            term.clearSelection();
+          }
           return false;
         }
-        if (clip === "paste") {
+        if (clip === "paste" || clip === "paste-image") {
+          // preventDefault evita o evento `paste` do navegador (colaria duas vezes).
           event.preventDefault();
-          void (async () => {
-            const text = await desktop.clipboardRead();
-            if (text) return term.paste(text);
-            // Só imagem (print): cola o caminho do PNG salvo pelo main (na sessão SSH, o
-            // caminho na máquina remota).
-            if (session.ssh) setPasteNotice("Enviando o print para o servidor…");
-            const result = await desktop.clipboardImage(session.id);
-            setPasteNotice(null);
-            if (result && "error" in result) {
-              setPasteNotice(pasteErrorText(result.error));
-              return;
-            }
-            const pasted = result ? pastedImageText(session, result.file) : null;
-            if (pasted) term.paste(pasted);
-          })();
+          void pasteRef.current(session, clip === "paste-image");
           return false;
         }
         return true;
+      });
+      // OSC 52 (tmux `set-clipboard on`, vim): só escrita; o pedido de leitura (`?`) é
+      // engolido sem resposta, então nenhum programa lê o que o usuário copiou.
+      term.parser.registerOscHandler(52, (data) => {
+        if (!settingsRef.current.clipboard.osc52) return true;
+        const request = parseOsc52(data);
+        if (request.kind === "write") {
+          void desktop.clipboardWrite(request.text);
+          flashRef.current("Copiado pelo programa em execução (OSC 52).", 2500);
+        }
+        return true;
+      });
+      const mouseOn = () => term.modes.mouseTrackingMode !== "none";
+      // Dica única: o programa captura o mouse, então só Shift+arrastar seleciona.
+      host.addEventListener(
+        "mousedown",
+        (event) => {
+          if (event.button !== 0) return;
+          const clip = settingsRef.current.clipboard;
+          const show = shouldShowMouseHint({
+            mouseTracking: mouseOn(),
+            forceSelection: forcesSelection(event, isMac),
+            seen: clip.mouseHintSeen,
+          });
+          if (!show) return;
+          flashRef.current(
+            `O programa está usando o mouse. Segure ${selectionOverrideKey(isMac)} e arraste para selecionar e copiar texto.`,
+            9000,
+          );
+          onSettings({ clipboard: { ...clip, mouseHintSeen: true } });
+        },
+        true,
+      );
+      // Copiar ao selecionar (também com Shift+arrastar sobre o tmux).
+      host.addEventListener("mouseup", (event) => {
+        if (event.button !== 0 || !settingsRef.current.clipboard.copyOnSelect) return;
+        setTimeout(() => {
+          const selected = copyableText(term.getSelection());
+          if (selected !== null) void desktop.clipboardWrite(selected);
+        }, 0);
+      });
+      host.addEventListener("contextmenu", (event) => {
+        const action = rightClickAction({
+          enabled: settingsRef.current.clipboard.rightClick,
+          hasSelection: term.hasSelection(),
+          mouseTracking: mouseOn(),
+          forceSelection: forcesSelection(event, isMac),
+        });
+        if (action === "none") return;
+        event.preventDefault();
+        if (action === "copy") {
+          const selected = copyableText(term.getSelection());
+          if (selected !== null) void desktop.clipboardWrite(selected);
+          term.clearSelection();
+        } else void pasteRef.current(session, false);
       });
       term.textarea?.addEventListener("focus", () => void desktop.terminalFocus(true));
       term.textarea?.addEventListener("blur", () => void desktop.terminalFocus(false));
@@ -746,6 +867,33 @@ export function TerminalView({
               {pasteNotice}{" "}
               <button type="button" className="link-button" onClick={() => setPasteNotice(null)}>
                 Fechar
+              </button>
+            </p>
+          )}
+          {pendingPaste && (
+            <p className="terminal-message" role="alertdialog" aria-label="Confirmar colagem">
+              Colar {pendingPaste.text.length.toLocaleString("pt-BR")} caracteres em{" "}
+              {pasteLines(pendingPaste.text).toLocaleString("pt-BR")} linhas?{" "}
+              <button
+                type="button"
+                className="link-button"
+                autoFocus
+                onClick={() => {
+                  deliverPaste(pendingPaste.id, pendingPaste.text);
+                  setPendingPaste(null);
+                }}
+              >
+                Colar
+              </button>{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setPendingPaste(null);
+                  live.current.get(pendingPaste.id)?.term.focus();
+                }}
+              >
+                Cancelar
               </button>
             </p>
           )}

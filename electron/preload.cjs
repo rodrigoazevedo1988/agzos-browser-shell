@@ -69,6 +69,11 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   agzosKeySave: (entry) => ipcRenderer.invoke("agzosKey:save", entry),
   agzosKeyRemove: (id) => ipcRenderer.invoke("agzosKey:remove", { id }),
   agzosKeyUnpair: () => ipcRenderer.invoke("agzosKey:unpair"),
+  agzosKeyBioState: () => ipcRenderer.invoke("agzosKey:bioState"),
+  agzosKeyBioEnable: (masterPassword) =>
+    ipcRenderer.invoke("agzosKey:bioEnable", { masterPassword }),
+  agzosKeyBioDisable: () => ipcRenderer.invoke("agzosKey:bioDisable"),
+  agzosKeyBioUnlock: () => ipcRenderer.invoke("agzosKey:bioUnlock"),
   autofill: (id, username, password) =>
     ipcRenderer.invoke("tab:autofill", { id, username, password }),
   autofillOtp: (id, code) => ipcRenderer.invoke("tab:autofill-otp", { id, code }),
@@ -361,6 +366,21 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   ytdlpDetails: (id) => ipcRenderer.invoke("ytdlp:details", id),
   ytdlpPick: () => ipcRenderer.invoke("ytdlp:pick"),
   ytdlpStart: (payload) => ipcRenderer.invoke("ytdlp:start", payload),
+  // 5.1: fila, playlists, testador e configuração (electron/ytdlp-queue.cjs, ytdlp-tools.cjs).
+  ytdlpConfig: () => ipcRenderer.invoke("ytdlp:config"),
+  ytdlpSetConfig: (patch) => ipcRenderer.invoke("ytdlp:config-set", patch),
+  ytdlpPickDir: () => ipcRenderer.invoke("ytdlp:pick-dir"),
+  ytdlpQueueList: () => ipcRenderer.invoke("ytdlp:queue-list"),
+  ytdlpQueueAdd: (payload) => ipcRenderer.invoke("ytdlp:queue-add", payload),
+  ytdlpQueueAction: (payload) => ipcRenderer.invoke("ytdlp:queue-action", payload),
+  ytdlpQueueClear: () => ipcRenderer.invoke("ytdlp:queue-clear"),
+  ytdlpPlaylist: (payload) => ipcRenderer.invoke("ytdlp:playlist", payload),
+  ytdlpTest: (payload) => ipcRenderer.invoke("ytdlp:test", payload),
+  ytdlpTestChunk: (payload) => ipcRenderer.invoke("ytdlp:test-chunk", payload),
+  onYtdlpQueue: subscribe("agzos:ytdlp-queue"),
+  onYtdlpConfig: subscribe("agzos:ytdlp-config"),
+  onYtdlpNotify: subscribe("agzos:ytdlp-notify"),
+  onYtdlpQuick: subscribe("agzos:ytdlp-quick"),
   onYtdlpOpen: subscribe("agzos:ytdlp-open"),
   onYtdlpError: subscribe("agzos:ytdlp-error"),
   // 6.0: transmissão para Chromecast (electron/cast.cjs); a página usa window.agzosCast.

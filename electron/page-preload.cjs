@@ -531,6 +531,9 @@ function arm(doc) {
 
 /** Filhos do mesmo site sem preload próprio (about:blank) e documentos reescritos. */
 function rearm() {
+  // Guia em segundo plano: ninguém digita nela e o timer só gastaria CPU; ao voltar, a
+  // visibilitychange reavalia na hora.
+  if (document.hidden) return;
   for (const [doc, state] of watched) {
     if (!doc.defaultView) {
       watched.delete(doc);
@@ -563,7 +566,10 @@ function installLoginWatch() {
     arm(document);
     window.addEventListener("popstate", scanSoon);
     window.addEventListener("hashchange", scanSoon);
-    document.addEventListener("visibilitychange", scanSoon);
+    document.addEventListener("visibilitychange", () => {
+      rearm();
+      scanSoon();
+    });
     setInterval(rearm, 1000);
   };
   if (document.readyState === "loading") {

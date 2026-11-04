@@ -14,6 +14,26 @@ const MAX_SESSIONS = 12;
 /** Junta a saída do PTY em lotes (menos mensagens de IPC com saída rápida). */
 const FLUSH_MS = 8;
 const CWD_CHECK_MS = 400;
+/**
+ * 5.1.0: colagens grandes entram no PTY em pedaços (o ConPTY do Windows e o buffer de
+ * entrada do tty perdem bytes quando recebem megabytes de uma vez).
+ */
+const WRITE_CHUNK = 4096;
+
+/** Parte o texto em pedaços de até `size`, sem separar um par substituto (emoji). */
+function splitWrite(data, size = WRITE_CHUNK) {
+  if (data.length <= size) return [data];
+  const parts = [];
+  for (let start = 0; start < data.length;) {
+    let end = Math.min(data.length, start + size);
+    const last = data.charCodeAt(end - 1);
+    if (end < data.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    parts.push(data.slice(start, end));
+    start = end;
+  }
+  return parts;
+}
+
 /** Saída recente de cada sessão (4.1): repetida quando o terminal troca de lugar. */
 const HISTORY_LIMIT = 256 * 1024;
 
@@ -222,6 +242,38 @@ function createTerminals({
       .catch(() => {});
   }
 
+  /**
+   * Escreve no PTY na ordem. Texto pequeno vai direto; o grande vira uma fila de pedaços,
+   * um por volta do laço de eventos (e as digitações seguintes esperam na mesma fila).
+   */
+  function pumpWrite(session, data) {
+    if (!session.writeQueue && data.length <= WRITE_CHUNK) {
+      session.pty.write(data);
+      return;
+    }
+    const idle = !session.writeQueue;
+    session.writeQueue ??= [];
+    session.writeQueue.push(...splitWrite(data));
+    if (!idle) return;
+    const step = () => {
+      const part = session.writeQueue?.shift();
+      if (part === undefined || session.exited) {
+        session.writeQueue = null;
+        return;
+      }
+      try {
+        session.pty.write(part);
+      } catch {
+        session.writeQueue = null;
+        return;
+      }
+      // No Windows um respiro maior: o ConPTY é o que mais perde entrada.
+      if (process.platform === "win32") setTimeout(step, 2);
+      else setImmediate(step);
+    };
+    step();
+  }
+
   return {
     available() {
       return { ok: Boolean(ptyModule()), shells: shells().map(({ id, label }) => ({ id, label })) };
@@ -324,7 +376,7 @@ function createTerminals({
     write(owner, id, data) {
       const session = sessions.get(id);
       if (!session || session.owner !== owner || typeof data !== "string") return false;
-      session.pty.write(data);
+      pumpWrite(session, data);
       // Enter: a pasta pode ter mudado (cd); confere logo depois.
       if (data.includes("\r") && !session.cwdTimer) {
         session.cwdTimer = setTimeout(() => checkCwd(session), CWD_CHECK_MS);
@@ -426,5 +478,6 @@ module.exports = {
   cwdFromOutput,
   cwdReader,
   shellEnv,
+  splitWrite,
   terminalKeepsBrowserKey,
 };

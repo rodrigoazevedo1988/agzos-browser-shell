@@ -83,6 +83,9 @@ export type VaultController = {
   error: string | null;
   pair: (code: string) => Promise<boolean>;
   unlock: (password: string) => Promise<boolean>;
+  /** Biometria (5.1): só aparece quando o usuário ligou e o computador oferece. */
+  bio: { available: boolean; enabled: boolean };
+  unlockBio: () => Promise<boolean>;
   lock: () => void;
   unpair: () => Promise<void>;
   add: (entry: VaultEntry) => Promise<void>;
@@ -110,6 +113,7 @@ export function useVault(desktop: DesktopBridge | null): VaultController {
   const [entries, setEntries] = useState<VaultEntry[]>(() => (desktop ? [] : readWebEntries()));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bio, setBio] = useState({ available: false, enabled: false });
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
 
@@ -143,6 +147,19 @@ export function useVault(desktop: DesktopBridge | null): VaultController {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Biometria: consultada sempre que o cofre está pareado e bloqueado (sem diálogo).
+  const needsBio = state.paired && !state.unlocked;
+  useEffect(() => {
+    if (!desktop || !needsBio) return;
+    let alive = true;
+    void desktop.agzosKeyBioState().then((info) => {
+      if (alive && info.ok) setBio({ available: info.data.available, enabled: info.data.enabled });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [desktop, needsBio]);
 
   const pair = useCallback(
     async (code: string): Promise<boolean> => {
@@ -180,6 +197,24 @@ export function useVault(desktop: DesktopBridge | null): VaultController {
     },
     [desktop],
   );
+
+  const unlockBio = useCallback(async (): Promise<boolean> => {
+    if (!desktop) return true;
+    setError(null);
+    setLoading(true);
+    const res = await desktop.agzosKeyBioUnlock();
+    if (fail(res)) {
+      setLoading(false);
+      // Senha mestra trocada: o main apagou a biometria e o painel volta à senha digitada.
+      if (res.error === "bio_stale") setBio((prev) => ({ ...prev, enabled: false }));
+      return false;
+    }
+    const list = await desktop.agzosKeyList();
+    setLoading(false);
+    if (list.ok) setEntries(list.data.entries);
+    setState((prev) => ({ ...prev, unlocked: true }));
+    return true;
+  }, [desktop]);
 
   const lock = useCallback(() => {
     if (desktop) void desktop.agzosKeyLock();
@@ -234,6 +269,8 @@ export function useVault(desktop: DesktopBridge | null): VaultController {
     error,
     pair,
     unlock,
+    bio,
+    unlockBio,
     lock,
     unpair,
     add,

@@ -56,23 +56,47 @@ export function terminalKeepsBrowserKey(
   return BROWSER_COMBOS.has(combo);
 }
 
-/** Copiar/colar no terminal: Ctrl+Shift+C/V (e ⌘C/⌘V no Mac; Ctrl+V no Windows). */
+/**
+ * Copiar/colar no terminal (5.1.0, como o Windows Terminal): Ctrl+Shift+C/V, Ctrl+Insert e
+ * Shift+Insert (⌘C/⌘V no Mac), Ctrl+C só com seleção (sem ela é o ^C do shell) e Ctrl+V.
+ * Ctrl+V cola em todo sistema menos o Mac (`ctrlVPaste`, ligado por padrão na view): quem
+ * usa o ^V do vim/readline (inserir literal) desliga a opção. Ctrl+Alt+V (⌘⌥V no Mac) cola
+ * a imagem da área de transferência mesmo quando ela também tem texto.
+ */
 export function clipboardKey(
-  event: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean },
+  event: {
+    key: string;
+    code?: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+  },
   platform: "mac" | "windows" | "linux",
   hasSelection: boolean,
-): "copy" | "paste" | null {
+  { ctrlVPaste = platform === "windows" }: { ctrlVPaste?: boolean } = {},
+): "copy" | "paste" | "paste-image" | null {
   const key = event.key.toLowerCase();
-  if (event.altKey) return null;
   if (platform === "mac") {
     if (!event.metaKey || event.ctrlKey) return null;
+    // Com o Option o `key` vira "√": vale a tecla física.
+    if (event.altKey) return event.code === "KeyV" && !event.shiftKey ? "paste-image" : null;
     return key === "c" ? "copy" : key === "v" ? "paste" : null;
   }
-  if (!event.ctrlKey || event.metaKey) return null;
+  if (event.metaKey) return null;
+  if (event.ctrlKey && event.altKey && !event.shiftKey)
+    return key === "v" || event.code === "KeyV" ? "paste-image" : null;
+  if (event.altKey) return null;
+  if (key === "insert") {
+    if (event.ctrlKey && !event.shiftKey) return hasSelection ? "copy" : null;
+    if (event.shiftKey && !event.ctrlKey) return "paste";
+    return null;
+  }
+  if (!event.ctrlKey) return null;
   if (event.shiftKey) return key === "c" ? "copy" : key === "v" ? "paste" : null;
   // Como no Windows Terminal: Ctrl+C com seleção copia (sem seleção é o ^C do shell).
   if (key === "c" && hasSelection) return "copy";
-  if (key === "v" && platform === "windows") return "paste";
+  if (key === "v" && ctrlVPaste) return "paste";
   return null;
 }
 

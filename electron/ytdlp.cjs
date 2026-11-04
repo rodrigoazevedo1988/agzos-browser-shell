@@ -14,6 +14,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { StringDecoder } = require("node:string_decoder");
 const { registrableDomain } = require("./page-theme.cjs");
+const tools = require("./ytdlp-tools.cjs");
 
 const RELEASE_BASE = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 const RELEASE_API = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
@@ -23,8 +24,13 @@ const MAX_URL_LENGTH = 2048;
 const MAX_JOBS = 4;
 const MAX_ATTEMPTS = 4;
 const LOG_LINES = 80;
+// 5.1: consultas e testes do painel (playlist, testar link, testar trecho).
+const PROBE_LOG_LINES = 200;
+const MAX_PROBE_BYTES = 24 * 1024 * 1024;
+const MAX_PROBES = 3;
 const REPORTS_KEPT = 20;
 const PROGRESS_TAG = "AGZOSYTDLP";
+const PROGRESS_TEMPLATE = `download:${PROGRESS_TAG}|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECK_INTERVAL_MS = DAY_MS;
 const STALE_DAYS = 60;
@@ -223,6 +229,7 @@ function buildArgs({
   referer = null,
   userAgent = null,
   impersonate = false,
+  resume = false,
 }) {
   const formatArgs = format ?? formatArgsOf(quality, Boolean(ffmpeg));
   if (!formatArgs || typeof url !== "string" || !outDir) return null;
@@ -234,13 +241,15 @@ function buildArgs({
     "--newline",
     "--no-colors",
     "--progress-template",
-    `download:${PROGRESS_TAG}|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s`,
+    PROGRESS_TEMPLATE,
     ...formatArgs,
     "--trim-filenames",
     "180",
     "-o",
     template,
   ];
+  // 5.1: retomada da fila: continua o .part que a pausa deixou na pasta.
+  if (resume) args.push("--continue");
   if (ffmpeg) args.push("--ffmpeg-location", ffmpeg);
   // Runtime de JS para os desafios do YouTube: o deno do sistema e/ou o próprio Electron como
   // node (ELECTRON_RUN_AS_NODE no ambiente, só depois da prova de que funciona).
@@ -854,6 +863,8 @@ function createYtdlpService({
   const reports = new Map();
   const versions = new Map();
   const impersonation = new Map();
+  // 5.1: consultas e testes em andamento (playlist, testar link, testar trecho).
+  const probes = new Set();
   let installing = false;
   let service = null;
   // Runtime de JS: começa como o Electron; `probeRuntime` confirma (ou tira) depois.
@@ -933,6 +944,152 @@ function createYtdlpService({
         }
       }
     }
+  }
+
+  /**
+   * Roda o yt-dlp só para consultar ou testar (sem entrar na lista de downloads). Devolve o
+   * stdout (limitado), as linhas já sem segredos e como terminou. `limitBytes` mata o processo
+   * quando o progresso passa do teto (teste de trecho sem ffmpeg).
+   */
+  function runProbe(binary, args, { timeoutMs, withLines = false, limitBytes = 0, node = null }) {
+    return new Promise((resolve) => {
+      const result = {
+        code: null,
+        stdout: "",
+        lines: [],
+        timedOut: false,
+        limited: false,
+        spawnFailed: false,
+        truncated: false,
+        bytes: 0,
+      };
+      let child;
+      try {
+        child = spawn(binary, args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          detached: platform !== "win32",
+          env: utf8Env(node ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        });
+      } catch {
+        result.spawnFailed = true;
+        resolve(result);
+        return;
+      }
+      let settled = false;
+      let timer = null;
+      const handle = { kill: () => killTree(child) };
+      const out = { decoder: new StringDecoder("utf8"), buffer: "" };
+      const err = { decoder: new StringDecoder("utf8"), buffer: "" };
+      const noteLine = (line) => {
+        const progress = parseProgressLine(line);
+        if (progress) {
+          if (progress.downloaded !== null)
+            result.bytes = Math.max(result.bytes, progress.downloaded);
+          if (limitBytes && result.bytes >= limitBytes && !result.limited) {
+            result.limited = true;
+            handle.kill();
+          }
+          return;
+        }
+        if (!line.trim()) return;
+        result.lines.push(redactLine(line));
+        if (result.lines.length > PROBE_LOG_LINES) result.lines.shift();
+      };
+      const feed = (stream, chunk, keepStdout) => {
+        const text = stream.decoder.write(chunk);
+        if (keepStdout) {
+          if (result.stdout.length + text.length > MAX_PROBE_BYTES) result.truncated = true;
+          else result.stdout += text;
+          if (!withLines) return;
+        }
+        stream.buffer += text;
+        const lines = stream.buffer.split(/\r\n|\n|\r/);
+        stream.buffer = lines.pop() ?? "";
+        for (const line of lines) noteLine(line);
+      };
+      const end = (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        probes.delete(handle);
+        for (const stream of [out, err]) {
+          stream.buffer += stream.decoder.end();
+          if (stream.buffer && (stream === err || withLines)) noteLine(stream.buffer);
+        }
+        result.code = code;
+        resolve(result);
+      };
+      child.stdout?.on("data", (chunk) => feed(out, chunk, true));
+      child.stderr?.on("data", (chunk) => feed(err, chunk, false));
+      child.on("error", () => {
+        result.spawnFailed = true;
+        end(-1);
+      });
+      child.on("close", (code) => end(code));
+      timer = setTimeout(() => {
+        result.timedOut = true;
+        handle.kill();
+      }, timeoutMs);
+      probes.add(handle);
+    });
+  }
+
+  /** Pedido da casca (consulta ou teste) → binário, opções validadas e cookies; ou { error }. */
+  async function labContext(raw, owner, tabId) {
+    if (!enabled()) return { error: "off" };
+    const clean = cleanUrl(raw?.url);
+    if (!clean) return { error: "url" };
+    const binary = binaryPath();
+    if (!binary) return { error: "missing" };
+    if (probes.size >= MAX_PROBES) return { error: "busy" };
+    const lab = tools.cleanLabOptions(raw, { cleanUrl, cleanHeader: cleanHeaderValue });
+    if (lab.badReferer) return { error: "referer" };
+    if (lab.badUserAgent) return { error: "user-agent" };
+    const cookieDir = lab.cookies ? await writeCookies(clean, owner, tabId) : null;
+    return {
+      clean,
+      binary,
+      lab,
+      cookieDir,
+      common: {
+        jsRuntime: nodeRuntime,
+        deno: Boolean(denoPath()),
+        cookies: cookieDir ? path.join(cookieDir, "cookies.txt") : null,
+        referer: lab.referer,
+        userAgent: lab.userAgent,
+      },
+    };
+  }
+
+  /** Erro de uma consulta que falhou: categoria, texto do usuário e a linha do yt-dlp. */
+  function probeFailure(run, host) {
+    const errors = run.lines.filter((line) => /^(ERROR|WARNING):/.test(line));
+    const detail = (errors.find((line) => line.startsWith("ERROR:")) ?? errors[0] ?? "").slice(
+      0,
+      300,
+    );
+    const text = errors.join("\n");
+    const kind = run.spawnFailed
+      ? "spawn"
+      : run.timedOut
+        ? "timeout"
+        : tools.errorKindOf(text, (message) => classifyError(message, host));
+    return {
+      ok: false,
+      error: kind,
+      errorKind: kind,
+      message:
+        kind === "spawn"
+          ? "Não foi possível abrir o yt-dlp."
+          : kind === "timeout"
+            ? "O yt-dlp demorou demais para responder."
+            : friendlyError(detail.replace(/^ERROR:\s*/, "")) || tools.errorKindText(kind),
+      hint: tools.errorKindText(kind),
+      detail,
+      log: run.lines,
+      needsCookies: ["login", "bot", "private"].includes(kind),
+    };
   }
 
   function killTree(child) {
@@ -1024,6 +1181,7 @@ function createYtdlpService({
       referer: opts.referer,
       userAgent: opts.userAgent,
       impersonate,
+      resume: job.resume && !job.applied.length,
     });
   }
 
@@ -1066,21 +1224,30 @@ function createYtdlpService({
     dropCookies(job.cookieDir);
     job.cookieDir = null;
     const finished = state === "completed";
-    if (!finished) removePartials(job);
+    // Pausa (5.1): o .part fica na pasta para a retomada; a linha do gerenciador sai e volta
+    // com a retomada (a fila é quem mostra o item pausado).
+    if (!finished && state !== "paused") removePartials(job);
     remember(job, state);
+    if (state === "paused") {
+      job.handle.discard?.();
+      job.onEnd?.({ state: "paused", path: "", message: "" });
+      return;
+    }
     if (state === "cancelled") {
       job.handle.finish("cancelled");
+      job.onEnd?.({ state: "cancelled", path: "", message: "" });
       return;
     }
     if (finished) {
       job.handle.finish("completed", job.lastPath);
+      job.onEnd?.({ state: "completed", path: job.lastPath, message: "" });
       return;
     }
     job.handle.finish("interrupted");
-    emit("agzos:ytdlp-error", {
-      id: job.id,
-      message: friendlyError(job.error) || "O yt-dlp não conseguiu baixar este link.",
-    });
+    const message = friendlyError(job.error) || "O yt-dlp não conseguiu baixar este link.";
+    // Quem dono do job pela fila avisa por ela (um aviso só); o resto segue como sempre.
+    if (job.onEnd) job.onEnd({ state: "interrupted", path: "", message: job.error || message });
+    else emit("agzos:ytdlp-error", { id: job.id, message });
   }
 
   function resetAttempt(job) {
@@ -1096,6 +1263,12 @@ function createYtdlpService({
     if (progress) {
       const sum = job.progress.feed(progress);
       job.handle.update({ receivedBytes: sum.received, totalBytes: sum.total });
+      job.onProgress?.({
+        received: sum.received,
+        total: sum.total,
+        speed: progress.speed,
+        eta: progress.eta,
+      });
       return;
     }
     const kept = redactLine(line);
@@ -1162,7 +1335,7 @@ function createYtdlpService({
       error: firstError ? firstError.slice(0, 300) : "",
     });
     if (job.killed) {
-      settle(job, "cancelled");
+      settle(job, killedState(job));
       return;
     }
     if (code === 0 && job.lastPath && fsImpl.existsSync(job.lastPath)) {
@@ -1191,7 +1364,7 @@ function createYtdlpService({
     if (next.id === "media") {
       const picked = await pickMedia(job).catch(() => null);
       if (job.killed) {
-        settle(job, "cancelled");
+        settle(job, killedState(job));
         return;
       }
       if (!picked) {
@@ -1221,7 +1394,7 @@ function createYtdlpService({
       args = null;
     }
     if (job.killed) {
-      settle(job, "cancelled");
+      settle(job, killedState(job));
       return;
     }
     if (!args) {
@@ -1259,6 +1432,8 @@ function createYtdlpService({
       void finishAttempt(job, attempt, child, out, err, code);
     });
   }
+
+  const killedState = (job) => (job.pausing ? "paused" : "cancelled");
 
   /** Para o download: mata o processo; a cadeia para e o "close" marca como cancelado. */
   function stop(job) {
@@ -1369,6 +1544,12 @@ function createYtdlpService({
       private: isPrivate = false,
       tabId = null,
       owner = null,
+      outDir: customDir = null,
+      resume = false,
+      noCookies = false,
+      title = "",
+      onProgress = null,
+      onEnd = null,
     } = {}) {
       if (!enabled()) return { ok: false, error: "off" };
       const clean = cleanUrl(url);
@@ -1383,7 +1564,9 @@ function createYtdlpService({
         filename: ytdlpFileName(quality),
         mime: ytdlpMime(quality),
       });
-      const outDir = route.dir;
+      // 5.1: pasta escolhida pelo usuário (diálogo) vale mais que a regra por tipo.
+      const outDir =
+        typeof customDir === "string" && path.isAbsolute(customDir) ? customDir : route.dir;
       if (!outDir) return { ok: false, error: "dir" };
       try {
         fsImpl.mkdirSync(outDir, { recursive: true });
@@ -1393,7 +1576,7 @@ function createYtdlpService({
       // Antes do download: o binário gerenciado se atualiza no máximo uma vez por dia.
       await refreshManaged(binary).catch(() => {});
       const agent = tabAgentFor(owner, tabId) ?? {};
-      const cookieDir = await writeCookies(clean, owner, tabId);
+      const cookieDir = noCookies ? null : await writeCookies(clean, owner, tabId);
       const job = {
         id: 0,
         child: null,
@@ -1423,6 +1606,10 @@ function createYtdlpService({
         killed: false,
         done: false,
         spawnFailed: false,
+        pausing: false,
+        resume: Boolean(resume),
+        onProgress: typeof onProgress === "function" ? onProgress : null,
+        onEnd: typeof onEnd === "function" ? onEnd : null,
         cookieDir,
         cookiesOn: Boolean(cookieDir),
         version: await versionOf(binary),
@@ -1440,7 +1627,9 @@ function createYtdlpService({
       const host = job.host || "site";
       job.handle = downloads.startExternal({
         url: clean,
-        filename: `${quality.startsWith("audio") ? "Áudio" : "Vídeo"} de ${host}`,
+        filename:
+          (typeof title === "string" && title.trim().slice(0, 200)) ||
+          `${quality.startsWith("audio") ? "Áudio" : "Vídeo"} de ${host}`,
         mime: ytdlpMime(quality),
         tags: route.tags,
         source: "ytdlp",
@@ -1451,6 +1640,119 @@ function createYtdlpService({
       jobs.set(job.id, job);
       attach(job, child);
       return { ok: true, id: job.id };
+    },
+
+    /**
+     * Lê uma página de uma playlist (--flat-playlist -J) sem baixar nada. `from` é o primeiro
+     * item (base 1) e `count` o tamanho da página; a casca pede a próxima até o teto.
+     */
+    async playlist(raw = {}, { owner = null, tabId = null } = {}) {
+      const ctx = await labContext(raw, owner, tabId);
+      if (ctx.error) return { ok: false, error: ctx.error };
+      try {
+        const from = Math.max(1, Math.round(Number(raw.from) || 1));
+        const count = Math.round(Number(raw.count) || tools.PLAYLIST_PAGE);
+        const args = tools.buildPlaylistArgs({ url: ctx.clean, from, count, ...ctx.common });
+        const run = await runProbe(ctx.binary, args, {
+          timeoutMs: tools.INFO_TIMEOUT_MS * 2,
+          node: nodeRuntime,
+        });
+        const parsed = run.code === 0 ? tools.parsePlaylistJson(run.stdout, { from }) : null;
+        if (!parsed) return probeFailure(run, hostOfUrl(ctx.clean));
+        return { ok: true, url: ctx.clean, from, ...parsed, hint: tools.playlistHintOf(ctx.clean) };
+      } finally {
+        dropCookies(ctx.cookieDir);
+      }
+    },
+
+    /** Testar link: --simulate -J. Extrator, título, formatos, DRM, cookies e erro classificado. */
+    async test(raw = {}, { owner = null, tabId = null } = {}) {
+      const ctx = await labContext(raw, owner, tabId);
+      if (ctx.error) return { ok: false, error: ctx.error };
+      const startedAt = now();
+      try {
+        const args = tools.buildInfoArgs({ url: ctx.clean, ...ctx.common });
+        const run = await runProbe(ctx.binary, args, {
+          timeoutMs: tools.INFO_TIMEOUT_MS,
+          node: nodeRuntime,
+        });
+        const info = run.code === 0 ? tools.parseInfoJson(run.stdout) : null;
+        const ms = now() - startedAt;
+        const withCookies = Boolean(ctx.cookieDir);
+        if (!info) return { ...probeFailure(run, hostOfUrl(ctx.clean)), ms, withCookies };
+        return {
+          ok: true,
+          ms,
+          info,
+          withCookies,
+          // Idade mínima no vídeo: sem login o site costuma recusar.
+          needsCookies: info.ageLimit >= 18 && !withCookies,
+          drm: info.drm,
+          errorKind: info.drm ? "drm" : null,
+          hint: info.drm ? tools.errorKindText("drm") : "",
+          log: run.lines,
+          truncated: run.truncated,
+        };
+      } finally {
+        dropCookies(ctx.cookieDir);
+      }
+    },
+
+    /**
+     * Testar trecho: baixa só os primeiros segundos (com ffmpeg) ou o primeiro bloco (sem) numa
+     * pasta temporária, mede a velocidade e apaga tudo.
+     */
+    async testChunk(raw = {}, { owner = null, tabId = null } = {}) {
+      const ctx = await labContext(raw, owner, tabId);
+      if (ctx.error) return { ok: false, error: ctx.error };
+      let dir = null;
+      try {
+        dir = fsImpl.mkdtempSync(path.join(tempDir(), "agzos-ytdlp-trecho-"));
+        const built = tools.buildChunkArgs({
+          url: ctx.clean,
+          outDir: dir,
+          ffmpeg: ffmpegPath(),
+          progressTemplate: PROGRESS_TEMPLATE,
+          ...ctx.common,
+        });
+        const startedAt = now();
+        const run = await runProbe(ctx.binary, built.args, {
+          timeoutMs: built.plan.timeoutMs,
+          withLines: true,
+          limitBytes: built.plan.limitBytes,
+          node: nodeRuntime,
+        });
+        const ms = now() - startedAt;
+        let bytes = 0;
+        try {
+          for (const name of fsImpl.readdirSync(dir))
+            bytes += fsImpl.statSync(path.join(dir, name)).size;
+        } catch {
+          bytes = 0;
+        }
+        bytes = Math.max(bytes, run.bytes);
+        const base = {
+          mode: built.plan.mode,
+          ms,
+          bytes,
+          speed: tools.averageSpeed(bytes, ms),
+          withCookies: Boolean(ctx.cookieDir),
+          log: run.lines,
+        };
+        if (bytes > 0 && (run.code === 0 || run.limited)) return { ok: true, ...base };
+        return { ...probeFailure(run, hostOfUrl(ctx.clean)), ...base };
+      } catch {
+        return { ok: false, error: "dir", message: "Não foi possível criar a pasta temporária." };
+      } finally {
+        if (dir) {
+          try {
+            fsImpl.rmSync(dir, { recursive: true, force: true });
+          } catch {
+            // Pasta temporária: o sistema limpa depois.
+          }
+        }
+        dropCookies(ctx.cookieDir);
+      }
     },
 
     /** Diagnóstico copiável de um download do yt-dlp (null se não há mais). */
@@ -1464,9 +1766,35 @@ function createYtdlpService({
       return job ? stop(job) : false;
     },
 
-    /** Saída do app: mata todos os processos. */
+    /**
+     * Pausa um download da fila: mata o processo e mantém o .part (a retomada usa --continue).
+     */
+    pause(id) {
+      const job = jobs.get(id);
+      if (!job || job.done) return false;
+      job.pausing = true;
+      return stop(job);
+    },
+
+    /**
+     * Antes do downloads.cancelAll() na saída: os downloads da fila saem da lista do
+     * gerenciador e ficam marcados como pausa (a fila grava e restaura como "pausado").
+     */
+    prepareQuit() {
+      for (const job of jobs.values()) {
+        if (!job.onEnd) continue;
+        job.pausing = true;
+        job.handle?.discard?.();
+      }
+    },
+
+    /** Saída do app: mata todos os processos (os da fila ficam pausados, com o .part). */
     stopAll() {
-      for (const job of [...jobs.values()]) stop(job);
+      for (const job of [...jobs.values()]) {
+        if (job.onEnd) job.pausing = true;
+        stop(job);
+      }
+      for (const probe of [...probes]) probe.kill();
     },
 
     /** Só para os testes e o diagnóstico. */
@@ -1478,7 +1806,18 @@ function createYtdlpService({
 }
 
 /** Registra os canais `ytdlp:*` (só a casca, por janela). */
-function registerYtdlpIpc(ipcMain, service, { ctxOf = () => null, pick = async () => null } = {}) {
+function registerYtdlpIpc(
+  ipcMain,
+  service,
+  {
+    ctxOf = () => null,
+    pick = async () => null,
+    queue = null,
+    config = null,
+    pickDir = async () => null,
+    reveal = () => {},
+  } = {},
+) {
   ipcMain.handle("ytdlp:status", (event) => (ctxOf(event) ? service.status() : null));
   ipcMain.handle("ytdlp:install", (event, payload) =>
     ctxOf(event) ? service.install({ prefer: Boolean(payload?.prefer) }) : { ok: false },
@@ -1500,11 +1839,111 @@ function registerYtdlpIpc(ipcMain, service, { ctxOf = () => null, pick = async (
       tabId: Number.isSafeInteger(payload.tabId) ? payload.tabId : null,
     });
   });
+
+  // 5.1: playlists, testador e fila. Só a casca (ctxOf) fala com estes canais.
+  const tabOf = (payload) => (Number.isSafeInteger(payload?.tabId) ? payload.tabId : null);
+  ipcMain.handle("ytdlp:playlist", (event, payload = {}) => {
+    const owner = ctxOf(event);
+    if (!owner) return { ok: false, error: "window" };
+    // Página e teto vêm da configuração: a casca não pede mais do que ela permite.
+    const cfg = config?.get() ?? tools.parseYtdlpConfig(null);
+    const from = Math.max(1, Math.round(Number(payload.from) || 1));
+    const count = Math.min(
+      Math.round(Number(payload.count) || cfg.playlistPage),
+      cfg.playlistPage,
+      cfg.playlistCap - from + 1,
+    );
+    if (count < 1) return { ok: false, error: "cap" };
+    return service.playlist(
+      { url: payload.url, from, count, cookies: payload.cookies !== false },
+      { owner, tabId: tabOf(payload) },
+    );
+  });
+  ipcMain.handle("ytdlp:test", (event, payload = {}) => {
+    const owner = ctxOf(event);
+    if (!owner) return { ok: false, error: "window" };
+    return service.test(payload, { owner, tabId: tabOf(payload) });
+  });
+  ipcMain.handle("ytdlp:test-chunk", (event, payload = {}) => {
+    const owner = ctxOf(event);
+    if (!owner) return { ok: false, error: "window" };
+    return service.testChunk(payload, { owner, tabId: tabOf(payload) });
+  });
+
+  if (!queue || !config) return;
+  ipcMain.handle("ytdlp:config", (event) => (ctxOf(event) ? config.get() : null));
+  ipcMain.handle("ytdlp:config-set", (event, patch) => {
+    if (!ctxOf(event)) return null;
+    const next = config.set(patch);
+    void queue.pump();
+    return next;
+  });
+  ipcMain.handle("ytdlp:pick-dir", async (event) => {
+    if (!ctxOf(event)) return { ok: false };
+    const dir = await pickDir(event);
+    if (!dir) return { ok: false, canceled: true };
+    return { ok: true, config: config.set({ dir }) };
+  });
+  ipcMain.handle("ytdlp:queue-list", (event) => (ctxOf(event) ? queue.list() : []));
+  ipcMain.handle("ytdlp:queue-add", (event, payload = {}) => {
+    const owner = ctxOf(event);
+    if (!owner) return { ok: false, error: "window" };
+    const entries = (Array.isArray(payload.entries) ? payload.entries : [])
+      .slice(0, 500)
+      .map((entry) => ({ url: entry?.url, title: entry?.title }));
+    return queue.add({
+      entries,
+      quality: payload.quality ?? config.get().quality,
+      owner,
+      tabId: tabOf(payload),
+      private: Boolean(payload.private),
+      now: payload.now === true,
+      group: typeof payload.group === "string" ? payload.group : "",
+      outDir: config.get().dir,
+      priority: payload.priority === 1 ? 1 : 0,
+      noCookies: payload.noCookies === true,
+    });
+  });
+  ipcMain.handle("ytdlp:queue-action", (event, payload = {}) => {
+    if (!ctxOf(event) || typeof payload.id !== "string") return { ok: false };
+    const { id } = payload;
+    switch (payload.action) {
+      case "pause":
+        return { ok: queue.pause(id) };
+      case "resume":
+        return { ok: queue.resume(id) };
+      case "cancel":
+        return { ok: queue.cancel(id) };
+      case "remove":
+        return { ok: queue.remove(id) };
+      case "retry":
+        return { ok: queue.retry(id, { quality: payload.quality }) };
+      case "up":
+      case "down":
+      case "top":
+        return { ok: queue.move(id, payload.action) };
+      case "priority":
+        return { ok: queue.setPriority(id, payload.priority) };
+      case "show": {
+        const where = queue.locationOf(id);
+        if (!where) return { ok: false };
+        reveal(where.path || where.dir || "", Boolean(where.path));
+        return { ok: true };
+      }
+      default:
+        return { ok: false };
+    }
+  });
+  ipcMain.handle("ytdlp:queue-clear", (event) =>
+    ctxOf(event) ? { ok: true, count: queue.clearFinished() } : { ok: false },
+  );
 }
 
 module.exports = {
   KNOWN_HOSTS,
   QUALITY_KEYS,
+  PROGRESS_TEMPLATE,
+  tools,
   PROGRESS_TAG,
   MAX_JOBS,
   MAX_ATTEMPTS,
@@ -1517,6 +1956,7 @@ module.exports = {
   buildArgs,
   checksumOf,
   classifyError,
+  cleanHeaderValue,
   cleanUrl,
   cookieDomainsOf,
   createMediaLog,

@@ -61,6 +61,8 @@ const {
 } = require("./permissions.cjs");
 const { fetchSuggestions } = require("./suggest.cjs");
 const { createAgzosKey } = require("./agzos-key.cjs");
+const passkeyGuard = require("./passkey-guard.cjs");
+const { createKeyBiometrics } = require("./key-biometrics.cjs");
 const formIntel = require("./form-intel.cjs");
 const { createAutofillStore } = require("./autofill-store.cjs");
 const { createUpdater, compareVersions, DEFAULT_FEED, MAC_CERT_SHA1 } = require("./updater.cjs");
@@ -106,6 +108,7 @@ const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
+const ytdlpQueueModule = require("./ytdlp-queue.cjs");
 const flixLib = require("./flix.cjs");
 // 5.0.3: respostas de vídeo/áudio por guia (plano B do yt-dlp), alimentadas pelo onHeadersReceived.
 const ytdlpMedia = ytdlp.createMediaLog();
@@ -561,7 +564,7 @@ app.on("session-created", (ses) => {
 // "navegador não seguro" do Google recusa o login quando window.chrome vem sem
 // app/csi/loadTimes (como no Electron) e quando Notification.permission nasce
 // "granted"; aqui ficam iguais ao Chromium/Chrome. As funções se apresentam como nativas.
-function chromePageShim() {
+function chromePageShim(passkeyMode, passkeyDecision) {
   const native = new WeakSet();
   const originalToString = Function.prototype.toString;
   const toString = function toString() {
@@ -628,9 +631,97 @@ function chromePageShim() {
       configurable: true,
     });
   }
+
+  // 5.1: guarda de passkeys. O Windows abre o Windows Hello / "chave de segurança" quando
+  // a página chama WebAuthn, até sem clique (preenchimento condicional). A decisão vem de
+  // passkeyDecision (electron/passkey-guard.cjs); credenciais que não são publicKey
+  // (senha, federado) passam intactas, então o login com senha do Google segue igual.
+  if (passkeyMode !== "allow" && typeof passkeyDecision === "function") {
+    const denied = () =>
+      new DOMException("The operation either timed out or was not allowed.", "NotAllowedError");
+    const guardMethod = (target, method, kind) => {
+      const original = target?.[method];
+      if (typeof original !== "function") return;
+      Object.defineProperty(target, method, {
+        value: nativeFn(method, function () {
+          const options = arguments[0];
+          if (!options || typeof options !== "object" || !options.publicKey) {
+            return original.apply(this, arguments);
+          }
+          const verdict = passkeyDecision(passkeyMode, {
+            kind,
+            conditional: options.mediation === "conditional",
+            userActive: !!navigator.userActivation?.isActive,
+          });
+          return verdict === "pass" ? original.apply(this, arguments) : Promise.reject(denied());
+        }),
+        configurable: true,
+        writable: true,
+        enumerable: true,
+      });
+    };
+    if (typeof CredentialsContainer !== "undefined") {
+      guardMethod(CredentialsContainer.prototype, "get", "get");
+      guardMethod(CredentialsContainer.prototype, "create", "create");
+    }
+    if (typeof PublicKeyCredential !== "undefined") {
+      const guardProbe = (method, kind) => {
+        const original = PublicKeyCredential[method];
+        if (typeof original !== "function") return;
+        Object.defineProperty(PublicKeyCredential, method, {
+          value: nativeFn(method, function () {
+            return passkeyDecision(passkeyMode, { kind }) === "false"
+              ? Promise.resolve(false)
+              : original.apply(this, arguments);
+          }),
+          configurable: true,
+          writable: true,
+          enumerable: true,
+        });
+      };
+      guardProbe("isConditionalMediationAvailable", "conditional-probe");
+      guardProbe("isUserVerifyingPlatformAuthenticatorAvailable", "uvpaa");
+    }
+  }
 }
 
-const PAGE_SHIM_SOURCE = `(${chromePageShim.toString()})();`;
+/** Fonte do shim para o modo de passkeys atual (a decisão vai junto, autocontida). */
+function pageShimSource() {
+  return `(${chromePageShim.toString()})(${JSON.stringify(passkeyMode)}, ${passkeyGuard.passkeyDecision.toString()});`;
+}
+
+// Passkeys (5.1): modo atual e id do script registrado em cada webContents, para
+// trocá-lo quando a preferência muda.
+let passkeyMode = "click";
+const pageShimIds = new WeakMap();
+
+function registerPageShim(contents) {
+  contents.debugger
+    .sendCommand("Page.addScriptToEvaluateOnNewDocument", {
+      source: pageShimSource(),
+      runImmediately: true,
+    })
+    .then(({ identifier }) => pageShimIds.set(contents, identifier))
+    .catch(() => {});
+}
+
+/** Preferência `passkeys` mudou: o shim das guias abertas é trocado (vale nas próximas cargas). */
+function setPasskeyMode(value) {
+  const next = passkeyGuard.cleanPasskeyMode(value);
+  if (next === passkeyMode) return;
+  passkeyMode = next;
+  for (const contents of webContents.getAllWebContents()) {
+    const id = pageShimIds.get(contents);
+    if (id === undefined || contents.isDestroyed() || !contents.debugger.isAttached()) continue;
+    pageShimIds.delete(contents);
+    contents.debugger
+      .sendCommand("Page.removeScriptToEvaluateOnNewDocument", { identifier: id })
+      .catch(() => {})
+      .finally(() => {
+        if (!contents.isDestroyed() && contents.debugger.isAttached()) registerPageShim(contents);
+      });
+  }
+}
 
 // Emulation.setUserAgentOverride alinha navigator.userAgent e navigator.userAgentData
 // (inclusive getHighEntropyValues) antes de qualquer script da página rodar.
@@ -651,12 +742,7 @@ function applyChromeIdentity(contents) {
         userAgentMetadata: USER_AGENT_METADATA,
       })
       .catch(() => {});
-    contents.debugger
-      .sendCommand("Page.addScriptToEvaluateOnNewDocument", {
-        source: PAGE_SHIM_SOURCE,
-        runImmediately: true,
-      })
-      .catch(() => {});
+    registerPageShim(contents);
   } catch {
     // Sem CDP ainda valem o UA limpo e os Client Hints injetados pela session.
   }
@@ -1099,6 +1185,27 @@ function buildPageContextMenu(contents, params) {
             tabId: ytdlpTab.id,
             url: ytdlpTarget,
             private: contents.session === privateSession(),
+          }),
+      },
+      // 5.1: sem perguntar a qualidade (a da configuração): já, ou na fila.
+      {
+        label: "Baixar agora (yt-dlp)",
+        click: () =>
+          send(ytdlpTab.ctx, "agzos:ytdlp-quick", {
+            tabId: ytdlpTab.id,
+            url: ytdlpTarget,
+            private: contents.session === privateSession(),
+            mode: "now",
+          }),
+      },
+      {
+        label: "Adicionar à fila de downloads",
+        click: () =>
+          send(ytdlpTab.ctx, "agzos:ytdlp-quick", {
+            tabId: ytdlpTab.id,
+            url: ytdlpTarget,
+            private: contents.session === privateSession(),
+            mode: "queue",
           }),
       },
     );
@@ -3282,6 +3389,30 @@ function flixService() {
 
 // 5.0: yt-dlp (downloads de vídeo). O gerenciador de downloads nasce em startServices; aqui
 // só se chama quando um download começa.
+// 5.1: configuração (meta ytdlpConfig) e fila persistente do yt-dlp.
+let ytdlpConfigCache = null;
+const ytdlpConfig = {
+  get() {
+    if (!ytdlpConfigCache) {
+      let saved = null;
+      try {
+        saved = database?.getMeta("ytdlpConfig") ?? null;
+      } catch {
+        saved = null;
+      }
+      ytdlpConfigCache = ytdlp.tools.parseYtdlpConfig(saved);
+    }
+    return ytdlpConfigCache;
+  },
+  set(patch) {
+    const next = ytdlp.tools.mergeYtdlpConfig(ytdlpConfig.get(), patch);
+    ytdlpConfigCache = next;
+    database?.setMeta("ytdlpConfig", next);
+    broadcast("agzos:ytdlp-config", next);
+    return next;
+  },
+};
+
 const ytdlpService = ytdlp.createYtdlpService({
   spawn: require("node:child_process").spawn,
   execFile: require("node:child_process").execFile,
@@ -3305,8 +3436,21 @@ const ytdlpService = ytdlp.createYtdlpService({
   // 5.0.2: o próprio Electron é o runtime de JS que o YouTube exige (ELECTRON_RUN_AS_NODE).
   jsRuntime: process.execPath,
   // Cookies só da guia da janela que pediu (a sessão dela: perfil, Session Tab ou anônima).
-  cookiesFor: async (ctx, tabId) => {
-    const entry = tabId != null ? ctx?.views?.get(tabId) : null;
+  cookiesFor: async (ctx, tabId, url) => {
+    let entry = tabId != null ? ctx?.views?.get(tabId) : null;
+    // 5.1: links colados no gerenciador (sem guia de origem): vale uma guia aberta DESTA janela
+    // que esteja no mesmo site do link, nunca a de outra janela nem a de outro site.
+    if (!entry && url && ctx?.views) {
+      const wanted = new Set(ytdlp.cookieDomainsOf(url));
+      for (const candidate of ctx.views.values()) {
+        const view = candidate?.view?.webContents;
+        if (!view || view.isDestroyed()) continue;
+        if (ytdlp.cookieDomainsOf(view.getURL()).some((domain) => wanted.has(domain))) {
+          entry = candidate;
+          break;
+        }
+      }
+    }
     const contents = entry?.view?.webContents;
     if (!contents || contents.isDestroyed()) return null;
     return contents.session.cookies.get({});
@@ -3331,6 +3475,20 @@ const ytdlpService = ytdlp.createYtdlpService({
     return { userAgent: contents.getUserAgent(), pageUrl: contents.getURL() };
   },
   mediaFor: (ctx, tabId) => ytdlpPageMedia(ctx?.views?.get(tabId)?.view?.webContents),
+});
+
+const ytdlpQueue = ytdlpQueueModule.createQueue({
+  service: ytdlpService,
+  helpers: {
+    cleanUrl: ytdlp.cleanUrl,
+    cleanText: ytdlp.tools.textOf,
+    qualities: ytdlp.QUALITY_KEYS,
+    friendlyError: ytdlp.friendlyError,
+  },
+  config: () => ytdlpConfig.get(),
+  getMeta: (key) => database?.getMeta(key) ?? null,
+  setMeta: (key, value) => database?.setMeta(key, value),
+  emit: (channel, payload) => broadcast(channel, payload),
 });
 
 // 4.5: requisições capturadas para o API Scratchpad, avisadas à janela da guia.
@@ -5379,6 +5537,22 @@ function registerIpc() {
   // 5.0: yt-dlp: estado, instalação (SHA-256 do release), binário escolhido e início.
   ytdlp.registerYtdlpIpc(ipcMain, ytdlpService, {
     ctxOf: ctxOfEvent,
+    queue: ytdlpQueue,
+    config: ytdlpConfig,
+    reveal: (target, isFile) => {
+      if (isFile && target && fs.existsSync(target)) shell.showItemInFolder(target);
+      else void shell.openPath(target || ytdlpConfig.get().dir || downloadsDir());
+    },
+    pickDir: async (event) => {
+      const ctx = ctxOfEvent(event);
+      if (!ctx || ctx.window.isDestroyed()) return null;
+      const result = await dialog.showOpenDialog(ctx.window, {
+        title: "Pasta dos vídeos do yt-dlp",
+        properties: ["openDirectory", "createDirectory"],
+        defaultPath: ytdlpConfig.get().dir || downloadsDir(),
+      });
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
     pick: async (event) => {
       const ctx = ctxOfEvent(event);
       if (!ctx || ctx.window.isDestroyed()) return null;
@@ -6353,7 +6527,10 @@ function registerIpc() {
     }
   });
   ipcMain.handle("terminal:clipboard-write", (_event, { text } = {}) => {
-    if (typeof text === "string") clipboard.writeText(text);
+    // 5.1.0: também recebe o OSC 52 de tmux/vim; o teto vale mesmo se a casca falhar.
+    if (typeof text === "string" && text.length > 0 && text.length <= 4 * 1024 * 1024) {
+      clipboard.writeText(text);
+    }
   });
   ipcMain.handle("gestures:get", () => gestureConfig);
   ipcMain.handle("gestures:config", (_event, config) => {
@@ -7290,7 +7467,33 @@ function registerIpc() {
   ipcMain.handle("agzosKey:list", () => keyCall(() => key().list()));
   ipcMain.handle("agzosKey:save", (_event, entry) => keyCall(() => key().save(entry)));
   ipcMain.handle("agzosKey:remove", (_event, payload) => keyCall(() => key().remove(payload?.id)));
-  ipcMain.handle("agzosKey:unpair", () => keyCall(() => key().unpair()));
+  ipcMain.handle("agzosKey:unpair", () =>
+    keyCall(() => {
+      keyBio().disable();
+      return key().unpair();
+    }),
+  );
+  // Biometria (5.1): opt-in. A senha mestra só passa por aqui na hora de ligar e nunca
+  // volta ao renderer; o diálogo do sistema só abre em enable/unlock, pedidos pelo usuário.
+  let keyBiometrics = null;
+  const keyBio = () => {
+    if (!keyBiometrics) {
+      keyBiometrics = createKeyBiometrics({
+        userDataDir: app.getPath("userData"),
+        safeStorage,
+        systemPreferences,
+      });
+    }
+    return keyBiometrics;
+  };
+  ipcMain.handle("agzosKey:bioState", () => keyCall(() => keyBio().state()));
+  ipcMain.handle("agzosKey:bioEnable", (_event, payload) =>
+    keyCall(() => keyBio().enable(payload?.masterPassword, (password) => key().unlock(password))),
+  );
+  ipcMain.handle("agzosKey:bioDisable", () => keyCall(() => keyBio().disable()));
+  ipcMain.handle("agzosKey:bioUnlock", () =>
+    keyCall(() => keyBio().unlockWith((password) => key().unlock(password))),
+  );
 }
 
 app.commandLine.appendSwitch("autoplay-policy", "user-gesture-required");
@@ -9404,7 +9607,12 @@ function startServices() {
     updater.start({ auto: app.isPackaged });
   }
   // 5.0.3: o Electron como runtime de JS do yt-dlp só vale depois da prova (sem bloquear o start).
-  if (featureFlags().ytdlp) void ytdlpService.probeRuntime().catch(() => {});
+  if (featureFlags().ytdlp) {
+    void ytdlpService.probeRuntime().catch(() => {});
+    // 5.1: a fila volta como estava (o que baixava vem pausado) e os "na fila" recomeçam.
+    ytdlpQueue.restore();
+    void ytdlpQueue.pump();
+  }
 }
 
 /**
@@ -9436,6 +9644,7 @@ function applyPrefs(prefs) {
   hibernateConfig = hibernateConfigOf(prefs, HIBERNATE_OVERRIDE);
   gxControl.configure(prefs);
   castOrigins = castProto.cleanOrigins(prefs?.castOrigins);
+  setPasskeyMode(prefs?.passkeys);
 }
 
 function openStateDatabase() {
@@ -9649,6 +9858,8 @@ function macMenuTemplate() {
         command("Modo leitura", "page.reader", "Alt+Cmd+R"),
         command("Traduzir página", "page.translate"),
         command("Baixar vídeo com yt-dlp", "ytdlp.download"),
+        command("Baixar agora (yt-dlp)", "ytdlp.downloadNow"),
+        command("Adicionar à fila de downloads", "ytdlp.enqueue"),
         command("Enviar página ao Flix", "flix.sendPage"),
         command("Notas desta página", "notes.toggle", "Shift+Cmd+M"),
         command("Editor de texto", "editor.open"),
@@ -10404,6 +10615,9 @@ app.on("before-quit", (event) => {
   }
   quitting = true;
   terminals?.killAll();
+  // 5.1: a fila do yt-dlp grava o estado (o que baixava volta pausado) antes de cancelar o resto.
+  ytdlpQueue.flush();
+  ytdlpService.prepareQuit();
   downloads?.cancelAll();
   updater?.stop();
   // Atualização já baixada entra ao fechar (como no Chrome); abre na versão nova.

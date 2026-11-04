@@ -2,6 +2,8 @@
  * Ponte do yt-dlp (electron/ytdlp.cjs via preload). A casca manda a URL e a qualidade; o
  * binário, a instalação e os processos ficam no main.
  */
+import type { DesktopYtdlpQueue } from "./queue-bridge";
+
 export type YtdlpQuality = "best" | "1080" | "720" | "audio-mp3" | "audio-m4a";
 
 export type YtdlpStatus = {
@@ -29,7 +31,7 @@ export type YtdlpResult = {
 
 export type YtdlpOpenPayload = { tabId: number; url: string; private: boolean };
 
-export type DesktopYtdlp = {
+export type DesktopYtdlp = DesktopYtdlpQueue & {
   ytdlpStatus(): Promise<YtdlpStatus | null>;
   ytdlpInstall(options?: { prefer?: boolean }): Promise<YtdlpResult>;
   /** Diagnóstico copiável de um download do yt-dlp (versão, sistema, tentativas, últimas linhas). */

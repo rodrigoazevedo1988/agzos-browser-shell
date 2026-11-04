@@ -7,6 +7,19 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.1.0",
+    date: "2026-11-04",
+    items: [
+      'Corrigido: o Windows abria a janela "Segurança do Windows" (Windows Hello, chave de segurança) sozinho em sites de login e ao desbloquear o Agzos Key. Agora uma passkey só é pedida quando você clica para usá-la. Em Configurações › Privacidade › "Passkeys do Windows/sistema" dá para bloquear todas ou liberar como antes.',
+      "Novo: desbloquear o Agzos Key com biometria (Touch ID no Mac, Windows Hello no Windows). Vem desligado; ligue em Configurações › Privacidade. A senha mestra continua funcionando sempre.",
+      'Novo: fila de downloads de vídeo em agzos://downloads. Clique com o botão direito num vídeo e escolha "Baixar agora" ou "Adicionar à fila". Na fila dá para pausar, retomar, reordenar, priorizar, tentar de novo com outra qualidade e definir quantos baixam ao mesmo tempo e em qual pasta.',
+      "Novo: playlists. Cole o link de uma playlist (YouTube e outros sites) e escolha os vídeos, ou baixe todos; cada vídeo mostra o próprio progresso.",
+      'Novo: "Testar link" nos downloads. Mostra se o site é compatível, os formatos disponíveis e o motivo de um erro (DRM, bloqueio por região, login, extrator desatualizado), e "Testar trecho" baixa só os primeiros segundos para conferir.',
+      "Melhorado: copiar e colar no terminal funciona como no Windows Terminal, também dentro do tmux. O que você copia no tmux ou no vim vai para a área de transferência, Shift+arrastar seleciona mesmo com o mouse do tmux ligado, o botão direito copia ou cola, e colar um texto grande pede confirmação. Ctrl+Alt+V cola a imagem quando a área de transferência tem texto e imagem.",
+      "Melhorado: o navegador abre mais rápido (a tela principal carrega 30% menos código) e abas em segundo plano gastam menos processador.",
+    ],
+  },
+  {
     version: "5.0.7",
     date: "2026-11-01",
     items: [

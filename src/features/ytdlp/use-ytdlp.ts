@@ -9,6 +9,7 @@ import type { PanelSpec } from "@/features/browser/overlay/panels";
 
 import type { YtdlpQuality, YtdlpStatus } from "./bridge";
 import { hostOfUrl, isKnownVideoHost } from "./hosts";
+import { playlistHint, queueAddErrorText, requestPlaylist } from "./logic";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Target = { tabId: number; url: string; private: boolean; anchor: Rect | null };
@@ -54,6 +55,7 @@ export function useYtdlpShell({
   activeTabId,
   tabInfo,
   setNotice,
+  openDownloads = () => {},
 }: {
   desktop: DesktopBridge | null;
   panel: string | null;
@@ -63,6 +65,8 @@ export function useYtdlpShell({
   activeTabId: number;
   tabInfo: (tabId: number) => { url: string; private: boolean; page: boolean } | null;
   setNotice: (text: string) => void;
+  /** Abre agzos://downloads (fila, playlists e testador). */
+  openDownloads?: () => void;
 }) {
   const [status, setStatus] = useState<YtdlpStatus | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -128,6 +132,73 @@ export function useYtdlpShell({
     [desktop, open],
   );
 
+  /**
+   * 5.1: "Baixar agora" e "Adicionar à fila" sem perguntar a qualidade (a da configuração).
+   * Link de playlist abre o gerenciador para escolher os itens.
+   */
+  const quickUrl = useCallback(
+    async (payload: { tabId: number; url: string; private: boolean; mode: "now" | "queue" }) => {
+      if (!desktop) return;
+      if (playlistHint(payload.url).playlist) {
+        requestPlaylist(payload.url);
+        openDownloads();
+        setNotice("Link de playlist: escolha os vídeos em Downloads.");
+        return;
+      }
+      try {
+        const result = await desktop.ytdlpQueueAdd({
+          entries: [{ url: payload.url }],
+          now: payload.mode === "now",
+          private: payload.private,
+          tabId: payload.tabId,
+        });
+        if (result.ok) {
+          setNotice(
+            payload.mode === "now"
+              ? "Download com yt-dlp iniciado. Acompanhe em Downloads."
+              : "Adicionado à fila de downloads.",
+          );
+        } else {
+          setNotice(queueAddErrorText(result.error));
+        }
+      } catch {
+        setNotice(ytdlpErrorText());
+      }
+    },
+    [desktop, openDownloads, setNotice],
+  );
+
+  const quick = useCallback(
+    (tabId: number, mode: "now" | "queue") => {
+      if (status && !status.enabled) {
+        setNotice(ytdlpErrorText("off"));
+        return;
+      }
+      const info = tabInfoRef.current(tabId);
+      if (!info?.page) {
+        setNotice("Abra uma página com vídeo para baixar.");
+        return;
+      }
+      void quickUrl({ tabId, url: info.url, private: info.private, mode });
+    },
+    [quickUrl, setNotice, status],
+  );
+
+  useEffect(() => desktop?.onYtdlpQuick((payload) => void quickUrl(payload)), [desktop, quickUrl]);
+
+  // Avisos discretos de fim de download da fila (um por item, ou um por playlist).
+  useEffect(
+    () =>
+      desktop?.onYtdlpNotify((payload) => {
+        setNotice(
+          payload.kind === "done"
+            ? `${payload.title}: ${payload.message}`
+            : `Falhou: ${payload.title}. ${payload.message}`,
+        );
+      }),
+    [desktop, setNotice],
+  );
+
   // Erros de download de qualquer janela (o processo é do main).
   useEffect(
     () =>
@@ -144,20 +215,35 @@ export function useYtdlpShell({
   }, [setPanel]);
 
   const start = useCallback(
-    async (quality: YtdlpQuality) => {
+    async (quality: YtdlpQuality, mode: "now" | "queue" = "now") => {
       if (!desktop || !target) return;
+      if (playlistHint(target.url).playlist) {
+        requestPlaylist(target.url);
+        close();
+        openDownloads();
+        return;
+      }
       setBusy(true);
       setError(null);
       try {
-        const result = await desktop.ytdlpStart({
-          url: target.url,
+        const result = await desktop.ytdlpQueueAdd({
+          entries: [{ url: target.url }],
           quality,
+          now: mode === "now",
           private: target.private,
           tabId: target.tabId,
         });
         if (result.ok) {
           close();
-          setNotice("Download com yt-dlp iniciado. Acompanhe em Downloads.");
+          setNotice(
+            mode === "now"
+              ? "Download com yt-dlp iniciado. Acompanhe em Downloads."
+              : "Adicionado à fila de downloads.",
+          );
+          return;
+        }
+        if (result.error && result.error !== "missing") {
+          setError(queueAddErrorText(result.error));
           return;
         }
         setError(ytdlpErrorText(result.error));
@@ -168,7 +254,7 @@ export function useYtdlpShell({
         setBusy(false);
       }
     },
-    [close, desktop, refresh, setNotice, target],
+    [close, desktop, openDownloads, refresh, setNotice, target],
   );
 
   /** prefer: "Usar o yt-dlp do Agzos" (grava o gerenciado como o escolhido). */
@@ -249,7 +335,11 @@ export function useYtdlpShell({
             installing,
             busy,
             error,
-            onStart: (quality: YtdlpQuality) => void start(quality),
+            onStart: (quality: YtdlpQuality, mode: "now" | "queue") => void start(quality, mode),
+            onOpenManager: () => {
+              close();
+              openDownloads();
+            },
             onInstall: () => void install(),
             onPick: () => void pick(),
             onClose: close,
@@ -257,5 +347,5 @@ export function useYtdlpShell({
         }
       : null;
 
-  return { urlButton, spec, openTab, status, refresh };
+  return { urlButton, spec, openTab, quick, status, refresh };
 }

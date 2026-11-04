@@ -47,6 +47,32 @@ export type TerminalSettings = {
   showHidden: boolean;
   /** Canvas do modo agente. */
   agent: AgentGraph;
+  /** 5.1.0: copiar/colar no estilo do Windows Terminal (ver clipboard.ts). */
+  clipboard: TerminalClipboard;
+};
+
+export type TerminalClipboard = {
+  /** Copia a seleção ao soltar o mouse. */
+  copyOnSelect: boolean;
+  /** Botão direito: copia com seleção, cola sem. */
+  rightClick: boolean;
+  /** Ctrl+V cola (fora do Mac); desligado, o ^V segue para o programa. */
+  ctrlV: boolean;
+  /** Pede confirmação ao colar texto grande ou de muitas linhas. */
+  confirmPaste: boolean;
+  /** Programas (tmux, vim) copiam para o sistema por OSC 52 (só escrita). */
+  osc52: boolean;
+  /** A dica de seleção com o mouse capturado já foi mostrada. */
+  mouseHintSeen: boolean;
+};
+
+export const DEFAULT_CLIPBOARD: TerminalClipboard = {
+  copyOnSelect: true,
+  rightClick: true,
+  ctrlV: true,
+  confirmPaste: true,
+  osc52: true,
+  mouseHintSeen: false,
 };
 
 export const TERMINAL_WIDTH = { min: 320, max: 1200, initial: 520 } as const;
@@ -164,6 +190,7 @@ export const DEFAULT_TERMINAL: TerminalSettings = {
   cliSetup: "pending",
   showHidden: false,
   agent: { nodes: [], edges: [] },
+  clipboard: DEFAULT_CLIPBOARD,
 };
 
 /** Atalhos com o foco no terminal (⌘ no lugar do Ctrl no Mac). */
@@ -335,6 +362,10 @@ export function parseTerminalSettings(value: unknown): TerminalSettings {
     ];
   });
 
+  const clip = isObject(raw["clipboard"]) ? raw["clipboard"] : {};
+  const flag = (key: keyof TerminalClipboard) =>
+    typeof clip[key] === "boolean" ? (clip[key] as boolean) : DEFAULT_CLIPBOARD[key];
+
   const voice = isObject(raw["voice"]) ? raw["voice"] : {};
   const language = ["pt", "en", "es", "auto"].includes(voice["language"] as string)
     ? (voice["language"] as VoiceLanguage)
@@ -357,6 +388,14 @@ export function parseTerminalSettings(value: unknown): TerminalSettings {
     ssh,
     voice: { language, enter: voice["enter"] === true },
     groqEnv: raw["groqEnv"] === true,
+    clipboard: {
+      copyOnSelect: flag("copyOnSelect"),
+      rightClick: flag("rightClick"),
+      ctrlV: flag("ctrlV"),
+      confirmPaste: flag("confirmPaste"),
+      osc52: flag("osc52"),
+      mouseHintSeen: flag("mouseHintSeen"),
+    },
   };
 }
 

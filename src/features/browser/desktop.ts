@@ -18,6 +18,13 @@ export type PermissionValue = "allow" | "block";
 
 /** Resultado das chamadas do Agzos Key: erro tratável (ex.: senha mestra errada). */
 export type KeyResult<T> = { ok: true; data: T } | { ok: false; error: string };
+/** Biometria do cofre: disponível neste computador, ligada pelo usuário, chaveiro presente. */
+export type KeyBioState = {
+  available: boolean;
+  kind: "touchid" | "hello" | null;
+  enabled: boolean;
+  keyring: boolean;
+};
 export type SitePermission = { origin: string; type: PermissionType; value: PermissionValue };
 
 export type UpdateStatus =
@@ -570,6 +577,11 @@ export type DesktopBridge = DesktopExtras & {
   agzosKeySave(entry: VaultEntry): Promise<KeyResult<{ ok: boolean; id: string }>>;
   agzosKeyRemove(id: string): Promise<KeyResult<{ ok: boolean }>>;
   agzosKeyUnpair(): Promise<KeyResult<{ ok: boolean }>>;
+  /** 5.1: desbloqueio do cofre por biometria (opt-in). A senha só passa ao ligar. */
+  agzosKeyBioState(): Promise<KeyResult<KeyBioState>>;
+  agzosKeyBioEnable(masterPassword: string): Promise<KeyResult<{ enabled: boolean }>>;
+  agzosKeyBioDisable(): Promise<KeyResult<{ enabled: boolean }>>;
+  agzosKeyBioUnlock(): Promise<KeyResult<{ unlocked: boolean }>>;
   /** Preenche usuário/senha nos campos de login da guia (autofill do cofre). */
   autofill(
     id: number,

@@ -56,10 +56,10 @@ import {
   needsKey,
   nextRequestId,
 } from "./model";
+import { AI_NEW_CHAT_EVENT } from "./events";
 
 export const GROQ_KEYS_URL = "https://console.groq.com/keys";
 /** Evento da casca: Ctrl+N com o foco no Agzos AI abre uma conversa nova. */
-export const AI_NEW_CHAT_EVENT = "agzos:ai-new-chat";
 
 export type AiTab = { id: number; url: string; title: string; private: boolean; page: boolean };
 

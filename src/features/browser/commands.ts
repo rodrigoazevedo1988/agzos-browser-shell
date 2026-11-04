@@ -56,6 +56,8 @@ export type CommandId =
   | "page.reader"
   | "page.translate"
   | "ytdlp.download"
+  | "ytdlp.downloadNow"
+  | "ytdlp.enqueue"
   | "flix.sendPage"
   | "flix.sendLink"
   | "flix.sendMedia"
@@ -189,6 +191,8 @@ export type CommandContext = {
     translatePage: (tabId: number) => void;
     /** 5.0: baixar o vídeo da guia com o yt-dlp (popup de qualidade). */
     openYtdlp: (tabId: number) => void;
+    /** 5.1: baixa agora ou põe na fila a página da guia, na qualidade da configuração. */
+    ytdlpQuick: (tabId: number, mode: "now" | "queue") => void;
     /** Enviar ao Flix: a página da guia, o link ou o vídeo do último clique direito. */
     sendToFlix: (tabId: number, mode: "page" | "link" | "media") => void;
     /** O Flix tem endereço e token (Configurações > Ferramentas). */
@@ -851,6 +855,20 @@ export const commands: Command[] = [
     enabled: ({ desktop }) => desktop !== null,
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }, tabId) => ui.openYtdlp(tabId),
+  },
+  {
+    id: "ytdlp.downloadNow",
+    label: "Baixar agora (yt-dlp)",
+    enabled: ({ desktop }) => desktop !== null,
+    visible: ({ desktop }) => desktop !== null,
+    run: ({ ui }, tabId) => ui.ytdlpQuick(tabId, "now"),
+  },
+  {
+    id: "ytdlp.enqueue",
+    label: "Adicionar à fila de downloads",
+    enabled: ({ desktop }) => desktop !== null,
+    visible: ({ desktop }) => desktop !== null,
+    run: ({ ui }, tabId) => ui.ytdlpQuick(tabId, "queue"),
   },
   // Enviar ao Flix: sendLink e sendMedia usam o alvo do último clique direito na guia (main).
   {

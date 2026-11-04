@@ -56,6 +56,7 @@ import {
   ShortcutField,
 } from "./v47-rows";
 import { FormAutofillSettings } from "./autofill-rows";
+import { KeyBiometricSetting, PasskeysSetting } from "./v51-rows";
 import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
 import { FlixSettings } from "./flix-rows";
@@ -65,6 +66,7 @@ import {
   SshConnectionsSetting,
   SshKeysSetting,
   TerminalAliasSetting,
+  TerminalClipboardSetting,
   TerminalApiKeysSetting,
   TerminalDockSetting,
   TerminalFontSetting,
@@ -784,6 +786,15 @@ export function buildSettingsRows(
         node: <TerminalVoiceSetting settings={prefs.terminal} onChange={setTerminal} />,
       },
       {
+        id: "terminal-clipboard",
+        category: "terminal",
+        group: "terminal-basico",
+        label: "Copiar e colar",
+        keywords:
+          "terminal copiar colar clipboard tmux osc 52 selecionar botao direito ctrl v confirmar colagem",
+        node: <TerminalClipboardSetting settings={prefs.terminal} onChange={setTerminal} />,
+      },
+      {
         id: "terminal-atalhos",
         category: "terminal",
         group: "terminal-basico",
@@ -868,6 +879,26 @@ export function buildSettingsRows(
         keywords:
           "autofill preencher formulário perfil pessoal trabalho endereço cpf cnpj cep telefone campos aprendidos nunca preencher",
         node: <FormAutofillSettings desktop={desktop ? desktopBridge() : null} />,
+      },
+      {
+        id: "passkeys-sistema",
+        category: "privacidade",
+        group: "preenchimento",
+        label: "Passkeys do Windows/sistema",
+        keywords:
+          "passkey passkeys windows hello chave de seguranca webauthn fido biometria popup janela seguranca do windows",
+        node: (
+          <PasskeysSetting value={prefs.passkeys} onChange={(passkeys) => setPrefs({ passkeys })} />
+        ),
+      },
+      {
+        id: "key-biometria",
+        category: "privacidade",
+        group: "preenchimento",
+        label: "Desbloquear o Agzos Key com biometria",
+        keywords:
+          "agzos key cofre senha mestra biometria touch id windows hello digital desbloquear",
+        node: <KeyBiometricSetting desktop={desktop ? desktopBridge() : null} />,
       },
       {
         id: "widevine",

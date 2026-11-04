@@ -1,4 +1,5 @@
-import { Download, FileVideo, Music, Video } from "lucide-react";
+import { Download, FileVideo, ListPlus, Music, Video } from "lucide-react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -21,7 +22,9 @@ export type YtdlpMenuProps = {
   installing: boolean;
   busy: boolean;
   error: string | null;
-  onStart: (quality: YtdlpQuality) => void;
+  onStart: (quality: YtdlpQuality, mode: "now" | "queue") => void;
+  /** Abre agzos://downloads (fila, playlists, testador). */
+  onOpenManager: () => void;
   onInstall: () => void;
   onPick: () => void;
   onUseManaged: () => void;
@@ -38,6 +41,8 @@ const OPTIONS: { quality: YtdlpQuality; label: string; audio: boolean }[] = [
 
 /** Popup da barra (e do clique direito): qualidade, ou a instalação do yt-dlp. */
 export function YtdlpMenu(props: YtdlpMenuProps) {
+  // 5.1: baixar já ou entrar na fila (respeita o limite de simultâneos).
+  const [mode, setMode] = useState<"now" | "queue">("now");
   return (
     <aside
       className="key-panel ytdlp-panel"
@@ -56,6 +61,26 @@ export function YtdlpMenu(props: YtdlpMenuProps) {
 
       {props.installed ? (
         <>
+          <div className="ytdlp-mode" role="radiogroup" aria-label="Quando baixar">
+            {(
+              [
+                ["now", "Baixar agora"],
+                ["queue", "Adicionar à fila"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={mode === value}
+                className={mode === value ? "on" : undefined}
+                onClick={() => setMode(value)}
+              >
+                {value === "queue" && <ListPlus aria-hidden="true" />}
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="ytdlp-options">
             {OPTIONS.map((option) => {
               const Icon = option.audio ? Music : option.quality === "best" ? Download : Video;
@@ -65,7 +90,7 @@ export function YtdlpMenu(props: YtdlpMenuProps) {
                   variant="ghost"
                   size="sm"
                   disabled={props.busy}
-                  onClick={() => props.onStart(option.quality)}
+                  onClick={() => props.onStart(option.quality, mode)}
                 >
                   <Icon />
                   {option.label}
@@ -95,6 +120,9 @@ export function YtdlpMenu(props: YtdlpMenuProps) {
               </Button>
             </div>
           )}
+          <Button variant="ghost" size="sm" onClick={props.onOpenManager}>
+            Fila, playlists e testador
+          </Button>
           {props.managed && (
             <Button variant="ghost" size="sm" disabled={props.installing} onClick={props.onInstall}>
               {props.installing ? "Atualizando…" : "Atualizar yt-dlp"}

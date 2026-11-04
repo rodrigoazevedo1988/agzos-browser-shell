@@ -45,6 +45,7 @@ import {
 import { formatBytes, progressOf, statusOf } from "./format";
 import { tagColorOf } from "./filters";
 import { EDITOR_NAME } from "@/features/editor/language";
+import { YtdlpSection } from "@/features/ytdlp/section";
 
 const TYPE_ICONS: Record<DownloadFileType, LucideIcon> = {
   pdf: FileText,
@@ -392,6 +393,8 @@ export function DownloadsManager(props: DownloadsManagerProps) {
           </Button>
         </div>
       </header>
+
+      <YtdlpSection desktop={desktop} onNotice={props.onNotice} />
 
       {!desktop && (
         <p className="library-empty">Downloads funcionam no app Agzos para computador.</p>

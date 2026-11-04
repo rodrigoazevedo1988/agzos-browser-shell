@@ -69,6 +69,8 @@ export const defaultDial: QuickLink[] = [
   { name: "Reddit", url: "reddit.com" },
 ];
 
+export type PasskeyMode = "block" | "click" | "allow";
+
 export type Prefs = {
   dark: boolean;
   engine: EngineId;
@@ -89,6 +91,8 @@ export type Prefs = {
   pausedHosts: string[];
   /** 6.0: sites https que podem usar a ponte de Chromecast (window.agzosCast). */
   castOrigins: string[];
+  /** 5.1: passkeys/WebAuthn do sistema (Windows Hello, chave de segurança): bloquear, só com clique ou liberar. */
+  passkeys: PasskeyMode;
   /** Barra de favoritos abaixo da barra de endereço. */
   bookmarksBar: boolean;
   /** Sugestões do motor de busca na omnibox (o texto digitado vai para o buscador). */
@@ -174,6 +178,7 @@ export const defaultPrefs: Prefs = {
   railCollapsed: false,
   pausedHosts: [],
   castOrigins: ["https://flix.rsolutionsbr.com"],
+  passkeys: "click",
   bookmarksBar: true,
   searchSuggestions: true,
   hibernate: true,

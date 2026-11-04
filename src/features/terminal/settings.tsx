@@ -208,6 +208,50 @@ export function TerminalVoiceSetting({ settings, onChange }: Props) {
   );
 }
 
+/** 5.1.0: copiar e colar no estilo do Windows Terminal (regras em clipboard.ts). */
+export function TerminalClipboardSetting({ settings, onChange }: Props) {
+  const clip = settings.clipboard;
+  const set = (patch: Partial<TerminalSettings["clipboard"]>) =>
+    onChange({ clipboard: { ...clip, ...patch } });
+  const mac = isMacPlatform();
+  return (
+    <div className="settings-block">
+      <Toggle
+        label="Copiar ao selecionar"
+        hint="Soltar o mouse sobre um texto já copia. Ctrl+C com seleção também copia; sem seleção interrompe o programa"
+        checked={clip.copyOnSelect}
+        onChange={(copyOnSelect) => set({ copyOnSelect })}
+      />
+      <Toggle
+        label="Botão direito copia e cola"
+        hint="Com texto selecionado copia, sem seleção cola (com o mouse capturado pelo tmux, use Shift+clique direito)"
+        checked={clip.rightClick}
+        onChange={(rightClick) => set({ rightClick })}
+      />
+      {!mac && (
+        <Toggle
+          label="Ctrl+V cola"
+          hint="Desligado, o Ctrl+V vai para o programa (^V literal do vim/readline); Ctrl+Shift+V cola sempre"
+          checked={clip.ctrlV}
+          onChange={(ctrlV) => set({ ctrlV })}
+        />
+      )}
+      <Toggle
+        label="Confirmar colagens grandes"
+        hint="Pergunta antes de colar mais de 5000 caracteres, ou mais de 5 linhas num programa sem bracketed paste"
+        checked={clip.confirmPaste}
+        onChange={(confirmPaste) => set({ confirmPaste })}
+      />
+      <Toggle
+        label="Deixar tmux e vim copiarem para o sistema (OSC 52)"
+        hint="Só escrita, até 1 MB; nenhum programa consegue ler o que você copiou"
+        checked={clip.osc52}
+        onChange={(osc52) => set({ osc52 })}
+      />
+    </div>
+  );
+}
+
 function isMacPlatform() {
   return typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 }
@@ -225,6 +269,14 @@ export function TerminalShortcutList() {
       <div className="settings-shortcut">
         <span>Copiar / colar</span>
         <kbd>{mac ? "⌘C / ⌘V" : "Ctrl+Shift+C / Ctrl+Shift+V"}</kbd>
+      </div>
+      <div className="settings-shortcut">
+        <span>Colar a imagem da área de transferência</span>
+        <kbd>{mac ? "⌘⌥V" : "Ctrl+Alt+V"}</kbd>
+      </div>
+      <div className="settings-shortcut">
+        <span>Selecionar com o mouse capturado (tmux)</span>
+        <kbd>{mac ? "⌥ + arrastar" : "Shift + arrastar"}</kbd>
       </div>
       <div className="settings-shortcut">
         <span>Abrir/fechar o terminal</span>

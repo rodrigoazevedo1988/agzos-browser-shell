@@ -5,6 +5,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Fingerprint,
   FolderPlus,
   KeyRound,
   Link2,
@@ -44,6 +45,9 @@ export type KeyPanelProps = {
   onCopy: (id: string, value: string) => void;
   onPair: (code: string) => void;
   onUnlock: (password: string) => void;
+  /** Biometria (5.1): o botão só aparece com ela ligada e disponível; a senha segue visível. */
+  bio?: { available: boolean; enabled: boolean };
+  onBioUnlock?: () => void;
   onLock: () => void;
   onUnpair: () => void;
   onAdd: (entry: VaultEntry) => void;
@@ -102,6 +106,8 @@ export function KeyPanel(props: KeyPanelProps) {
           loading={loading}
           error={error}
           onUnlock={props.onUnlock}
+          bio={props.bio}
+          onBioUnlock={props.onBioUnlock}
           onUnpair={props.onUnpair}
         />
       </PanelFrame>
@@ -158,15 +164,28 @@ function PairForm({
   );
 }
 
+const BIO_ERRORS: Record<string, string> = {
+  bio_cancelled: "Biometria cancelada. Use a senha mestra ou tente de novo.",
+  bio_failed: "Não foi possível verificar sua biometria. Use a senha mestra.",
+  bio_unavailable: "A biometria não está disponível agora. Use a senha mestra.",
+  bio_stale: "A senha mestra mudou: a biometria foi desligada. Digite a senha mestra.",
+  bio_not_enabled: "A biometria está desligada. Use a senha mestra.",
+  no_keyring: "Sem chaveiro do sistema, a biometria não funciona. Use a senha mestra.",
+};
+
 function UnlockForm({
   loading,
   error,
   onUnlock,
+  bio,
+  onBioUnlock,
   onUnpair,
 }: {
   loading: boolean;
   error: string | null;
   onUnlock: (password: string) => void;
+  bio?: { available: boolean; enabled: boolean } | undefined;
+  onBioUnlock?: (() => void) | undefined;
   onUnpair: () => void;
 }) {
   const [password, setPassword] = useState("");
@@ -174,8 +193,14 @@ function UnlockForm({
     event.preventDefault();
     if (password) onUnlock(password);
   }
+  const bioMessage = BIO_ERRORS[error ?? ""];
   return (
     <form className="key-form key-unlock" onSubmit={submit}>
+      {bio?.enabled && bio.available && onBioUnlock && (
+        <Button size="sm" type="button" disabled={loading} onClick={onBioUnlock}>
+          <Fingerprint /> Desbloquear com biometria
+        </Button>
+      )}
       <p className="key-hint">
         Digite sua senha mestra para desbloquear o cofre neste dispositivo.
       </p>
@@ -194,7 +219,7 @@ function UnlockForm({
         <small className="form-error" role="alert">
           {error === "unsupported_kdf"
             ? "Este cofre usa uma proteção (Argon2) ainda não suportada aqui. Atualize o Agzos Key ou use o app do cofre."
-            : "Senha mestra incorreta."}
+            : (bioMessage ?? "Senha mestra incorreta.")}
         </small>
       )}
       <div className="key-form-actions">

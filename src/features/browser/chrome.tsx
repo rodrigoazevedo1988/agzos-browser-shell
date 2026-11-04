@@ -13,7 +13,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
-import { AI_NEW_CHAT_EVENT, AiPanel } from "@/features/ai/panel";
+import { AI_NEW_CHAT_EVENT } from "@/features/ai/events";
 import { runGesture } from "@/features/gestures/run";
 import { useGestures } from "@/features/gestures/use-gestures";
 import { TerminalDock } from "@/features/terminal/dock";
@@ -24,7 +24,6 @@ import { BookmarkEditor } from "@/features/bookmarks/editor";
 import { BookmarksManager, type BookmarkActions } from "@/features/bookmarks/manager";
 import { batchProgress } from "@/features/downloads/format";
 import { DownloadsPanel } from "@/features/downloads/panel";
-import { ControlPanel } from "@/features/control/panel";
 import { categoriesOf } from "@/features/dial/dial";
 import { LinkDialog } from "@/features/dial/link-dialog";
 import { DialPage } from "@/features/dial/page";
@@ -38,7 +37,6 @@ import { profileSummary } from "@/features/key/form-fill";
 import { useFormFill } from "@/features/key/use-form-fill";
 import { PrivacyPanel } from "@/features/privacy/panel";
 import { type AppMenuAction } from "@/features/settings/menu";
-import { SettingsPage } from "@/features/settings/page";
 import { SitePanel } from "@/features/site/panel";
 import { originOf } from "@/features/site/permissions";
 import { useUiSounds } from "@/features/sounds/use-ui-sounds";
@@ -85,7 +83,6 @@ import { composeLayers, composeStrips } from "@/features/capture/compose";
 import { PortsPanel } from "@/features/dev/ports-panel";
 import { NotesPanel } from "@/features/notes/panel";
 import { READER_FONT, ReaderView } from "@/features/reader/view";
-import { ScratchpadPage } from "@/features/scratchpad/page";
 import { DownloadsManager } from "@/features/downloads/manager";
 import { editorUrlOf, isEditorUrl, newEditorSession } from "@/features/editor/url";
 import { createDownloadsApi } from "@/features/downloads/api";
@@ -166,7 +163,6 @@ import { AccountButton } from "@/features/account/button";
 import { ACCOUNT_URL } from "@/features/account/model";
 import { isVideosUrl } from "@/features/media/video/model";
 import { isMusicUrl } from "@/features/media/audio/model";
-import { AccountPage } from "@/features/account/page";
 import { ProfilePicker } from "@/features/account/picker";
 import { ConnectNotice } from "@/features/account/profiles";
 import { useAgzosAccount } from "@/features/account/use-account";
@@ -176,6 +172,24 @@ import { TabPreviewCard } from "./ui/tab-preview-card";
 // 5.0.3: Agzos Imagem (camadas, ajustes e exportação) é um chunk próprio.
 const ImageStudioPage = lazy(() =>
   import("@/features/image-studio/page").then((module) => ({ default: module.ImageStudioPage })),
+);
+
+// Páginas internas grandes e raras (Configurações, Conta, Rascunho): chunk próprio, fora do
+// bundle de abertura da casca.
+const AiPanel = lazy(() =>
+  import("@/features/ai/panel").then((module) => ({ default: module.AiPanel })),
+);
+const ControlPanel = lazy(() =>
+  import("@/features/control/panel").then((module) => ({ default: module.ControlPanel })),
+);
+const SettingsPage = lazy(() =>
+  import("@/features/settings/page").then((module) => ({ default: module.SettingsPage })),
+);
+const AccountPage = lazy(() =>
+  import("@/features/account/page").then((module) => ({ default: module.AccountPage })),
+);
+const ScratchpadPage = lazy(() =>
+  import("@/features/scratchpad/page").then((module) => ({ default: module.ScratchpadPage })),
 );
 
 // 4.7: PDF Tools (pdf.js, pdf-lib e o OCR) só carrega quando a página abre.
@@ -1436,6 +1450,7 @@ export function AgzosBrowser() {
       return { url: entry.url, private: Boolean(tab.private), page: entry.kind === "page" };
     },
     setNotice,
+    openDownloads: () => openInternal(DOWNLOADS_URL, "Downloads"),
   });
   // Enviar ao Flix: estado configurado e avisos do main.
   const flix = useFlixShell({ desktop, setNotice });
@@ -1742,6 +1757,7 @@ export function AgzosBrowser() {
       togglePageTheme: (tabId) => v47.togglePageTheme(tabId),
       translatePage: (tabId) => translate.togglePage(tabId),
       openYtdlp: (tabId) => ytdlp.openTab(tabId, null),
+      ytdlpQuick: (tabId, mode) => ytdlp.quick(tabId, mode),
       sendToFlix: (tabId, mode) => flix.send(tabId, mode),
       flixConfigured: () => flix.configured,
       openEditor: () =>
@@ -2560,6 +2576,8 @@ export function AgzosBrowser() {
                             onCopy: (id, value) => void copyText(id, value),
                             onPair: (code) => void vault.pair(code),
                             onUnlock: (password) => void vault.unlock(password),
+                            bio: vault.bio,
+                            onBioUnlock: () => void vault.unlockBio(),
                             onLock: vault.lock,
                             onUnpair: () => void vault.unpair(),
                             onAdd: (entry) => void vault.add(entry),
@@ -3075,25 +3093,27 @@ export function AgzosBrowser() {
             />
           )}
           {sidePanel === CONTROL_PANEL && prefs.sidebar && !state.fullscreen && (
-            <ControlPanel
-              desktop={desktop}
-              tabs={state.tabs.map((tab) => {
-                const entry = entryOf(tab);
-                return {
-                  id: tab.id,
-                  title: entry.kind === "home" ? "Nova aba" : entry.title,
-                  url: entry.url,
-                  favicon: tab.favicon,
-                  active: tab.id === state.activeId,
-                  hibernated: state.hibernated.includes(tab.id),
-                };
-              })}
-              limits={prefs}
-              onLimits={setPrefs}
-              onCloseTab={(id) => dispatch({ type: "tab/close", id })}
-              onActivateTab={(id) => dispatch({ type: "tab/activate", id })}
-              onClose={() => setSidePanel(null)}
-            />
+            <Suspense fallback={null}>
+              <ControlPanel
+                desktop={desktop}
+                tabs={state.tabs.map((tab) => {
+                  const entry = entryOf(tab);
+                  return {
+                    id: tab.id,
+                    title: entry.kind === "home" ? "Nova aba" : entry.title,
+                    url: entry.url,
+                    favicon: tab.favicon,
+                    active: tab.id === state.activeId,
+                    hibernated: state.hibernated.includes(tab.id),
+                  };
+                })}
+                limits={prefs}
+                onLimits={setPrefs}
+                onCloseTab={(id) => dispatch({ type: "tab/close", id })}
+                onActivateTab={(id) => dispatch({ type: "tab/activate", id })}
+                onClose={() => setSidePanel(null)}
+              />
+            </Suspense>
           )}
           {sidePanel === PORTS_PANEL && prefs.sidebar && !state.fullscreen && (
             <PortsPanel
@@ -3146,45 +3166,53 @@ export function AgzosBrowser() {
                         onHome={() => dispatch({ type: "nav/home" })}
                       />
                     ) : pageUrl === SETTINGS_URL ? (
-                      <SettingsPage
-                        prefs={prefs}
-                        setPrefs={setPrefs}
-                        onUnpauseHost={(host) =>
-                          dispatch({ type: "prefs/pause-host", host, pause: false })
-                        }
-                        desktop={desktop !== null}
-                        isMac={isMac}
-                        permissions={desktop ? sitePermissions : null}
-                        onPermissionChange={(origin, type, value) => {
-                          if (!desktop) return;
-                          void desktop.permissionsSet(origin, type, value).then(refreshPermissions);
-                        }}
-                        update={update}
-                        onCheckUpdate={() => void desktop?.updateCheck()}
-                        onInstallUpdate={() => void desktop?.updateInstall()}
-                        appVersion={appVersion}
-                        onShowWhatsNew={
-                          appVersion
-                            ? () => setWhatsNew({ from: null, to: appVersion, celebrate: false })
-                            : null
-                        }
-                        downloadsDir={downloadsDir}
-                        onOpenDownloadsDir={desktop ? () => void desktop.openDownloadsDir() : null}
-                        onOpenHistory={() => openInternal(HISTORY_URL, "Histórico")}
-                        onOpenBookmarks={() => openInternal(BOOKMARKS_URL, "Favoritos")}
-                        onReset={() => dispatch({ type: "tabs/reset" })}
-                        siteTabs={siteTabs}
-                        onOpenUrl={(url) => openUrl(url, true)}
-                        requestedSection={settingsRequest}
-                        onNotice={setNotice}
-                      />
+                      <Suspense fallback={<p className="library-empty">Abrindo…</p>}>
+                        <SettingsPage
+                          prefs={prefs}
+                          setPrefs={setPrefs}
+                          onUnpauseHost={(host) =>
+                            dispatch({ type: "prefs/pause-host", host, pause: false })
+                          }
+                          desktop={desktop !== null}
+                          isMac={isMac}
+                          permissions={desktop ? sitePermissions : null}
+                          onPermissionChange={(origin, type, value) => {
+                            if (!desktop) return;
+                            void desktop
+                              .permissionsSet(origin, type, value)
+                              .then(refreshPermissions);
+                          }}
+                          update={update}
+                          onCheckUpdate={() => void desktop?.updateCheck()}
+                          onInstallUpdate={() => void desktop?.updateInstall()}
+                          appVersion={appVersion}
+                          onShowWhatsNew={
+                            appVersion
+                              ? () => setWhatsNew({ from: null, to: appVersion, celebrate: false })
+                              : null
+                          }
+                          downloadsDir={downloadsDir}
+                          onOpenDownloadsDir={
+                            desktop ? () => void desktop.openDownloadsDir() : null
+                          }
+                          onOpenHistory={() => openInternal(HISTORY_URL, "Histórico")}
+                          onOpenBookmarks={() => openInternal(BOOKMARKS_URL, "Favoritos")}
+                          onReset={() => dispatch({ type: "tabs/reset" })}
+                          siteTabs={siteTabs}
+                          onOpenUrl={(url) => openUrl(url, true)}
+                          requestedSection={settingsRequest}
+                          onNotice={setNotice}
+                        />
+                      </Suspense>
                     ) : pageUrl === ACCOUNT_URL ? (
-                      <AccountPage
-                        bridge={account.bridge}
-                        state={account.state}
-                        desktop={desktop}
-                        onNotice={setNotice}
-                      />
+                      <Suspense fallback={<p className="library-empty">Abrindo…</p>}>
+                        <AccountPage
+                          bridge={account.bridge}
+                          state={account.state}
+                          desktop={desktop}
+                          onNotice={setNotice}
+                        />
+                      </Suspense>
                     ) : pageUrl === DOWNLOADS_URL ? (
                       <DownloadsManager
                         downloads={state.downloads}
@@ -3231,17 +3259,19 @@ export function AgzosBrowser() {
                     ) : pageUrl === PDF_HELP_URL ? (
                       <PdfHelpPage onOpenUrl={(url) => openUrl(url, true)} version={appVersion} />
                     ) : pageUrl === SCRATCHPAD_URL ? (
-                      <ScratchpadPage
-                        desktop={desktop}
-                        tabs={state.tabs
-                          .filter((tab) => entryOf(tab).kind === "page")
-                          .map((tab) => ({
-                            id: tab.id,
-                            title: entryOf(tab).title,
-                            url: entryOf(tab).url,
-                          }))}
-                        target={scratchTarget}
-                      />
+                      <Suspense fallback={<p className="library-empty">Abrindo…</p>}>
+                        <ScratchpadPage
+                          desktop={desktop}
+                          tabs={state.tabs
+                            .filter((tab) => entryOf(tab).kind === "page")
+                            .map((tab) => ({
+                              id: tab.id,
+                              title: entryOf(tab).title,
+                              url: entryOf(tab).url,
+                            }))}
+                          target={scratchTarget}
+                        />
+                      </Suspense>
                     ) : isVideosUrl(pageUrl) ? (
                       <Suspense fallback={<p className="library-empty">Abrindo Vídeos…</p>}>
                         <VideosPage url={pageUrl} />
@@ -3309,24 +3339,26 @@ export function AgzosBrowser() {
               />
             )}
             {prefs.aiOpen && !state.fullscreen && (
-              <AiPanel
-                desktop={desktop}
-                tab={{
-                  id: activeTab.id,
-                  url: current.url,
-                  title: current.title,
-                  private: Boolean(activeTab.private),
-                  page: current.kind === "page",
-                }}
-                model={prefs.aiModel}
-                onModel={(aiModel) => setPrefs({ aiModel })}
-                sidebar={prefs.aiSidebar}
-                onSidebar={(aiSidebar) => setPrefs({ aiSidebar })}
-                chatWidth={prefs.aiChatWidth}
-                onChatWidth={(aiChatWidth) => setPrefs({ aiChatWidth })}
-                onClose={() => setPrefs({ aiOpen: false })}
-                onOpenUrl={(url) => openUrl(url, true)}
-              />
+              <Suspense fallback={null}>
+                <AiPanel
+                  desktop={desktop}
+                  tab={{
+                    id: activeTab.id,
+                    url: current.url,
+                    title: current.title,
+                    private: Boolean(activeTab.private),
+                    page: current.kind === "page",
+                  }}
+                  model={prefs.aiModel}
+                  onModel={(aiModel) => setPrefs({ aiModel })}
+                  sidebar={prefs.aiSidebar}
+                  onSidebar={(aiSidebar) => setPrefs({ aiSidebar })}
+                  chatWidth={prefs.aiChatWidth}
+                  onChatWidth={(aiChatWidth) => setPrefs({ aiChatWidth })}
+                  onClose={() => setPrefs({ aiOpen: false })}
+                  onOpenUrl={(url) => openUrl(url, true)}
+                />
+              </Suspense>
             )}
           </div>
         </div>

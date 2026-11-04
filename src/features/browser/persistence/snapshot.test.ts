@@ -201,6 +201,7 @@ describe("migração da 1.3", () => {
         railCollapsed: true,
         pausedHosts: ["x.com"],
         castOrigins: ["https://flix.rsolutionsbr.com"],
+        passkeys: "click",
         bookmarksBar: true,
         searchSuggestions: true,
         hibernate: true,

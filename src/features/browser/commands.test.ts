@@ -61,6 +61,7 @@ function context(state: BrowserState = initialState, desktop = false) {
     devtoolsEnabled: () => true,
     devtoolsSide: vi.fn(),
     openYtdlp: vi.fn(),
+    ytdlpQuick: vi.fn(),
     sendToFlix: vi.fn(),
     flixConfigured: () => true,
     openEditor: vi.fn(),
