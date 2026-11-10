@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img alt="Versão" src="https://img.shields.io/badge/vers%C3%A3o-4.7.0-D10A11?style=for-the-badge">
+  <img alt="Versão" src="https://img.shields.io/badge/vers%C3%A3o-5.1.2-D10A11?style=for-the-badge">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-44-0E0E0E?style=for-the-badge&logo=electron&logoColor=white">
   <img alt="React" src="https://img.shields.io/badge/React-19-0E0E0E?style=for-the-badge&logo=react&logoColor=61DAFB">
   <img alt="Plataformas" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-0E0E0E?style=for-the-badge">
@@ -28,9 +28,11 @@
 </p>
 
 O **Agzos Browser** é um navegador desktop em Electron com a identidade da Agzos (preto
-`#0E0E0E`, vermelho `#D10A11`, branco `#FFFDFD`). Ele junta navegação de verdade e adblock
-real com IA, um cofre de senhas e ferramentas para quem desenvolve. Tudo isso fica numa
-casca única, com tema escuro ou claro e efeito de vidro.
+`#0E0E0E`, vermelho `#D10A11`, branco `#FFFDFD`). Reúne navegação Chromium, bloqueio real de
+anúncios e rastreadores, extensões, ferramentas locais, terminal, mídia e integrações como
+Agzos AI, Agzos Key, Chromecast e Flix. A interface oferece temas claro e escuro. A prévia
+web serve para desenvolvimento e usa dados simulados em recursos de navegação; integrações
+que exigem acesso ao sistema ficam no app desktop.
 
 <img src="docs/readme/divider.svg" width="100%" alt="">
 
@@ -57,6 +59,7 @@ casca única, com tema escuro ou claro e efeito de vidro.
         <li>Adblock real com as listas do uBlock Origin, incluindo scriptlets e regras cosméticas</li>
         <li>Permissões por site, guia anônima e zoom por site</li>
         <li><b>Agzos Key</b>: cofre de senhas e códigos MFA (TOTP) com preenchimento automático</li>
+        <li>Passkeys configuráveis e desbloqueio biométrico opcional do cofre (Touch ID ou Windows Hello)</li>
         <li>Identidade de Chrome para o login do Google funcionar nas guias</li>
       </ul>
     </td>
@@ -77,6 +80,7 @@ casca única, com tema escuro ou claro e efeito de vidro.
         <li><b>API Scratchpad</b>: captura e reenvia requisições da guia</li>
         <li><b>Mira de elemento</b> (Ctrl+Shift+C): cores HEX, fonte e classes Tailwind</li>
         <li>Terminal integrado (embaixo, à direita ou flutuante), com SSH, voz e CLIs de IA</li>
+        <li>Editor de código, portas em uso, túneis HTTPS e captura de requisições</li>
       </ul>
     </td>
   </tr>
@@ -103,6 +107,7 @@ casca única, com tema escuro ou claro e efeito de vidro.
       <h3>📥 Downloads e tema por site</h3>
       <ul>
         <li><b>Gerenciador de downloads</b> (Ctrl+J): filtros, busca, etiquetas, retomar com Range, mudar destino e exportar JSON/CSV</li>
+        <li>Downloads de vídeo com yt-dlp, fila, playlists, retomada e teste de compatibilidade</li>
         <li>Pastas por tipo e regras por tipo, site ou nome</li>
         <li><b>Dark por site</b>: a lua na barra de URL escurece só aquele domínio, sem recarregar e sem inverter fotos e vídeos</li>
       </ul>
@@ -113,6 +118,25 @@ casca única, com tema escuro ou claro e efeito de vidro.
         <li><b>ColorTools</b>: conta-gotas com lupa, cores da página, gradiente, paletas e histórico</li>
         <li><b>PDF Tools</b> local: editar, assinar, organizar, juntar, dividir, comprimir, senha AES-256, formulários e OCR</li>
         <li>Nada sai do computador; IA e nuvem só com consentimento</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📺 Mídia e transmissão</h3>
+      <ul>
+        <li>Bibliotecas locais de vídeos e músicas, com favoritos, playlists e players próprios</li>
+        <li>Picture-in-Picture em janela flutuante para vídeos</li>
+        <li>Transmissão para Chromecast e Android TV por sites autorizados</li>
+        <li>Envio de links e vídeos ao Flix para baixar na biblioteca do serviço</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>👤 Contas e perfis</h3>
+      <ul>
+        <li>Conta Agzos com autenticação, recuperação por códigos e sincronização opcional do cofre cifrado</li>
+        <li>Perfis Google separados, cada um em sua própria janela e sessão</li>
+        <li>Credenciais e tokens ficam no processo principal e protegidos pelo cofre do sistema</li>
       </ul>
     </td>
   </tr>
@@ -156,12 +180,13 @@ Baixe a versão mais recente em **[agzosagency.com.br/browser](https://agzosagen
 
 | Sistema                       | Pacote                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------- |
-| Windows 10/11 (x64)           | `Agzos-Browser-win32-x64.zip`: descompacte e abra `AgzosBrowser.exe`   |
+| Windows 10/11 (x64)           | Instalador por usuário `.exe` ou `Agzos-Browser-win32-x64.zip`         |
 | macOS (Apple Silicon / Intel) | `.dmg` ou `.app.zip` (`mac-arm64` / `mac-x64`)                         |
 | Linux (x64)                   | `Agzos-Browser-linux-x64.tar.gz`: descompacte e rode `./agzos-browser` |
 
 O app procura atualizações sozinho (`latest.json` com SHA-256 de cada pacote). Depois de
 atualizar, ele mostra o aviso **"Atualizado com sucesso"** com as novidades da versão.
+O instalador do Windows não exige administrador; o ZIP continua disponível como opção portátil.
 
 <p align="right"><a href="#topo">↑ topo</a></p>
 
@@ -197,8 +222,8 @@ Requisitos: [Bun](https://bun.sh) e Node 22.
 
 ```sh
 bun install
-bun run dev            # versão web da casca em http://localhost:8080
-bun run desktop:build  # bundle do app (dist/) + bibliotecas do main
+bun run dev            # prévia web da casca
+bun run desktop:build  # prepara dist/ e os módulos do processo principal
 bun run desktop:start  # abre o app Electron
 ```
 
@@ -220,19 +245,22 @@ electron/            processo principal (main.cjs) e módulos puros testáveis
   ai.cjs             Agzos AI (Groq), só no main; chave no safeStorage
   extensions.cjs     extensões MV3, cópia de execução e acesso por site
   ports*.cjs         painel de portas;  tunnel.cjs  túnel cloudflared
-  …                  db (SQLite), downloads, PWA, terminal, leitor, captura…
+  …                  SQLite, downloads, PWA, terminal, leitor, captura…
 src/
   features/browser/  casca: chrome.tsx, comandos, reducer, persistência (BrowserStore)
   features/*         AI, Key, terminal, extensões, leitura, notas, ferramentas…
   styles.css         tokens do tema (escuro/claro, acento, vidro)
 e2e/                 Playwright (web e Electron)
 scripts/             build-all.sh (4 plataformas) e release-browser.sh
+services/accounts/   API separada de Contas Agzos (Bun + SQLite)
 docs/                PRDs por versão, prints e notas técnicas
 ```
 
 - O estado do navegador passa só pelo `BrowserStore`: SQLite no app e `localStorage` na web.
 - Os painéis da barra (⋯, downloads, extensões, ferramentas) rodam numa camada acima da página, e a página continua viva por baixo.
 - Toda ação vem do registro de comandos (`commands.ts`). Os atalhos, o menu de contexto e o menu do Mac usam os mesmos IDs.
+- O processo principal é a única parte do app que conversa com serviços externos privilegiados ou acessa segredos; as pontes com a interface passam por IPC.
+- A API de Contas Agzos é um serviço separado, servido em `/browser-api/v1`; não faz parte do bundle Electron.
 - Regras do projeto e decisões por versão: [`AGENTS.md`](AGENTS.md).
 
 <p align="right"><a href="#topo">↑ topo</a></p>
@@ -249,7 +277,8 @@ bun run test:e2e:web                                 # Playwright na versão web
 xvfb-run -a bun run test:e2e:desktop                 # Playwright no Electron (sem tela: xvfb-run)
 ```
 
-Rode todos antes de cada publicação.
+Antes de publicar, rode os testes unitários, lint, typecheck e as duas suítes e2e. Em Linux sem
+display, use `xvfb-run -a` para a suíte desktop.
 
 <p align="right"><a href="#topo">↑ topo</a></p>
 
@@ -264,9 +293,9 @@ bash scripts/build-all.sh
 ```
 
 O script gera os pacotes de Windows, Linux e macOS (arm64 e x64) com o Electron da castLabs
-(Widevine), assina o app do Mac (ad-hoc) e publica com `scripts/release-browser.sh`. A
-publicação atualiza o `latest.json` que o app consulta. Cada versão ganha uma entrada em
-`src/features/browser/changelog.ts`.
+(Widevine) e publica com `scripts/release-browser.sh`. A assinatura do app para macOS segue
+o certificado configurado no processo de release. A publicação atualiza o `latest.json` que
+o app consulta. Cada versão precisa de uma entrada em `src/features/browser/changelog.ts`.
 
 <p align="right"><a href="#topo">↑ topo</a></p>
 
@@ -279,7 +308,11 @@ publicação atualiza o `latest.json` que o app consulta. Cada versão ganha uma
 - [Login do Google no app desktop](docs/login-google-desktop.md): a identidade de Chrome e como testar
 - [PWA como app próprio no macOS](docs/pwa-macos.md): arquitetura, roteiro de teste e limitações
 - [Roadmap Opera/Vivaldi](docs/roadmap-opera-vivaldi.md): diagnóstico e evolução por fases
+- [Ponte Chromecast](docs/cast-bridge.md): contrato da API `window.agzosCast` para sites autorizados
+- [Contas Agzos](services/accounts/README.md): API, autenticação e sincronização cifrada do cofre
 - PRDs por versão em [`docs/prd/`](docs/prd/), por exemplo:
+  - [5.1.0: passkeys, biometria, fila de downloads, terminal e desempenho](docs/prd/v5.1.0-downloads-terminal-key-perf.md)
+  - [4.9: janela de vídeo e Picture-in-Picture](docs/prd/v4.9-janela-de-video.md)
   - [4.6: extensões em pop-up, leitura na barra de URL e ferramentas sem repetição](docs/prd/v4.6-extensoes-popup-leitura-barra.md)
   - [4.6.1: Chrome Web Store, pop-up que não encolhe e clique pelo manifest](docs/prd/v4.6.1-web-store-popup-manifest.md)
   - [4.7.0: gerenciador de downloads, tema por site, ColorTools e PDF Tools](docs/prd/v4.7.0-downloads-tema-cores-pdf.md)
