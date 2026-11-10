@@ -7,6 +7,30 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.2.0",
+    date: "2026-11-10",
+    items: [
+      "Novo: escolha entre vários provedores de IA, descubra modelos disponíveis e use pool com troca automática apenas em erros de cota.",
+      "Novo: sincronização ponta a ponta das chaves e configurações de IA entre o Agzos Browser e o Agzos Browser Android 1.0.4, com código de pareamento e gerenciamento de aparelhos.",
+      "Segurança: chaves, código de sincronização e dados decifrados permanecem no processo principal; o código nunca é enviado ao servidor.",
+    ],
+  },
+  {
+    version: "5.1.2",
+    date: "2026-11-05",
+    items: [
+      "Corrigido: o logo da página inicial mantém as cores vermelho e branco sobre fundo preto no tema escuro.",
+    ],
+  },
+  {
+    version: "5.1.1",
+    date: "2026-11-05",
+    items: [
+      "Melhorado: novo logo Agzos em vermelho e branco sobre fundo preto.",
+      'Corrigido: "Salvar imagem como" agora inicia o download de imagens PNG com nome vindo da URL quando o Chromium não informa um nome de arquivo.',
+    ],
+  },
+  {
     version: "5.1.0",
     date: "2026-11-04",
     items: [

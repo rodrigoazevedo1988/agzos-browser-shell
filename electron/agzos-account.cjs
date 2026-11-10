@@ -255,11 +255,22 @@ function createAgzosAccount({
    * Chamada à API: { ok, status, data } ou { ok:false, error } (sem lançar). `type` manda o
    * corpo cru (foto) com esse Content-Type; `reply: "bytes"` devolve a resposta como bytes.
    */
-  async function request(method, route, body, { auth = false, type = null, reply = "json" } = {}) {
+  async function request(
+    method,
+    route,
+    body,
+    {
+      auth = false,
+      token: authToken = null,
+      clearOnUnauthorized = true,
+      type = null,
+      reply = "json",
+    } = {},
+  ) {
     const headers = { "X-Agzos-Client": `agzos-browser/${clientVersion}` };
     if (body !== undefined) headers["Content-Type"] = type ?? "application/json";
     if (auth) {
-      const token = load()?.token;
+      const token = authToken || load()?.token;
       if (!token) return { ok: false, status: 401, error: MESSAGES.loggedOut };
       headers.Authorization = `Bearer ${token}`;
     }
@@ -297,12 +308,15 @@ function createAgzosAccount({
     if (!response.ok) {
       const message = isObject(data?.error) ? text(data.error.message, 300) : "";
       // Sessão recusada pelo servidor: sai daqui também (os dados locais ficam).
-      if (auth && response.status === 401) save(null);
+      if (auth && !authToken && clearOnUnauthorized && response.status === 401) save(null);
       return {
         ok: false,
         status: response.status,
         code: isObject(data?.error) ? text(data.error.code, 40) : "",
         error: message || MESSAGES.invalid,
+        // Internal sync callers need the compare-and-swap payload from a 409. This object
+        // never crosses account:* IPC; the renderer only receives mapped status text.
+        data: isObject(data) ? data : {},
       };
     }
     return { ok: true, status: response.status, data: isObject(data) ? data : {} };
@@ -375,6 +389,59 @@ function createAgzosAccount({
       if (load()?.token) await request("POST", "/logout", undefined, { auth: true });
       if (stored) save(null);
       return { ok: true, state: view() };
+    },
+
+    /** API interna do main para Agzos Sync. Nenhum token/ciphertext sai desta camada. */
+    async syncVaultGet() {
+      return request("GET", "/vault", undefined, { auth: true });
+    },
+    async syncVaultPut(baseVersion, ciphertext) {
+      return request("PUT", "/vault", { baseVersion, ciphertext }, { auth: true });
+    },
+    async syncVaultDelete(password) {
+      return request("DELETE", "/vault", { password: text(password, 512) }, { auth: true });
+    },
+    async syncDevices() {
+      return request("GET", "/devices", undefined, { auth: true });
+    },
+    async syncRevokeDevice(id) {
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) {
+        return { ok: false, status: 404, code: "not_found", error: MESSAGES.invalid };
+      }
+      return request("DELETE", `/devices/${id}`, undefined, { auth: true });
+    },
+    /**
+     * Valida a senha sem substituir a sessão persistida. O token temporário só vive nesta
+     * pilha do main e recebe POST /logout imediatamente; nunca é salvo nem devolvido.
+     */
+    async verifyPassword(password) {
+      const current = load();
+      if (!current?.token || !current.user?.email) {
+        return { ok: false, status: 401, code: "unauthorized", error: MESSAGES.loggedOut };
+      }
+      const result = await request("POST", "/login", {
+        email: current.user.email,
+        password: text(password, 512),
+        device,
+      });
+      if (!result.ok) return result;
+      const temporaryToken = typeof result.data?.token === "string" ? result.data.token : "";
+      if (!temporaryToken)
+        return { ok: false, status: 502, code: "invalid", error: MESSAGES.invalid };
+      const closed = await request("POST", "/logout", undefined, {
+        auth: true,
+        token: temporaryToken,
+        clearOnUnauthorized: false,
+      });
+      if (!closed.ok) {
+        return {
+          ok: false,
+          status: closed.status,
+          code: "temporary_logout_failed",
+          error: "Não foi possível encerrar a sessão temporária. Tente de novo.",
+        };
+      }
+      return { ok: true };
     },
 
     /** No início: confere a sessão (e troca o token antigo). Offline, fica como está. */

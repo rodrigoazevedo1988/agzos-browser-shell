@@ -92,6 +92,7 @@ const {
 } = require("./hibernate.cjs");
 const { createGxControl, runSpeedTest } = require("./gx-control.cjs");
 const { createAi, AGENT_PLAN_SYSTEM, parseAgentPlan } = require("./ai.cjs");
+const { createAgzosSync } = require("./agzos-sync.cjs");
 const { createTerminals, cwdReader, terminalKeepsBrowserKey } = require("./terminal.cjs");
 const {
   cleanAliases,
@@ -2973,6 +2974,7 @@ function createWindow({
   });
   window.on("focus", () => {
     lastFocused = ctx;
+    if (!profile && !pwaHost) void agzosSyncService().onAppOpen();
   });
   let boundsTimer = null;
   const saveBoundsSoon = () => {
@@ -6085,11 +6087,35 @@ function registerIpc() {
   ipcMain.handle("gx:cache-size", () => gxCacheSize());
   ipcMain.handle("gx:clear-cache", () => gxClearCache());
   // --- Agzos AI (4.0): a chave e as chamadas à Groq ficam aqui; a casca só vê o texto. ---
-  ipcMain.handle("ai:state", () => aiService().state());
-  ipcMain.handle("ai:set-key", (_event, { key } = {}) => aiService().setKey(key));
-  ipcMain.handle("ai:remove-key", () => aiService().removeKey());
-  ipcMain.handle("ai:models", (_event, { refresh } = {}) =>
-    aiService().models({ refresh: Boolean(refresh) }),
+  const aiShell = (event) =>
+    Boolean(
+      ctxOfEvent(event) &&
+      isAppInterface(event.sender) &&
+      event.senderFrame === event.sender.mainFrame,
+    );
+  ipcMain.handle("ai:state", (event) => (aiShell(event) ? aiService().state() : null));
+  ipcMain.handle("ai:set-key", async (event, payload = {}) => {
+    if (!aiShell(event)) return { ok: false, error: "request" };
+    const result = await aiService().setKey(payload);
+    if (result.ok) agzosSyncService().scheduleSync();
+    return result;
+  });
+  ipcMain.handle("ai:remove-key", (event, { provider } = {}) => {
+    if (!aiShell(event)) return { ok: false, error: "request" };
+    const result = aiService().removeKey(provider);
+    if (result.ok) agzosSyncService().scheduleSync();
+    return result;
+  });
+  ipcMain.handle("ai:providers", (event) => (aiShell(event) ? aiService().providers() : null));
+  ipcMain.handle("ai:configure", (_event, config = {}) => {
+    const result = aiService().configure(config);
+    if (result.ok) agzosSyncService().scheduleSync();
+    return result;
+  });
+  ipcMain.handle("ai:models", (event, { provider, refresh } = {}) =>
+    aiShell(event)
+      ? aiService().models({ provider, refresh: Boolean(refresh) })
+      : { ok: false, error: "request" },
   );
   // Conversas (4.1.3): a lista vai para todas as janelas; as mensagens, só quando pedidas.
   ipcMain.handle("ai:library", () => aiService().library());
@@ -9443,11 +9469,12 @@ function aiService() {
         return await net.fetch(url, init);
       } catch (error) {
         if (init?.signal?.aborted) throw error;
-        console.log(`Agzos: IA: net.fetch falhou (${error?.message}); usando o fetch do Node.`);
+        console.log("Agzos: IA: net.fetch falhou; usando o fetch do Node.");
         return fetch(url, init);
       }
     },
     database,
+    allowTestKeyring: !app.isPackaged && process.env.AGZOS_TEST_BASIC_KEYRING === "1",
     ...(testUrl ? { baseUrl: testUrl } : {}),
   });
   return ai;
@@ -9944,6 +9971,7 @@ const GOOGLE_ACCOUNT_COOKIE_URL = "https://accounts.google.com";
 const LIST_ACCOUNTS_ORIGIN = "https://www.google.com";
 const NEW_PROFILE_LABEL = "Nova conta Google";
 let accountClient = null;
+let agzosSyncClient = null;
 let profileStore = null;
 let accountReady = Promise.resolve();
 let splashDone = Promise.resolve();
@@ -9991,6 +10019,20 @@ function accountService() {
   return accountClient;
 }
 
+function agzosSyncService() {
+  allowTestKeyring();
+  agzosSyncClient ??= createAgzosSync({
+    userDataDir: app.getPath("userData"),
+    safeStorage,
+    account: accountService(),
+    getAi: aiService,
+    clipboard,
+    allowTestKeyring: !app.isPackaged && process.env.AGZOS_TEST_BASIC_KEYRING === "1",
+    deviceLabel: `Agzos Browser em ${os.hostname()} (${process.platform})`.slice(0, 120),
+  });
+  return agzosSyncClient;
+}
+
 function accountSnapshot() {
   const state = accountService().state();
   const all = profileStore?.list() ?? [];
@@ -10000,6 +10042,7 @@ function accountSnapshot() {
     lockedProfiles: state.loggedIn ? 0 : all.length,
     profileStatus: profileStatusOf(all),
     pickerOnStart: googleProfiles.pickerPrefOf(database?.getMeta("profilePicker")).showOnStart,
+    sync: agzosSyncService().state(),
   };
 }
 
@@ -10034,6 +10077,11 @@ function onAccountChanged() {
   if (accountWasLoggedIn && !loggedIn) closeProfileWindows(() => true);
   accountWasLoggedIn = loggedIn;
   broadcastAccount();
+  if (loggedIn && !pwaHost) {
+    void agzosSyncService()
+      .accountChanged(accountService().state().email)
+      .then(() => agzosSyncService().onAppOpen());
+  }
 }
 
 function closeProfileWindows(match) {
@@ -10309,15 +10357,35 @@ function registerAccountIpc() {
         return { ok: false, error: "Algo deu errado. Tente de novo." };
       });
   const withSnapshot = (result) => ({ ...result, account: accountSnapshot() });
+  // Secret-bearing sync actions accept messages only from the top frame of a shell window.
+  // Page WebContentsViews, side panels, extension popups and other windows do not pass this.
+  const syncShell = (event) =>
+    Boolean(
+      ctxOfEvent(event) &&
+      isAppInterface(event.sender) &&
+      event.senderFrame === event.sender.mainFrame,
+    );
   ipcMain.handle("account:state", () => accountSnapshot());
   ipcMain.handle("account:signup", (_event, payload = {}) =>
-    call(async () => withSnapshot(await accountService().signup(payload))),
+    call(async () =>
+      withSnapshot(
+        await agzosSyncService().runAccountMutation(() => accountService().signup(payload)),
+      ),
+    ),
   );
   ipcMain.handle("account:login", (_event, payload = {}) =>
-    call(async () => withSnapshot(await accountService().login(payload))),
+    call(async () =>
+      withSnapshot(
+        await agzosSyncService().runAccountMutation(() => accountService().login(payload)),
+      ),
+    ),
   );
-  ipcMain.handle("account:logout", () =>
-    call(async () => withSnapshot(await accountService().logout())),
+  ipcMain.handle("account:logout", (_event, { keepKeys = true } = {}) =>
+    call(async () =>
+      withSnapshot(
+        await agzosSyncService().logout(() => accountService().logout(), keepKeys !== false),
+      ),
+    ),
   );
   ipcMain.handle("account:me", () => call(async () => withSnapshot(await accountService().me())));
   ipcMain.handle("account:recover", (_event, payload = {}) =>
@@ -10330,7 +10398,84 @@ function registerAccountIpc() {
     call(() => accountService().regenerateCodes(payload)),
   );
   ipcMain.handle("account:delete", (_event, payload = {}) =>
-    call(async () => withSnapshot(await accountService().deleteAccount(payload))),
+    call(async () =>
+      withSnapshot(
+        await agzosSyncService().forgetAfterDelete(() => accountService().deleteAccount(payload)),
+      ),
+    ),
+  );
+  ipcMain.handle("account:sync-state", (event) =>
+    syncShell(event) ? agzosSyncService().state() : null,
+  );
+  ipcMain.handle("account:sync-generate", (event) =>
+    syncShell(event)
+      ? agzosSyncService().generateCode()
+      : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-activate", (event, payload = {}) =>
+    syncShell(event)
+      ? agzosSyncService().activate(payload.code, { joining: payload.joining === true })
+      : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-now", (event) =>
+    syncShell(event) ? agzosSyncService().syncNow() : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-copy-code", (event) =>
+    syncShell(event) ? agzosSyncService().copyCode() : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-clear-code-clipboard", (event) => {
+    if (!syncShell(event)) return { ok: false };
+    agzosSyncService().clearCopiedCode();
+    return { ok: true };
+  });
+  ipcMain.handle("account:sync-display-code", async (event, { password } = {}) => {
+    if (!syncShell(event)) return { ok: false, error: "Ação indisponível." };
+    const bio = createKeyBiometrics({
+      userDataDir: app.getPath("userData"),
+      safeStorage,
+      systemPreferences,
+    });
+    const availability = await bio.availability(true);
+    if (availability.available) {
+      try {
+        await bio.verify();
+      } catch (error) {
+        return {
+          ok: false,
+          code: error?.code === "bio_cancelled" ? "cancelled" : "authentication",
+          error:
+            error?.code === "bio_cancelled"
+              ? "Autenticação cancelada."
+              : "Não foi possível confirmar sua identidade.",
+        };
+      }
+      return agzosSyncService().displayCode();
+    }
+    if (typeof password !== "string" || !password) return { ok: false, code: "password-required" };
+    return agzosSyncService().displayCode(password);
+  });
+  ipcMain.handle("account:sync-regenerate", (event) =>
+    syncShell(event)
+      ? agzosSyncService().regenerateCode()
+      : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-lost-code", (event, { password } = {}) =>
+    syncShell(event)
+      ? agzosSyncService().lostCode(password)
+      : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-devices", (event) =>
+    syncShell(event) ? agzosSyncService().devices() : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-revoke-device", (event, { id } = {}) =>
+    syncShell(event)
+      ? agzosSyncService().revokeDevice(id)
+      : { ok: false, error: "Ação indisponível." },
+  );
+  ipcMain.handle("account:sync-account-change", (event, { keepKeys } = {}) =>
+    syncShell(event)
+      ? agzosSyncService().resolveAccountChange(keepKeys !== false)
+      : { ok: false, error: "Ação indisponível." },
   );
   ipcMain.handle("account:services", () => call(() => accountService().services()));
   // Foto de perfil: o arquivo é escolhido aqui, no diálogo; a casca não manda caminho nem bytes.

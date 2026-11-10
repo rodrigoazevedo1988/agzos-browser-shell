@@ -8,6 +8,7 @@ GitHub roda só lint, typecheck, testes unitários e e2e. Ele não gera nem publ
 
 ```sh
 bash scripts/build-all.sh   # a versão vem de VERSION= no topo do script
+AGZOS_SKIP_RELEASE=1 bash scripts/build-all.sh  # só gera artefatos locais; não publica nem atualiza latest.json
 ```
 
 Antes de publicar, rode `bun run lint`, `bun run typecheck`, `bun run test`,

@@ -57,6 +57,24 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // Cofre do Agzos Sync: um blob cifrado por conta (o servidor nunca o interpreta).
+    // version começa em 1 e sobe 1 a cada escrita aceita; apagar o cofre apaga a linha.
+    // sessions.public_id é o id opaco do aparelho (nunca o token nem o sha256 dele):
+    // sessões que já existem ganham um id aleatório aqui, sem perder a validade.
+    version: 3,
+    sql: `
+      CREATE TABLE vaults (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        ciphertext TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      ALTER TABLE sessions ADD COLUMN public_id TEXT;
+      UPDATE sessions SET public_id = lower(hex(randomblob(16))) WHERE public_id IS NULL;
+      CREATE UNIQUE INDEX sessions_public_id ON sessions(public_id);
+    `,
+  },
 ];
 
 export function openDatabase(file: string): Database {

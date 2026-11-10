@@ -46,6 +46,7 @@ function parseMessage(item) {
         }
       : {}),
     ...(typeof item.model === "string" ? { model: item.model.slice(0, 120) } : {}),
+    ...(typeof item.provider === "string" ? { provider: item.provider.slice(0, 40) } : {}),
   };
 }
 

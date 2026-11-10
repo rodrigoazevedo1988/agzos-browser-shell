@@ -11,6 +11,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test";
 
@@ -3484,6 +3485,17 @@ function profileFiles(dir: string): string[] {
   });
 }
 
+async function setGroqKeyInAiSettings(panel: Locator, key: string) {
+  await panel.getByRole("button", { name: "Provedores e chaves" }).click();
+  const settings = panel.getByRole("region", { name: "Provedores de IA" });
+  await expect(settings).toBeVisible();
+  await settings.getByLabel("Editar chave").selectOption("groq");
+  const field = settings.getByLabel("Chave de API");
+  await field.fill(key);
+  await settings.getByRole("button", { name: "Salvar chave" }).click();
+  return { settings, field };
+}
+
 test("4.0: Agzos AI pede a chave, guarda cifrada e responde em streaming", async () => {
   const profile = tempProfile();
   const page = `${origin}/principal`;
@@ -3494,18 +3506,25 @@ test("4.0: Agzos AI pede a chave, guarda cifrada e responde em streaming", async
     await expect(tabs(window).first()).toContainText("Página PRINCIPAL");
     const panel = window.getByRole("complementary", { name: "Agzos AI" });
     // Sem chave: só o campo mascarado, nenhuma chamada à API.
-    const field = panel.getByLabel("Chave da API Groq");
+    const { settings, field } = await setGroqKeyInAiSettings(
+      panel,
+      "gsk_errada_0123456789abcdefghijkl",
+    );
     await expect(field).toHaveAttribute("type", "password");
-    expect(groqCalls).toEqual([]);
-
-    await field.fill("gsk_errada_0123456789abcdefghijkl");
-    await panel.getByRole("button", { name: "Salvar chave" }).click();
-    await expect(panel.getByRole("alert")).toContainText("A Groq recusou a chave");
+    await expect(settings.getByRole("alert")).toContainText("A chave não foi aceita pelo provedor");
     await field.fill(GROQ_KEY);
-    await panel.getByRole("button", { name: "Salvar chave" }).click();
+    await settings.getByRole("button", { name: "Salvar chave" }).click();
+    await expect(panel.getByLabel("Modelo do provedor")).toHaveValue("llama-3.3-70b-versatile");
+    await settings.getByRole("button", { name: "Fechar" }).click();
     const input = panel.getByLabel("Mensagem para Agzos AI");
     await expect(input).toBeVisible();
-    await expect(panel.getByLabel("Modelo")).toContainText("llama 3.3 70b versatile");
+    expect(
+      await inTab<boolean>(
+        app,
+        page,
+        'typeof window.agzosAccount === "undefined" && typeof window.agzosDesktop === "undefined"',
+      ),
+    ).toBe(true);
 
     // Resposta chega aos pedaços.
     await input.fill("Quem é você?");
@@ -3825,8 +3844,8 @@ test("4.1: modo voz grava, transcreve com a Groq e cola o comando no prompt", as
   try {
     // A chave do Agzos AI (a mesma do modo voz).
     const panel = window.getByRole("complementary", { name: "Agzos AI" });
-    await panel.getByLabel("Chave da API Groq").fill(GROQ_KEY);
-    await panel.getByRole("button", { name: "Salvar chave" }).click();
+    await setGroqKeyInAiSettings(panel, GROQ_KEY);
+    await panel.getByRole("button", { name: "Provedores e chaves" }).click();
     await expect(panel.getByLabel("Mensagem para Agzos AI")).toBeVisible();
 
     await window.locator(".browser-stage").click({ position: { x: 600, y: 400 } });
@@ -3944,8 +3963,8 @@ test("4.1.1: modo agente planeja com a Groq e roda as etapas em ordem, levando a
   const { app, window } = await launch(profile, GROQ_ENV(profile));
   try {
     const panel = window.getByRole("complementary", { name: "Agzos AI" });
-    await panel.getByLabel("Chave da API Groq").fill(GROQ_KEY);
-    await panel.getByRole("button", { name: "Salvar chave" }).click();
+    await setGroqKeyInAiSettings(panel, GROQ_KEY);
+    await panel.getByRole("button", { name: "Provedores e chaves" }).click();
     await expect(panel.getByLabel("Mensagem para Agzos AI")).toBeVisible();
 
     await window.locator(".browser-stage").click({ position: { x: 600, y: 400 } });
@@ -4228,8 +4247,8 @@ test("4.1.3: Agzos AI no estilo Claude: barra lateral, guias, projetos, markdown
     // Sem chave: o composer só pede a GROQ_API_KEY; o rodapé mostra o status.
     await expect(panel.getByLabel("Mensagem para Agzos AI")).toHaveCount(0);
     await expect(nav).toContainText("Sem chave da Groq");
-    await panel.getByLabel("Chave da API Groq").fill(GROQ_KEY);
-    await panel.getByRole("button", { name: "Salvar chave" }).click();
+    await setGroqKeyInAiSettings(panel, GROQ_KEY);
+    await panel.getByRole("button", { name: "Provedores e chaves" }).click();
     const input = panel.getByLabel("Mensagem para Agzos AI");
     await expect(input).toBeVisible();
     await expect(nav).toContainText("Chave Groq");

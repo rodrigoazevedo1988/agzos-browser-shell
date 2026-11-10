@@ -4,6 +4,7 @@
 // esse header depois de um preflight CORS, que esta API nunca aprova).
 import type { Database } from "bun:sqlite";
 import { AVATAR_MAX_BYTES, avatarUploadProblem } from "./avatar.ts";
+import { randomBytes } from "node:crypto";
 import { createLimiter } from "./rate-limit.ts";
 import {
   dummyPasswordHash,
@@ -55,7 +56,12 @@ type UserRow = {
   failed_recoveries: number;
   recovery_locked_until: number;
 };
-type SessionRow = UserRow & { session_id: number; token_hash: string; expires_at: number };
+type SessionRow = UserRow & {
+  session_id: number;
+  token_hash: string;
+  public_id: string;
+  expires_at: number;
+};
 
 /** Catálogo dos Serviços Agzos. Os acessos de verdade chegam na próxima versão. */
 export const SERVICES: {
@@ -104,6 +110,10 @@ export const SERVICES: {
 
 const MESSAGES = {
   badRequest: "Requisição inválida.",
+  noVault: "Esta conta não tem cofre de sincronização.",
+  vaultConflict: "O cofre mudou em outro aparelho.",
+  noDevice: "Aparelho não encontrado.",
+  currentDevice: "Este é o aparelho atual. Para sair dele, use sair da conta.",
   forbidden: "Origem não permitida.",
   notFound: "Endereço não encontrado.",
   noAvatar: "Esta conta não tem foto de perfil.",
@@ -160,6 +170,8 @@ export function createApp({
   const ipSignup = createLimiter({ limit: 10, windowMs: 60 * 60 * 1000, now });
   // Foto: por conta (troca e remoção), 30 por hora.
   const avatarChanges = createLimiter({ limit: 30, windowMs: 60 * 60 * 1000, now });
+  // Cofre: 120 escritas por hora por conta (toda tentativa de PUT conta).
+  const vaultWrites = createLimiter({ limit: 120, windowMs: 60 * 60 * 1000, now });
   const emailLogin = createLimiter({
     limit: config.loginLockThreshold,
     windowMs: config.loginLockMs,
@@ -177,10 +189,10 @@ export function createApp({
       "INSERT INTO users (email, name, password_hash, plan, created_at, updated_at) VALUES (?, ?, ?, 'free', ?, ?) RETURNING id",
     ),
     insertSession: db.query(
-      "INSERT INTO sessions (user_id, token_hash, device, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (user_id, token_hash, device, created_at, last_seen_at, expires_at, public_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ),
     sessionByHash: db.query(
-      "SELECT users.*, sessions.id AS session_id, sessions.token_hash AS token_hash, sessions.expires_at AS expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?",
+      "SELECT users.*, sessions.id AS session_id, sessions.token_hash AS token_hash, sessions.public_id AS public_id, sessions.expires_at AS expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?",
     ),
     touchSession: db.query("UPDATE sessions SET last_seen_at = ? WHERE id = ?"),
     deleteSession: db.query("DELETE FROM sessions WHERE id = ?"),
@@ -218,6 +230,18 @@ export function createApp({
        RETURNING version`,
     ),
     deleteAvatar: db.query("DELETE FROM avatars WHERE user_id = ?"),
+    vaultRow: db.query("SELECT version, ciphertext, updated_at FROM vaults WHERE user_id = ?"),
+    insertVault: db.query(
+      "INSERT INTO vaults (user_id, version, ciphertext, updated_at) VALUES (?, 1, ?, ?)",
+    ),
+    updateVault: db.query(
+      "UPDATE vaults SET version = version + 1, ciphertext = ?, updated_at = ? WHERE user_id = ? RETURNING version",
+    ),
+    deleteVault: db.query("DELETE FROM vaults WHERE user_id = ?"),
+    devices: db.query(
+      "SELECT public_id, device, created_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at, id",
+    ),
+    deviceByPublicId: db.query("SELECT id FROM sessions WHERE user_id = ? AND public_id = ?"),
   };
 
   const publicUser = (user: UserRow) => ({
@@ -247,7 +271,15 @@ export function createApp({
     const token = newSessionToken();
     const at = now();
     const expiresAt = at + config.sessionTtlMs;
-    q.insertSession.run(userId, tokenHash(token), normalizeDevice(device), at, at, expiresAt);
+    q.insertSession.run(
+      userId,
+      tokenHash(token),
+      normalizeDevice(device),
+      at,
+      at,
+      expiresAt,
+      randomBytes(16).toString("hex"),
+    );
     return { token, expiresAt };
   }
 
@@ -538,6 +570,108 @@ export function createApp({
     return json(200, { ok: true, avatarVersion: null });
   }
 
+  // --- Cofre do Agzos Sync (o ciphertext nunca é interpretado nem registrado em log) ---
+
+  type VaultRow = { version: number; ciphertext: string; updated_at: number };
+  const VAULT_MAX_CHARS = 14000;
+
+  function getVault(request: Request) {
+    const row = authenticate(request);
+    const vault = q.vaultRow.get(row.id) as VaultRow | null;
+    if (!vault) throw new HttpError(404, "vault_not_found", MESSAGES.noVault);
+    return json(200, {
+      version: vault.version,
+      ciphertext: vault.ciphertext,
+      updatedAt: vault.updated_at,
+    });
+  }
+
+  async function putVault(request: Request) {
+    const row = authenticate(request);
+    if (!vaultWrites.allowed(String(row.id))) throw rateLimited();
+    vaultWrites.hit(String(row.id));
+    const body = await readBody(request);
+    const baseVersion = body["baseVersion"];
+    const ciphertext = body["ciphertext"];
+    if (
+      typeof baseVersion !== "number" ||
+      !Number.isSafeInteger(baseVersion) ||
+      baseVersion < 0 ||
+      typeof ciphertext !== "string" ||
+      ciphertext.length === 0
+    ) {
+      throw new HttpError(400, "bad_request", MESSAGES.badRequest);
+    }
+    if (ciphertext.length > VAULT_MAX_CHARS) {
+      throw new HttpError(413, "too_large", MESSAGES.tooLarge);
+    }
+    // Comparação e escrita na mesma transação (IMMEDIATE: pega o bloqueio de escrita antes de ler).
+    const result = db
+      .transaction(() => {
+        const at = now();
+        const current = q.vaultRow.get(row.id) as VaultRow | null;
+        if (!current) {
+          if (baseVersion !== 0) return { kind: "missing" as const };
+          q.insertVault.run(row.id, ciphertext, at);
+          return { kind: "ok" as const, version: 1, updatedAt: at };
+        }
+        if (current.version !== baseVersion) return { kind: "conflict" as const, current };
+        const { version } = q.updateVault.get(ciphertext, at, row.id) as { version: number };
+        return { kind: "ok" as const, version, updatedAt: at };
+      })
+      .immediate();
+    if (result.kind === "missing") throw new HttpError(404, "vault_not_found", MESSAGES.noVault);
+    if (result.kind === "conflict") {
+      return json(409, {
+        error: { code: "vault_conflict", message: MESSAGES.vaultConflict },
+        version: result.current.version,
+        ciphertext: result.current.ciphertext,
+        updatedAt: result.current.updated_at,
+      });
+    }
+    return json(200, { version: result.version, updatedAt: result.updatedAt });
+  }
+
+  async function deleteVault(request: Request) {
+    const row = authenticate(request);
+    await requirePassword(request, row);
+    q.deleteVault.run(row.id);
+    return json(200, { ok: true });
+  }
+
+  // --- Aparelhos (sessões). O id é opaco: nunca o token nem o sha256 dele. ---
+
+  function listDevices(request: Request) {
+    const row = authenticate(request);
+    const rows = q.devices.all(row.id, now()) as {
+      public_id: string;
+      device: string;
+      created_at: number;
+      expires_at: number;
+    }[];
+    return json(200, {
+      devices: rows.map((d) => ({
+        id: d.public_id,
+        label: d.device,
+        createdAt: d.created_at,
+        expiresAt: d.expires_at,
+        current: d.public_id === row.public_id,
+      })),
+    });
+  }
+
+  function revokeDevice(request: Request, id: string) {
+    const row = authenticate(request);
+    if (!/^[0-9a-f]{32}$/.test(id)) throw new HttpError(404, "not_found", MESSAGES.noDevice);
+    const target = q.deviceByPublicId.get(row.id, id) as { id: number } | null;
+    if (!target) throw new HttpError(404, "not_found", MESSAGES.noDevice);
+    if (target.id === row.session_id) {
+      throw new HttpError(400, "current_device", MESSAGES.currentDevice);
+    }
+    q.deleteSession.run(target.id);
+    return json(200, { ok: true });
+  }
+
   function services(request: Request) {
     const row = authenticate(request);
     return json(200, {
@@ -574,6 +708,10 @@ export function createApp({
     "GET /avatar": getAvatar,
     "PUT /avatar": putAvatar,
     "DELETE /avatar": deleteAvatar,
+    "GET /vault": getVault,
+    "PUT /vault": putVault,
+    "DELETE /vault": deleteVault,
+    "GET /devices": listDevices,
   };
 
   let lastSweep = 0;
@@ -590,7 +728,12 @@ export function createApp({
       return fail(403, "forbidden", MESSAGES.forbidden);
     }
     if (!request.headers.get("x-agzos-client")) return fail(403, "forbidden", MESSAGES.forbidden);
-    const handler = routes[`${request.method} ${route}`];
+    let handler = routes[`${request.method} ${route}`];
+    const device = request.method === "DELETE" ? /^\/devices\/([^/]+)$/.exec(route) : null;
+    if (!handler && device?.[1]) {
+      const id = device[1];
+      handler = (req) => revokeDevice(req, id);
+    }
     if (!handler) return fail(404, "not_found", MESSAGES.notFound);
     if (now() - lastSweep > 60 * 60 * 1000) {
       lastSweep = now();

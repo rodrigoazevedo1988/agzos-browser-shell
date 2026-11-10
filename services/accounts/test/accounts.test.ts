@@ -482,6 +482,6 @@ describe("foto de perfil: API", () => {
     expect(gone.status).toBe(200);
     expect(count()).toBe(0);
     const versions = db.query("SELECT version FROM schema_migrations ORDER BY version").all();
-    expect(versions).toEqual([{ version: 1 }, { version: 2 }]);
+    expect(versions).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
   });
 });

@@ -41,6 +41,7 @@ import type {
   AiLibrary,
   AiLibraryAction,
   AiState,
+  AiProvidersState,
   DesktopBridge,
 } from "@/features/browser/desktop";
 import { AI_CHAT_WIDTH } from "@/features/browser/store/state";
@@ -57,6 +58,7 @@ import {
   nextRequestId,
 } from "./model";
 import { AI_NEW_CHAT_EVENT } from "./events";
+import { AiProviderSettings } from "./providers";
 
 export const GROQ_KEYS_URL = "https://console.groq.com/keys";
 /** Evento da casca: Ctrl+N com o foco no Agzos AI abre uma conversa nova. */
@@ -285,6 +287,8 @@ export function AiPanel({
   onOpenUrl: (url: string) => void;
 }) {
   const [keyState, setKeyState] = useState<AiState | null>(null);
+  const [providerState, setProviderState] = useState<AiProvidersState | null>(null);
+  const [providerSettings, setProviderSettings] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [chatModel, setChatModel] = useState(model);
@@ -317,15 +321,28 @@ export function AiPanel({
 
   // O padrão mudou (Personalização ou outra janela): o seletor do topo acompanha.
   useEffect(() => setChatModel(model), [model]);
+  useEffect(() => {
+    if (!providerState || !desktop) return;
+    const row = providerState.providers.find((item) => item.id === providerState.activeProvider);
+    setChatModel(row?.model ?? "");
+    if (row?.hasKey)
+      void desktop
+        .aiProviderModels(providerState.activeProvider)
+        .then((result) => setModels(result.ok ? result.models : []));
+    else setModels([]);
+  }, [desktop, providerState]);
 
   const loadModels = useCallback(
     async (refresh = false) => {
       if (!desktop) return;
-      const result = await desktop.aiModels(refresh);
+      const provider = providerState?.activeProvider;
+      const result = provider
+        ? await desktop.aiProviderModels(provider, refresh)
+        : await desktop.aiModels(refresh);
       if (result.ok) setModels(result.models);
       else if (result.error !== "no-key") setError(result);
     },
-    [desktop],
+    [desktop, providerState?.activeProvider],
   );
 
   useEffect(() => {
@@ -336,6 +353,7 @@ export function AiPanel({
       setKeyState(state);
       if (state.hasKey) void loadModels();
     });
+    void desktop.aiProviders().then((value) => alive && setProviderState(value));
     void desktop.aiLibrary().then((value) => alive && setLibrary(value));
     const offLibrary = desktop.onAiLibrary((value) => setLibrary(value));
     const offDelta = desktop.onAiDelta(({ requestId: id, delta }) => {
@@ -469,7 +487,11 @@ export function AiPanel({
       requestId: id,
       chatId,
       projectId: chatId ? null : draftProject,
-      model: chatModel || null,
+      model:
+        (providerState?.providers.find((item) => item.id === providerState.activeProvider)?.hasKey
+          ? chatModel
+          : "") || null,
+      ...(providerState ? { provider: providerState.activeProvider } : {}),
       text: question,
       context,
     });
@@ -541,7 +563,19 @@ export function AiPanel({
     void act({ type: "chat-open", id });
   }
 
-  const hasKey = Boolean(keyState?.hasKey);
+  const activeProvider = providerState?.providers.find(
+    (item) => item.id === providerState.activeProvider,
+  );
+  const hasKey = Boolean(
+    activeProvider?.hasKey ||
+    (providerState?.pool.enabled &&
+      providerState.providers.some(
+        (item) =>
+          item.hasKey &&
+          (item.id === providerState.activeProvider || providerState.pool.order.includes(item.id)),
+      )) ||
+    keyState?.hasKey,
+  );
   const askKey =
     Boolean(desktop && keyState) && (!hasKey || (error !== null && needsKey(error.error)));
   const activeModel = chatModel || models[0] || "";
@@ -565,36 +599,49 @@ export function AiPanel({
         </span>
         <div>
           <strong>Agzos AI</strong>
-          <small>Groq{hasKey && activeModel ? ` · ${modelLabel(activeModel)}` : ""}</small>
+          <small>
+            {activeProvider?.name ?? "Agzos AI"}
+            {hasKey && activeModel ? ` · ${modelLabel(activeModel)}` : ""}
+          </small>
         </div>
       </div>
       <div className="ai-top-actions">
-        {desktop && hasKey && (
+        {desktop && (
           <>
-            <select
-              aria-label="Modelo"
-              className="ai-model-select"
-              value={chatModel}
-              onChange={(event) => setChatModel(event.target.value)}
-              disabled={Boolean(requestId)}
-            >
-              <option value="">Automático{models[0] ? ` (${modelLabel(models[0])})` : ""}</option>
-              {chatModel && !models.includes(chatModel) && (
-                <option value={chatModel}>{modelLabel(chatModel)} (indisponível)</option>
-              )}
-              {models.map((id) => (
-                <option key={id} value={id}>
-                  {modelLabel(id)}
-                </option>
-              ))}
-            </select>
+            {hasKey && (
+              <select
+                aria-label="Modelo"
+                className="ai-model-select"
+                value={chatModel}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setChatModel(value);
+                  if (providerState)
+                    void desktop.aiConfigure({
+                      provider: providerState.activeProvider,
+                      model: value,
+                    });
+                }}
+                disabled={Boolean(requestId)}
+              >
+                <option value="">Automático{models[0] ? ` (${modelLabel(models[0])})` : ""}</option>
+                {chatModel && !models.includes(chatModel) && (
+                  <option value={chatModel}>{modelLabel(chatModel)} (indisponível)</option>
+                )}
+                {models.map((id) => (
+                  <option key={id} value={id}>
+                    {modelLabel(id)}
+                  </option>
+                ))}
+              </select>
+            )}
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setReplacing((value) => !value)}
-              title="Trocar chave"
-              aria-label="Trocar chave"
-              aria-pressed={replacing}
+              onClick={() => setProviderSettings((value) => !value)}
+              title="Provedores e chaves"
+              aria-label="Provedores e chaves"
+              aria-pressed={providerSettings}
             >
               <KeyRound />
             </Button>
@@ -970,6 +1017,24 @@ export function AiPanel({
       {nav}
       <div className="ai-main">
         {heading}
+        {providerSettings && providerState && (
+          <AiProviderSettings
+            desktop={desktop}
+            onClose={() => setProviderSettings(false)}
+            onChanged={(next) => {
+              setProviderState(next);
+              const active = next.providers.find((item) => item.id === next.activeProvider);
+              if (active?.models.length) setModels(active.models);
+              else {
+                setModels([]);
+                void desktop
+                  .aiProviderModels(next.activeProvider)
+                  .then((result) => result.ok && setModels(result.models));
+              }
+            }}
+            onOpenUrl={onOpenUrl}
+          />
+        )}
         {replacing && hasKey && !askKey && keyForm}
         {tabsStrip}
         <div className="ai-body ai-chat" ref={logRef} aria-live="polite">
@@ -1016,6 +1081,13 @@ export function AiPanel({
                 {item.role === "assistant" ? (
                   item.text ? (
                     <>
+                      {item.provider && (
+                        <small className="ai-provider-attribution">
+                          {providerState?.providers.find(
+                            (provider) => provider.id === item.provider,
+                          )?.name ?? item.provider}
+                        </small>
+                      )}
                       <Markdown
                         text={item.text}
                         artifactPrefix={item.streaming ? null : `${item.at}-${index}`}

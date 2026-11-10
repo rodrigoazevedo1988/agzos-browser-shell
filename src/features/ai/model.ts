@@ -7,27 +7,33 @@ export type AiMessage = AiHistoryItem & { streaming?: boolean };
 export function aiErrorText(error: AiError, retryAfter?: number | null): string {
   switch (error) {
     case "no-key":
-      return "Informe a chave da API Groq para começar.";
+      return "Informe uma chave de API válida para começar.";
     case "invalid-key":
-      return "A Groq recusou a chave. Confira a chave ou troque por outra.";
+      return "O provedor recusou a chave. Confira ou troque a chave salva.";
     case "insecure":
       return "O sistema não oferece armazenamento cifrado agora; a chave não foi salva.";
     case "storage":
       return "Não foi possível gravar a chave neste computador.";
     case "rate-limit":
       return retryAfter
-        ? `Limite de uso da Groq atingido. Tente de novo em ${retryAfter} s.`
-        : "Limite de uso da Groq atingido. Espere um pouco e tente de novo.";
+        ? `Limite de uso do provedor atingido. Tente de novo em ${retryAfter} s.`
+        : "Limite de uso do provedor atingido. Espere um pouco e tente de novo.";
+    case "pool-exhausted":
+      return "A cota acabou em todos os provedores marcados no pool. Tente novamente mais tarde.";
     case "network":
-      return "Sem conexão com a Groq. Verifique a internet e tente de novo.";
+      return "Sem conexão com o provedor de IA. Verifique a internet e tente de novo.";
     case "model-unavailable":
-      return "Nenhum modelo da Groq está disponível para esta chave agora.";
+      return "Nenhum modelo de conversa está disponível para esta chave agora.";
     case "server":
-      return "A Groq está instável no momento. Tente de novo em instantes.";
+      return "O provedor de IA está instável no momento. Tente de novo em instantes.";
     case "request":
-      return "A Groq não aceitou o pedido.";
+      return "O provedor de IA não aceitou o pedido.";
     case "aborted":
       return "Resposta interrompida.";
+    case "refusal":
+      return "O provedor recusou este pedido.";
+    case "remove-key-first":
+      return "Remova a chave personalizada antes de alterar o endereço do provedor.";
   }
 }
 

@@ -214,13 +214,43 @@ export type AiError =
   | "insecure"
   | "storage"
   | "rate-limit"
+  | "pool-exhausted"
   | "network"
   | "model-unavailable"
   | "server"
   | "request"
-  | "aborted";
+  | "aborted"
+  | "refusal"
+  | "remove-key-first";
 export type AiFailure = { ok: false; error: AiError; retryAfter?: number | null; partial?: string };
 export type AiState = { hasKey: boolean; encryption: boolean; weakStorage: boolean };
+export type AiProviderId =
+  | "groq"
+  | "claude"
+  | "openai"
+  | "gemini"
+  | "deepseek"
+  | "experiential"
+  | "openrouter"
+  | "mistral"
+  | "xai"
+  | "custom";
+export type AiProviderInfo = {
+  id: AiProviderId;
+  name: string;
+  baseUrl: string;
+  hasKey: boolean;
+  enabled: boolean;
+  model: string;
+  models: string[];
+  pausedUntil: number;
+  native?: boolean;
+};
+export type AiProvidersState = {
+  activeProvider: AiProviderId;
+  pool: { enabled: boolean; order: AiProviderId[] };
+  providers: AiProviderInfo[];
+};
 export type AiContext = { url: string; title: string; selection: string };
 export type AiHistoryItem = {
   role: "user" | "assistant";
@@ -228,6 +258,7 @@ export type AiHistoryItem = {
   at: number;
   context?: { url: string; title: string; selection: boolean };
   model?: string;
+  provider?: string;
 };
 /** Conversas do Agzos AI (4.1.3): a lista vem sem as mensagens. */
 export type AiProject = { id: string; name: string; archived: boolean; createdAt: number };
@@ -271,6 +302,7 @@ export type AiChatResult =
       chatId: string | null;
       text: string;
       model: string;
+      provider?: string;
       fallbackFrom: string | null;
       aborted: boolean;
     }
@@ -637,6 +669,19 @@ export type DesktopBridge = DesktopExtras & {
   aiSetKey(key: string): Promise<{ ok: true; models: string[] } | AiFailure>;
   aiRemoveKey(): Promise<{ ok: boolean }>;
   aiModels(refresh?: boolean): Promise<{ ok: true; models: string[] } | AiFailure>;
+  aiProviders(): Promise<AiProvidersState>;
+  aiConfigure(
+    config: Record<string, unknown>,
+  ): Promise<{ ok: boolean; error?: AiError } & Partial<AiProvidersState>>;
+  aiSetProviderKey(
+    provider: AiProviderId,
+    key: string,
+  ): Promise<{ ok: true; models: string[] } | AiFailure>;
+  aiRemoveProviderKey(provider: AiProviderId): Promise<{ ok: boolean; error?: AiError }>;
+  aiProviderModels(
+    provider: AiProviderId,
+    refresh?: boolean,
+  ): Promise<{ ok: true; models: string[] } | AiFailure>;
   aiLibrary(): Promise<AiLibrary>;
   aiMessages(chatId: string | null): Promise<AiHistoryItem[]>;
   aiLibraryAction(
@@ -648,6 +693,7 @@ export type DesktopBridge = DesktopExtras & {
     chatId: string | null;
     projectId: string | null;
     model: string | null;
+    provider?: AiProviderId;
     text: string;
     context: AiContext | null;
   }): Promise<AiChatResult>;

@@ -33,6 +33,16 @@ function moveFile(from, dir) {
   return target;
 }
 
+/** Chromium can report an empty filename for image URLs without Content-Disposition. */
+function filenameFromUrl(rawUrl) {
+  try {
+    const name = path.basename(decodeURIComponent(new URL(rawUrl).pathname));
+    return name && name !== "." && name !== "/" ? name : "download";
+  } catch {
+    return "download";
+  }
+}
+
 /**
  * `config()` devolve a configuração do gerenciador (download-rules.cjs) e
  * `defaultSession()` a session para reiniciar downloads que não estão mais ativos.
@@ -94,10 +104,11 @@ function createDownloadManager({
     if (askUser) saveAsNext.delete(contents);
     const restart = restarts.get(item.getURL()) ?? null;
     if (restart) restarts.delete(item.getURL());
+    const suggestedName = item.getFilename() || filenameFromUrl(item.getURL());
     // 4.7: pasta global, do tipo e das regras (etiqueta por domínio, subpasta por nome).
     const route = routeDownload(
       config() ?? { dir: "", byTypeOn: false, byType: {}, rules: [] },
-      { filename: item.getFilename(), mime: item.getMimeType(), url: item.getURL() },
+      { filename: suggestedName, mime: item.getMimeType(), url: item.getURL() },
       downloadsDir(),
     );
     let dir = restart?.dir || route.dir;
@@ -107,12 +118,12 @@ function createDownloadManager({
       dir = downloadsDir();
     }
     // Sem setSavePath o Electron mostra o diálogo nativo de "Salvar como".
-    if (!askUser) item.setSavePath(uniquePath(dir, item.getFilename(), reservedPaths()));
+    if (!askUser) item.setSavePath(uniquePath(dir, suggestedName, reservedPaths()));
 
     const record = {
       id: 0,
       url: item.getURL(),
-      filename: item.getFilename(),
+      filename: suggestedName,
       path: item.getSavePath(),
       mime: item.getMimeType(),
       totalBytes: item.getTotalBytes(),

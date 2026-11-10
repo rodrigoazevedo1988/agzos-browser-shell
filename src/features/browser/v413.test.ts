@@ -245,7 +245,7 @@ describe("conversas do Agzos AI (biblioteca)", () => {
       },
       () => {},
     );
-    expect(first).toMatchObject({ ok: true, model: "openai/gpt-oss-120b" });
+    expect(first).toMatchObject({ ok: true, model: "llama-3.3-70b-versatile" });
     const chatId = first.chatId as string;
     expect(service.library().chats[0]).toMatchObject({
       id: chatId,

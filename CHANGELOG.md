@@ -1,6 +1,6 @@
 # Agzos Browser — Changelog e backlog
 
-> Atualizado em 2026-10-08, na versão publicada **4.7.2** (`ff2db01`).
+> Atualizado em 2026-11-10 para preparar a versão **5.2.0** (ainda não publicada).
 >
 > As notas de cada release que o app mostra ("Atualizado com sucesso") e que vão para o
 > `latest.json` saem só de `src/features/browser/changelog.ts`. Este arquivo é o resumo
@@ -28,7 +28,8 @@
 | Barra lateral      | 20+ apps web em painéis (WhatsApp, Discord, Claude…), zoom e largura por painel, botão "Mais", barra redimensionável                                      | `sidepanel:*`, `electron/panel-session.cjs`                                               |
 | Desempenho         | GX Control (limitadores de RAM, CPU e rede), Hot Tabs Killer, teste de velocidade, aceleração de GPU com fallback                                         | `electron/gx-control.cjs`, `electron/gpu-flags.cjs`                                       |
 | Senhas             | Agzos Key: pareamento, cofre E2E, captura e autofill, TOTP, categorias, PBKDF2/Argon2id                                                                   | `electron/agzos-key.cjs`, `src/features/key/`                                             |
-| IA                 | Agzos AI com Groq (chave cifrada no main), conversas, projetos, artifacts, markdown, contexto da aba opcional                                             | `electron/ai.cjs`, `electron/ai-library.cjs`, `src/features/ai/`                          |
+| IA                 | Agzos AI com vários provedores, modelos descobertos pela API, pool por cota e chaves cifradas no main                                                   | `electron/ai.cjs`, `electron/ai-providers.cjs`, `src/features/ai/`                       |
+| Sincronização      | Chaves e configurações de IA cifradas ponta a ponta e sincronizadas com Android 1.0.4; API de cofres e aparelhos                                         | `electron/agzos-sync*.cjs`, `electron/agzos-account.cjs`, `services/accounts/`            |
 | Terminal           | PTY real (bottom/direita/flutuante), temas, SSH, aliases, lançador de CLIs de IA, modo voz (Whisper), modo agente em nós                                  | `electron/terminal*.cjs`, `electron/cli-install.cjs`, `src/features/terminal/`            |
 | Ferramentas de dev | Painel de portas + túnel Cloudflare, API Scratchpad, mira de elemento, captura de tela, ColorTools                                                        | `electron/ports*.cjs`, `tunnel.cjs`, `scratchpad.cjs`, `inspector.cjs`, `color-tools.cjs` |
 | Leitura e conteúdo | Modo leitura, notas por página, tema Dark por site, visualizador de arquivos e imagens, PDF Tools completo                                                | `electron/reader.cjs`, `page-theme.cjs`, `files.cjs`, `src/features/pdf/`                 |
@@ -42,6 +43,14 @@
 ## Histórico por versão
 
 Datas conforme `changelog.ts`. PRDs em `docs/prd/`.
+
+### 5.2.0 (2026-11-10) — preparada localmente, não publicada
+
+- Agzos AI passa a aceitar Groq, Claude, OpenAI, Gemini, DeepSeek, Experiential Labs, OpenRouter, Mistral, xAI e endpoints OpenAI-compatible HTTPS. As chaves ficam cifradas por `safeStorage` no processo principal; o SDK Anthropic oficial é empacotado no Electron.
+- Modelos são consultados nas APIs dos provedores. Preferências por provedor, modelo e endpoint customizado; pool ordenado com troca somente para erros de cota e antes do primeiro texto.
+- Sincronização E2EE byte a byte compatível com Android 1.0.4: código Crockford, HKDF-SHA256 e AES-256-GCM com AAD pelo e-mail da conta. As rotas `/vault` e `/devices` usam a API Agzos Accounts.
+- Junção determinística por entrada, tombstones para exclusão, contadores anti-rollback, conflitos 409, rotação de código e gestão de aparelhos. Código e conteúdo decifrado permanecem no processo principal; os testes de interoperabilidade usam banco temporário e o vetor Android.
+- Build local pode usar `AGZOS_SKIP_RELEASE=1` para gerar artefatos sem publicar nem atualizar o manifesto OTA.
 
 ### 4.9.x — Janela de vídeo (PiP com controles)
 

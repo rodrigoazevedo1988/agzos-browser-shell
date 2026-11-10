@@ -1,20 +1,18 @@
-// Agzos AI com Groq (4.0). Tudo que toca a chave roda aqui, no processo principal:
-// - a GROQ_API_KEY chega uma vez pelo campo mascarado da casca, é validada e fica só
-//   cifrada pelo safeStorage (DPAPI no Windows, Keychain no macOS) em <userData>/ai-key.bin;
+// Agzos AI. Tudo que toca as chaves roda aqui, no processo principal:
+// - cada chave chega uma vez pelo campo mascarado da casca, é validada e fica só
+//   cifrada pelo safeStorage; ai-providers.cjs mantém ai-key.bin para a Groq legada;
 // - a casca nunca recebe a chave de volta, só "tem chave" ou não;
 // - nenhuma mensagem de erro ou log leva a chave (os erros viram códigos curtos).
 // As conversas (4.1.3: várias, com projetos; electron/ai-library.cjs) ficam no SQLite do
 // app (meta aiChats); a conversa única da 4.0 (meta aiHistory) vira a primeira delas.
 
 const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
 
 const library = require("./ai-library.cjs");
+const providerModule = require("./ai-providers.cjs");
 const translate = require("./translate.cjs");
 
 const DEFAULT_BASE_URL = "https://api.groq.com/openai/v1";
-const KEY_FILE = "ai-key.bin";
 /** Ordem de preferência; o primeiro disponível na conta é o padrão. */
 const PREFERRED_MODELS = [
   "openai/gpt-oss-120b",
@@ -23,12 +21,12 @@ const PREFERRED_MODELS = [
   "openai/gpt-oss-20b",
 ];
 /** Modelos da lista que não conversam (áudio, moderação). */
-const NON_CHAT_MODEL = /whisper|tts|guard|orpheus|playai|distil/i;
+const NON_CHAT_MODEL =
+  /embedding|embed|audio|speech|whisper|tts|image|vision|moderation|guard|safety|rerank|transcri(?:ption|be)|video|orpheus|playai|distil/i;
 /** Mensagens anteriores que vão junto com a pergunta (contexto da conversa). */
 const CONTEXT_MESSAGES = 20;
 const SELECTION_LIMIT = 8000;
 const MESSAGE_LIMIT = 16000;
-const KEY_RE = /^[\x21-\x7e]{16,256}$/;
 /** Modo voz do terminal (4.1): Whisper da Groq. */
 const TRANSCRIBE_MODEL = "whisper-large-v3-turbo";
 /** Plano B: há chaves/organizações em que o turbo vem desativado ou restrito. */
@@ -73,11 +71,11 @@ const SYSTEM_PROMPT =
   "de forma direta e correta. Quando não souber, diga que não sabe.";
 
 /** Lista de /models → ids de modelos de conversa, ordenados com os preferidos na frente. */
-function chatModelsOf(body) {
+function chatModelsOf(body, provider) {
   const data = Array.isArray(body?.data) ? body.data : [];
   const ids = data
     .filter((item) => item && typeof item.id === "string" && item.active !== false)
-    .map((item) => item.id)
+    .map((item) => (provider === "gemini" ? item.id.replace(/^models\//, "") : item.id))
     .filter((id) => !NON_CHAT_MODEL.test(id));
   const preferred = PREFERRED_MODELS.filter((id) => ids.includes(id));
   return [...preferred, ...ids.filter((id) => !preferred.includes(id)).sort()];
@@ -105,8 +103,7 @@ function errorOfStatus(status, body) {
 }
 
 function retryAfterOf(headers) {
-  const value = Number(headers?.get?.("retry-after"));
-  return Number.isFinite(value) && value > 0 ? Math.ceil(value) : null;
+  return providerModule.retryAfterOf(headers);
 }
 
 /** Linhas "data: {...}" do SSE → pedaços de texto. Devolve o que sobrou da última linha. */
@@ -169,52 +166,30 @@ function buildMessages(history, question, context, instructions = "") {
   return [{ role: "system", content: system }, ...previous, { role: "user", content }];
 }
 
-function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL, database }) {
-  const keyFile = path.join(userDataDir, KEY_FILE);
+function createAi({
+  userDataDir,
+  safeStorage,
+  fetch,
+  baseUrl = DEFAULT_BASE_URL,
+  database,
+  now,
+  anthropicFactory,
+  allowTestKeyring,
+}) {
   const running = new Map();
-  let models = null;
-
-  const encryptionAvailable = () => {
-    try {
-      return Boolean(safeStorage?.isEncryptionAvailable());
-    } catch {
-      return false;
-    }
-  };
-  // Linux sem chaveiro: o Chromium cifra com uma senha fixa (melhor que texto puro, mas
-  // fraco). Windows e macOS usam o cofre do sistema.
-  const weakStorage = () => {
-    try {
-      return safeStorage?.getSelectedStorageBackend?.() === "basic_text";
-    } catch {
-      return false;
-    }
-  };
-
-  function readKey() {
-    if (!encryptionAvailable()) return null;
-    try {
-      return safeStorage.decryptString(fs.readFileSync(keyFile));
-    } catch {
-      return null;
-    }
-  }
-
-  function writeKey(key) {
-    fs.mkdirSync(userDataDir, { recursive: true });
-    fs.writeFileSync(keyFile, safeStorage.encryptString(key), { mode: 0o600 });
-  }
-
-  async function request(key, pathName, init = {}) {
-    return fetch(`${baseUrl}${pathName}`, {
-      ...init,
-      headers: {
-        ...(init.headers ?? {}),
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-    });
-  }
+  const providers = providerModule.createProviders({
+    userDataDir,
+    safeStorage,
+    fetch,
+    database,
+    baseUrl,
+    chatModelsOf,
+    pickModel,
+    errorOfStatus,
+    now,
+    anthropicFactory,
+    allowTestKeyring,
+  });
 
   async function readJson(response) {
     try {
@@ -222,24 +197,6 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
     } catch {
       return null;
     }
-  }
-
-  async function listModels(key) {
-    let response;
-    try {
-      response = await request(key, "/models");
-    } catch {
-      return { ok: false, error: "network" };
-    }
-    const body = await readJson(response);
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: errorOfStatus(response.status, body),
-        retryAfter: retryAfterOf(response.headers),
-      };
-    }
-    return { ok: true, models: chatModelsOf(body) };
   }
 
   // Banco fechado (saída do app) ou indisponível: as conversas seguem só na memória.
@@ -269,54 +226,38 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
   const TRANSLATION_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
   async function translationModel() {
     const list = await api.models();
-    if (!list.ok) return list;
+    // Let complete route quota failures through the configured pool.
+    if (!list.ok) return null;
     return TRANSLATION_MODELS.find((id) => list.models.includes(id)) ?? null;
   }
 
   const api = {
     state() {
       return {
-        hasKey: fs.existsSync(keyFile) && readKey() !== null,
-        encryption: encryptionAvailable(),
-        weakStorage: weakStorage(),
+        hasKey: providers.state().providers.some((row) => row.hasKey && row.enabled),
+        encryption: providers.encryptionAvailable(),
+        weakStorage: providers.weakStorage(),
       };
     },
 
+    providers: providers.state,
+    configure: providers.configure,
+    // Main-only account-sync adapter. These methods must never become IPC handlers.
+    syncSnapshot: providers.syncSnapshot,
+    applySyncEntries: providers.applySyncEntries,
+
     /** Valida a chave na API e grava cifrada. A chave nunca volta para a casca. */
     async setKey(value) {
-      const key = typeof value === "string" ? value.trim() : "";
-      if (!KEY_RE.test(key)) return { ok: false, error: "invalid-key" };
-      if (!encryptionAvailable()) return { ok: false, error: "insecure" };
-      const result = await listModels(key);
-      // Limite de uso também prova que a chave existe.
-      if (!result.ok && result.error !== "rate-limit") return { ok: false, error: result.error };
-      try {
-        writeKey(key);
-      } catch {
-        return { ok: false, error: "storage" };
-      }
-      models = result.ok ? result.models : null;
-      return { ok: true, models: models ?? [] };
+      return providers.setKey(value);
     },
 
-    removeKey() {
-      models = null;
+    removeKey(provider) {
       for (const controller of running.values()) controller.abort();
-      try {
-        fs.rmSync(keyFile, { force: true });
-      } catch {
-        return { ok: false };
-      }
-      return { ok: true };
+      return providers.removeKey(provider);
     },
 
-    async models({ refresh = false } = {}) {
-      const key = readKey();
-      if (!key) return { ok: false, error: "no-key" };
-      if (models && !refresh) return { ok: true, models };
-      const result = await listModels(key);
-      if (result.ok) models = result.models;
-      return result;
+    async models(options) {
+      return providers.models(options);
     },
 
     /** Conversas, projetos e guias para a casca (sem as mensagens). */
@@ -342,13 +283,10 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
      * resposta inteira (ou o código do erro). O modelo indisponível cai no próximo da
      * lista uma vez (`fallbackFrom` avisa a casca).
      */
-    async chat({ requestId, chatId, projectId, model, text, context }, onDelta) {
-      const key = readKey();
-      if (!key) return { ok: false, error: "no-key" };
+    async chat({ requestId, chatId, projectId, provider, model, text, context }, onDelta) {
       const question = typeof text === "string" ? text.trim().slice(0, MESSAGE_LIMIT) : "";
       if (!question) return { ok: false, error: "request" };
       const pageContext = contextOf(context);
-      // Conversa nova (ou que sumiu): nasce com a primeira resposta.
       let id = typeof chatId === "string" ? chatId : null;
       const start = loadLibrary();
       if (!id || !start.chats.some((chat) => chat.id === id)) id = null;
@@ -356,88 +294,45 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
       const messages = buildMessages(previous, question, pageContext, start.persona.instructions);
       const controller = new AbortController();
       running.set(requestId, controller);
-      let chosen = typeof model === "string" && model ? model : null;
-      let fallbackFrom = null;
       try {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          if (!chosen || attempt > 0) {
-            const list = await api.models({ refresh: attempt > 0 });
-            if (!list.ok) return list;
-            chosen = pickModel(
-              null,
-              list.models.filter((id) => id !== fallbackFrom),
-            );
-          }
-          let response;
-          try {
-            response = await request(key, "/chat/completions", {
-              method: "POST",
-              body: JSON.stringify({ model: chosen, messages, stream: true }),
-              signal: controller.signal,
-            });
-          } catch {
-            return { ok: false, error: controller.signal.aborted ? "aborted" : "network" };
-          }
-          if (!response.ok) {
-            const body = await readJson(response);
-            const error = errorOfStatus(response.status, body);
-            if (error === "model-unavailable" && attempt === 0) {
-              fallbackFrom = chosen;
-              continue;
-            }
-            return { ok: false, error, retryAfter: retryAfterOf(response.headers) };
-          }
-          let answer = "";
-          try {
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-            for (;;) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-              const parsed = parseSse(buffer, (delta) => {
-                answer += delta;
-                onDelta(delta);
-              });
-              buffer = parsed.rest;
-              if (parsed.done) break;
-            }
-            parseSse(`${buffer}\n`, (delta) => {
-              answer += delta;
-              onDelta(delta);
-            });
-          } catch {
-            if (!controller.signal.aborted) return { ok: false, error: "network", partial: answer };
-          }
+        const result = await providers.execute({
+          provider,
+          model,
+          messages,
+          maxTokens: 4096,
+          signal: controller.signal,
+          onDelta,
+        });
+        const answer = result.ok ? result.text : result.partial;
+        // A connection error or stop after the first delta must keep the visible answer.
+        if (answer) {
           const now = Date.now();
           const entry = { role: "user", text: question, at: now };
-          if (pageContext) {
+          if (pageContext)
             entry.context = {
               url: pageContext.url,
               title: pageContext.title,
               selection: Boolean(pageContext.selection),
             };
-          }
-          const reply = { role: "assistant", text: answer, at: now, model: chosen };
-          if (answer) {
-            let current = loadLibrary();
-            if (!id || !current.chats.some((chat) => chat.id === id)) {
-              id = newId();
-              current = library.newChat(current, { id, projectId: projectId ?? null, now });
-            }
-            saveLibrary(library.appendExchange(current, id, [entry, reply], now));
-          }
-          return {
-            ok: true,
-            chatId: id,
+          const reply = {
+            role: "assistant",
             text: answer,
-            model: chosen,
-            fallbackFrom,
-            aborted: controller.signal.aborted,
+            at: now,
+            model: result.model,
+            provider: result.provider,
           };
+          let current = loadLibrary();
+          if (!id || !current.chats.some((chat) => chat.id === id)) {
+            id = newId();
+            current = library.newChat(current, { id, projectId: projectId ?? null, now });
+          }
+          saveLibrary(library.appendExchange(current, id, [entry, reply], now));
         }
-        return { ok: false, error: "model-unavailable" };
+        return {
+          ...result,
+          chatId: id,
+          ...(result.ok ? { aborted: controller.signal.aborted } : {}),
+        };
       } finally {
         running.delete(requestId);
       }
@@ -453,7 +348,7 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
      * ISO (pt, en…) ou vazio para detectar. Sem chave, nada sai do computador.
      */
     async transcribe({ audio, mime, language }) {
-      const key = readKey();
+      const key = providers.readKey("groq");
       if (!key) return { ok: false, error: "no-key" };
       const bytes = audio instanceof Uint8Array ? audio : null;
       if (!bytes || !bytes.length || bytes.length > AUDIO_LIMIT)
@@ -466,14 +361,15 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
         try {
           response = await fetch(`${baseUrl}/audio/transcriptions`, {
             method: "POST",
+            redirect: "error",
             headers: {
               Authorization: `Bearer ${key}`,
               "Content-Type": `multipart/form-data; boundary=${boundary}`,
             },
             body: transcriptionBody(bytes, mime, lang, boundary, model),
           });
-        } catch (error) {
-          console.log(`Agzos: voz: sem conexão com a Groq (${error?.message ?? "erro"}).`);
+        } catch {
+          console.log("Agzos: voz: sem conexão com a Groq.");
           return { ok: false, error: "network" };
         }
         const body = await readJson(response);
@@ -483,6 +379,7 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
         }
         // Só o texto do erro da Groq (nunca a chave): explica o caso ao usuário e no log.
         const detail = String(body?.error?.message ?? "")
+          .replaceAll(key, "…")
           .replace(/gsk_[\w-]+/g, "gsk_…")
           .slice(0, 200);
         console.log(
@@ -510,48 +407,19 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
      * Resposta inteira, sem streaming e sem histórico (4.1.1: planejar e rodar nós de
      * agente). `json` pede um objeto JSON (response_format).
      */
-    async complete({ system, user, model, json = false, maxTokens = 2048 }) {
-      const key = readKey();
-      if (!key) return { ok: false, error: "no-key" };
+    async complete({ system, user, provider, model, json = false, maxTokens = 2048 }) {
       const question = typeof user === "string" ? user.trim().slice(0, MESSAGE_LIMIT * 2) : "";
       if (!question) return { ok: false, error: "request" };
-      let chosen = typeof model === "string" && model ? model : null;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (!chosen || attempt > 0) {
-          const list = await api.models({ refresh: attempt > 0 });
-          if (!list.ok) return list;
-          chosen = pickModel(
-            null,
-            list.models.filter((id) => id !== chosen || attempt === 0),
-          );
-        }
-        let response;
-        try {
-          response = await request(key, "/chat/completions", {
-            method: "POST",
-            body: JSON.stringify({
-              model: chosen,
-              messages: [
-                ...(system ? [{ role: "system", content: String(system).slice(0, 8000) }] : []),
-                { role: "user", content: question },
-              ],
-              max_tokens: maxTokens,
-              ...(json ? { response_format: { type: "json_object" } } : {}),
-            }),
-          });
-        } catch {
-          return { ok: false, error: "network" };
-        }
-        const body = await readJson(response);
-        if (!response.ok) {
-          const error = errorOfStatus(response.status, body);
-          if (error === "model-unavailable" && attempt === 0) continue;
-          return { ok: false, error, retryAfter: retryAfterOf(response.headers) };
-        }
-        const text = body?.choices?.[0]?.message?.content;
-        return { ok: true, text: typeof text === "string" ? text : "", model: chosen };
-      }
-      return { ok: false, error: "model-unavailable" };
+      return providers.execute({
+        provider,
+        model,
+        json,
+        maxTokens: Math.max(1, Math.min(32768, Number(maxTokens) || 2048)),
+        messages: [
+          ...(system ? [{ role: "system", content: String(system).slice(0, 8000) }] : []),
+          { role: "user", content: question },
+        ],
+      });
     },
 
     /**
@@ -610,7 +478,7 @@ function createAi({ userDataDir, safeStorage, fetch, baseUrl = DEFAULT_BASE_URL,
 
     /** A chave da Groq para o ambiente dos terminais (opção do usuário); nunca para a casca. */
     keyForTerminal() {
-      return readKey();
+      return providers.readKey("groq");
     },
   };
   return api;

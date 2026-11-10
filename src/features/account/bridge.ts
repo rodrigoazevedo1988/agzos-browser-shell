@@ -36,6 +36,32 @@ export type AccountState = {
   /** Por id de perfil: janela aberta e motivo da última leitura. */
   profileStatus?: Record<string, ProfileStatus>;
   pickerOnStart: boolean;
+  sync?: AccountSyncState;
+};
+
+export type AccountSyncState = {
+  active: boolean;
+  hasCode: boolean;
+  syncing: boolean;
+  lastSyncAt: number;
+  lastStatus: string;
+  accountChangePending: boolean;
+  accountChangeEmail: string;
+};
+export type AccountDevice = {
+  id: string;
+  label: string;
+  createdAt: number | string;
+  expiresAt: number | string;
+  current: boolean;
+};
+export type SyncResult = {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  lastSyncAt?: number;
+  uploaded?: boolean;
+  skipped?: boolean;
 };
 
 export type AgzosService = {
@@ -65,7 +91,21 @@ export type AccountBridge = {
     email: string;
     password: string;
   }): Promise<Result<{ recoveryCodesLeft: number | null }> & WithAccount>;
-  logout(): Promise<Result & WithAccount>;
+  logout(keepKeys?: boolean): Promise<Result & WithAccount>;
+  syncState(): Promise<AccountSyncState | null>;
+  syncGenerate(): Promise<{ ok: true; code: string } | Failure>;
+  syncActivate(code: string, joining?: boolean): Promise<SyncResult>;
+  syncNow(): Promise<SyncResult>;
+  syncCopyCode(): Promise<Result>;
+  syncClearCodeClipboard(): Promise<Result>;
+  syncDisplayCode(
+    password?: string,
+  ): Promise<{ ok: true; code: string } | Failure | { ok: false; code: string; error?: string }>;
+  syncRegenerate(): Promise<SyncResult & { code?: string }>;
+  syncLostCode(password: string): Promise<Result>;
+  syncDevices(): Promise<{ ok: true; devices: AccountDevice[] } | Failure>;
+  syncRevokeDevice(id: string): Promise<Result>;
+  syncAccountChange(keepKeys: boolean): Promise<Result>;
   me(): Promise<Result<{ recoveryCodesLeft: number | null }> & WithAccount>;
   recover(payload: {
     email: string;

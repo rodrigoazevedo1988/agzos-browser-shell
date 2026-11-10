@@ -2,6 +2,7 @@ import {
   Check,
   Copy,
   Crown,
+  Cloud,
   Download,
   ExternalLink,
   KeyRound,
@@ -25,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import "./account.css";
 import { AccountPhotoEditor, ProfileAvatar } from "./avatar";
 import { GoogleAccounts } from "./profiles";
+import { AccountSync } from "./sync";
 import type { AccountBridge, AccountState, AgzosService, GoogleProfile } from "./bridge";
 import {
   PROFILE_COLORS,
@@ -574,9 +576,10 @@ function RecoveryCodes({
 
 // --- Área logada ---
 
-type Section = "account" | "google" | "services" | "premium";
+type Section = "account" | "google" | "services" | "premium" | "sync";
 const SECTIONS: { id: Section; label: string; icon: typeof UserRound }[] = [
   { id: "account", label: "Minha conta", icon: UserRound },
+  { id: "sync", label: "Sincronização de IA", icon: Cloud },
   { id: "google", label: "Contas Google", icon: Users },
   { id: "services", label: "Serviços Agzos", icon: LayoutGrid },
   { id: "premium", label: "Premium", icon: Crown },
@@ -625,6 +628,7 @@ function LoggedIn({
         {section === "account" && (
           <MyAccount bridge={bridge} state={state} onCodes={onCodes} onNotice={onNotice} />
         )}
+        {section === "sync" && <AccountSync bridge={bridge} state={state} onNotice={onNotice} />}
         {section === "google" && (
           <GoogleAccounts bridge={bridge} state={state} onNotice={onNotice} />
         )}
@@ -649,6 +653,8 @@ function MyAccount({
   onNotice: Notice;
 }) {
   const [codesLeft, setCodesLeft] = useState<number | null>(null);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [keepKeys, setKeepKeys] = useState(true);
   useEffect(() => {
     let alive = true;
     void bridge.me().then((result) => alive && result.ok && setCodesLeft(result.recoveryCodesLeft));
@@ -679,13 +685,37 @@ function MyAccount({
             <dd>{codesLeft === null ? "—" : `${codesLeft} de 8 disponíveis`}</dd>
           </div>
         </dl>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void bridge.logout().then(() => onNotice("Você saiu da Conta Agzos."))}
-        >
-          <LogOut /> Sair
-        </Button>
+        {!confirmLogout ? (
+          <Button type="button" variant="outline" onClick={() => setConfirmLogout(true)}>
+            <LogOut /> Sair
+          </Button>
+        ) : (
+          <div className="acct-logout-confirm">
+            <p>Ao sair, o código e os dados de sincronização serão removidos deste aparelho.</p>
+            <label className="acct-check">
+              <input
+                type="checkbox"
+                checked={keepKeys}
+                onChange={(event) => setKeepKeys(event.target.checked)}
+              />
+              Manter as chaves de IA neste aparelho
+            </label>
+            <div className="acct-row">
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() =>
+                  void bridge.logout(keepKeys).then(() => onNotice("Você saiu da Conta Agzos."))
+                }
+              >
+                Sair da conta
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setConfirmLogout(false)}>
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        )}
       </section>
       <ChangePassword bridge={bridge} email={state.email} onNotice={onNotice} />
       <PasswordAction

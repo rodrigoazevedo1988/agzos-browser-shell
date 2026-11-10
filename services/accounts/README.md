@@ -29,6 +29,11 @@ com `Origin` de navegador fora de `ALLOWED_ORIGINS` recebem 403. Corpo sempre JS
 | `GET /avatar`                     | Bearer       | —                                          | a imagem (`Content-Type` do arquivo) ou 404                                     |
 | `PUT /avatar`                     | Bearer       | bytes crus (PNG, JPEG ou WebP, até 512 KB) | `{ avatarVersion }`                                                             |
 | `DELETE /avatar`                  | Bearer       | —                                          | `{ ok, avatarVersion: null }`                                                   |
+| `GET /vault`                      | Bearer       | —                                          | `{ version, ciphertext, updatedAt }` ou 404 `vault_not_found`                   |
+| `PUT /vault`                      | Bearer       | `{ baseVersion, ciphertext }`              | `{ version, updatedAt }`; 409 `vault_conflict` com `version`, `ciphertext` e `updatedAt` atuais; 404 `vault_not_found` se `baseVersion` > 0 e não há cofre |
+| `DELETE /vault`                   | Bearer       | `{ password }`                             | `{ ok }` (senha errada: 403 `invalid_password`, como `DELETE /account`)         |
+| `GET /devices`                    | Bearer       | —                                          | `{ devices: [{ id, label, createdAt, expiresAt, current }] }`                   |
+| `DELETE /devices/:id`             | Bearer       | —                                          | `{ ok }`; 404 para id inexistente ou de outra conta; 400 `current_device` para a sessão atual |
 
 `user` = `{ name, email, plan: "free" | "premium", createdAt }`. `avatarVersion` (em `/me`,
 `/login` e `/signup`) é `null` sem foto; com foto, muda a cada troca e nunca volta a um
@@ -37,6 +42,17 @@ número usado: o app compara com o que tem em cache e só baixa `GET /avatar` qu
 Foto: o tipo é conferido pela assinatura do arquivo (não pelo nome), não pode passar de
 512 KB e tem 30 trocas (envio ou remoção) por hora por conta. Fica na tabela `avatars`
 (migração 2), fora da linha de `users`, para não carregar a imagem em toda autenticação.
+
+Cofre (Agzos Sync): um blob cifrado por conta, tabela `vaults` (migração 3). O servidor
+nunca interpreta nem registra o `ciphertext` (string não vazia, até 14000 caracteres; acima
+disso 413 `too_large`). `baseVersion` é 0 quando não há cofre; a versão começa em 1 e sobe 1
+a cada escrita aceita, e a comparação com a escrita acontecem na mesma transação. Limite:
+120 `PUT /vault` por hora por conta (toda tentativa conta). `DELETE /vault` sem cofre responde
+`{ ok }`. `DELETE /account` apaga o cofre; recuperar a senha não o altera.
+
+Aparelhos: cada sessão tem um `id` público aleatório (`sessions.public_id`, 32 hex), nunca o
+token nem o sha256 dele. `POST /refresh` troca o token e também o `id` do aparelho. Revogar
+um aparelho apaga a sessão, e o token dele deixa de valer na hora.
 
 ## Segurança
 

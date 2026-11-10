@@ -135,6 +135,26 @@ test("conta Agzos: cria conta, códigos, recupera a senha, perfil Google e modal
   try {
     await go(window, "agzos://conta");
     await expect(window.getByRole("heading", { name: "Conta Agzos" })).toBeVisible();
+    expect(
+      await window.evaluate(() => {
+        const api = (globalThis as unknown as { agzosAccount?: Record<string, unknown> })
+          .agzosAccount;
+        return [
+          "syncState",
+          "syncGenerate",
+          "syncActivate",
+          "syncNow",
+          "syncCopyCode",
+          "syncClearCodeClipboard",
+          "syncDisplayCode",
+          "syncRegenerate",
+          "syncLostCode",
+          "syncDevices",
+          "syncRevokeDevice",
+          "syncAccountChange",
+        ].every((method) => typeof api?.[method] === "function");
+      }),
+    ).toBe(true);
 
     // Criar conta: os 8 códigos aparecem uma vez.
     await window.getByRole("tab", { name: "Criar conta" }).click();
@@ -161,6 +181,8 @@ test("conta Agzos: cria conta, códigos, recupera a senha, perfil Google e modal
 
     // Sair e recuperar a senha com um código.
     await window.getByRole("button", { name: "Sair" }).click();
+    await expect(window.getByLabel("Manter as chaves de IA neste aparelho")).toBeChecked();
+    await window.getByRole("button", { name: "Sair da conta" }).click();
     await window.getByRole("tab", { name: "Recuperar senha" }).click();
     const recover = window.getByRole("form", { name: "Recuperar senha" });
     await recover.getByLabel("E-mail").fill(email);
@@ -248,6 +270,8 @@ test("conta Agzos: cria conta, códigos, recupera a senha, perfil Google e modal
     // Sair da conta trava os perfis: a janela do perfil fecha.
     await go(window, "agzos://conta");
     await window.getByRole("button", { name: "Sair" }).click();
+    await expect(window.getByLabel("Manter as chaves de IA neste aparelho")).toBeChecked();
+    await window.getByRole("button", { name: "Sair da conta" }).click();
     await expect.poll(() => shells(app).length, { timeout: 15_000 }).toBe(1);
     await expect(window.locator(".acct-info")).toContainText("conta Google guardada");
   } finally {

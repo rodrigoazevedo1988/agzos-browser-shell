@@ -776,3 +776,72 @@
 .acct-toast button:hover {
   background: var(--muted);
 }
+.acct-sync-card,
+.acct-sync-code,
+.acct-sync-devices,
+.acct-logout-confirm {
+  margin-bottom: 16px;
+}
+.acct-sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.acct-sync-warning {
+  padding: 14px;
+  border: 1px solid color-mix(in oklab, #d97706 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in oklab, #d97706 8%, var(--card));
+}
+.acct-sync-warning p,
+.acct-logout-confirm p {
+  margin: 6px 0 12px;
+  color: var(--muted-foreground);
+}
+.acct-sync-status,
+.acct-sync-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.acct-sync-status > svg {
+  color: var(--primary);
+}
+.acct-sync-status div,
+.acct-sync-device div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.acct-sync-status span,
+.acct-sync-device span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.acct-sync-code > code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--muted);
+  text-align: center;
+  font-size: clamp(18px, 3vw, 26px);
+  letter-spacing: 0.08em;
+}
+.acct-sync-code-head {
+  justify-content: space-between;
+  align-items: center;
+}
+.acct-logout-confirm {
+  max-width: 520px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
