@@ -21,6 +21,8 @@ const FLAG_DEFAULTS = Object.freeze({
   cast: true,
   // 5.3: "Navegador padrão" em Configurações → Geral (registro no Windows, macOS, Linux).
   default_browser: true,
+  // 5.3.0: cadeias de comandos (macros) por atalho, gesto, barra e busca de comandos.
+  command_chains: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

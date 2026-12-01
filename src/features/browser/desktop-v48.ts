@@ -10,7 +10,8 @@ export type FeatureFlagName =
   | "rewind"
   | "kiosk"
   | "pwa_mac_apps"
-  | "default_browser";
+  | "default_browser"
+  | "command_chains";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

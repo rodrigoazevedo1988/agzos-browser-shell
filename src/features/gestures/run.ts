@@ -12,7 +12,17 @@ export type GestureDeps = {
   panelZoom: (app: string, direction: 1 | -1) => void;
   panelNav: (app: string, action: "back" | "forward" | "reload") => void;
   /** Comando do registro (commands.ts) para a guia. */
-  command: (id: "tab.reload" | "tab.new" | "tab.close", tabId: number) => void;
+  command: (id: string, tabId: number) => void;
+  /** 5.3.0: cadeia de comandos (some quando a flag está desligada). */
+  chain?: (id: string) => void;
+};
+
+const BUILTIN_COMMANDS: Record<string, string> = {
+  reload: "tab.reload",
+  "tab-new": "tab.new",
+  "tab-close": "tab.close",
+  "tab-next": "tab.next",
+  "tab-previous": "tab.previous",
 };
 
 /** Gesto → ação, conforme as preferências e a superfície onde aconteceu. */
@@ -27,6 +37,11 @@ export function runGesture(event: GestureEvent, prefs: GesturePrefs, deps: Gestu
   }
   const action = gestureAction(prefs, event.gesture);
   if (!action || action === "zoom") return false;
+  if (action.startsWith("chain:")) {
+    if (!deps.chain) return false;
+    deps.chain(action.slice(6));
+    return true;
+  }
   if (
     surface.kind === "panel" &&
     (action === "back" || action === "forward" || action === "reload")
@@ -35,24 +50,19 @@ export function runGesture(event: GestureEvent, prefs: GesturePrefs, deps: Gestu
     return true;
   }
   const tabId = surface.kind === "tab" ? surface.id : deps.activeId;
-  switch (action) {
-    case "back":
-    case "forward": {
-      const delta = action === "back" ? -1 : 1;
-      if (tabId === deps.activeId) deps.step(delta);
-      else deps.navigate(tabId, delta);
-      return true;
-    }
-    case "reload":
-      deps.command("tab.reload", tabId);
-      return true;
-    case "tab-new":
-      deps.command("tab.new", tabId);
-      return true;
-    case "tab-close":
-      deps.command("tab.close", tabId);
-      return true;
-    default:
-      return false;
+  if (action.startsWith("cmd:")) {
+    // Comandos escolhidos valem para a guia onde o gesto aconteceu (ou a ativa).
+    deps.command(action.slice(4), tabId);
+    return true;
   }
+  if (action === "back" || action === "forward") {
+    const delta = action === "back" ? -1 : 1;
+    if (tabId === deps.activeId) deps.step(delta);
+    else deps.navigate(tabId, delta);
+    return true;
+  }
+  const command = BUILTIN_COMMANDS[action];
+  if (!command) return false;
+  deps.command(command, tabId);
+  return true;
 }

@@ -1656,3 +1656,180 @@
   background: var(--muted);
   font-size: 12px;
 }
+
+/* 5.3.0: cadeias de comandos (Configurações → Atalhos e gestos) e botões na barra. */
+.chain-button-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.chains-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chains-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chain-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.chain-card-icon {
+  font-size: 18px;
+}
+.chain-card-text {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+}
+.chain-card-text small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.chain-form,
+.chains-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--muted) 40%, transparent);
+}
+.chains-transfer textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.chains-download {
+  align-self: center;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+.chain-form-head,
+.chain-form-options,
+.chain-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.chain-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.chain-field input,
+.chain-steps select,
+.chain-add select,
+.chain-wait input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12.5px;
+}
+.chain-icon-field input {
+  width: 56px;
+  text-align: center;
+}
+.chain-name-field {
+  flex: 1 1 200px;
+}
+.chain-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chain-icons button {
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.chain-icons button.on {
+  border-color: var(--primary);
+}
+.chain-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chain-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.chain-step.dragging {
+  opacity: 0.5;
+}
+.chain-step select {
+  flex: 1;
+  min-width: 0;
+}
+.chain-grip {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  cursor: grab;
+}
+.chain-step-n {
+  min-width: 18px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: right;
+}
+.chain-wait {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.chain-wait svg {
+  width: 14px;
+  height: 14px;
+}
+.chain-wait input {
+  width: 90px;
+}
+.chain-step-actions {
+  display: flex;
+  gap: 2px;
+}
+.chain-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}

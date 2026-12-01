@@ -226,6 +226,7 @@ describe("migração da 1.3", () => {
         keyBarPinned: false,
         aiModel: "",
         gestures: DEFAULT_GESTURES,
+        chains: [],
         terminalOpen: false,
         terminalHeight: 280,
         terminalShell: "",

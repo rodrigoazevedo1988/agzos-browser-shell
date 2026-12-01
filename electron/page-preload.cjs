@@ -9,6 +9,8 @@
 // Nenhuma senha fica guardada aqui: só é enviada uma vez, no envio, pelo IPC interno.
 // E os gestos (4.0): deslizar com dois dedos, pinça, botões laterais do mouse e gestos
 // desenhados com o botão direito (regras iguais às de src/features/gestures/gestures.ts).
+// 5.3.0: rocker (um botão segurado + clique no outro), roda com o direito segurado e
+// Alt + arrastar no lugar do botão direito.
 
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -595,6 +597,8 @@ function installGestures() {
   const SWIPE_GAP_MS = 220;
   const PINCH_STEP = 45;
   const STROKE_SEGMENT = 36;
+  const WHEEL_TAB_STEP = 50;
+  const WHEEL_TAB_GAP_MS = 90;
   const STROKES = {
     L: "draw-left",
     R: "draw-right",
@@ -602,7 +606,16 @@ function installGestures() {
     D: "draw-down",
     DR: "draw-down-right",
   };
-  let config = { swipe: true, pinch: true, draw: true, mouse: true };
+  let config = {
+    swipe: true,
+    pinch: true,
+    draw: true,
+    mouse: true,
+    rockerLeft: false,
+    rockerRight: false,
+    wheel: false,
+    altDraw: false,
+  };
   ipcRenderer
     .invoke("gestures:get")
     .then((value) => {
@@ -712,16 +725,96 @@ function installGestures() {
 
   // Gesto desenhado com o botão direito. O menu de contexto espera o botão subir: no
   // macOS e no Linux ele abriria no mousedown; sem gesto, o main repete o clique direito.
+  // `stroke.button` diz qual botão desenha (2 direito; 0 esquerdo com Alt, 5.3.0) e
+  // `stroke.used` marca que o botão direito segurado já serviu de rocker ou de roda: aí
+  // nem traço nem menu.
   let stroke = null;
   let suppressMenuUntil = 0;
+  let swallowClickUntil = 0;
+  let swallowLeftUp = false;
   let replaying = false;
+  const holding = () => config.draw || config.rockerLeft || config.wheel;
+  const modified = (event) => event.ctrlKey || event.metaKey || event.shiftKey;
+
+  // Roda com o direito segurado: troca de guia, um disparo por passo. O listener que pode
+  // cancelar a rolagem só existe enquanto o botão está segurado (rolagem normal fica passiva).
+  let wheelTotal = 0;
+  let wheelLast = -Infinity;
+  function onHoldWheel(event) {
+    if (!stroke || stroke.button !== 2 || !config.wheel) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stroke.used = true;
+    const delta = event.deltaMode === 1 ? event.deltaY * 40 : event.deltaY;
+    if ((wheelTotal < 0 && delta > 0) || (wheelTotal > 0 && delta < 0)) wheelTotal = 0;
+    wheelTotal += delta;
+    if (Math.abs(wheelTotal) < WHEEL_TAB_STEP) return;
+    const up = wheelTotal < 0;
+    wheelTotal = 0;
+    const now = Date.now();
+    if (now - wheelLast < WHEEL_TAB_GAP_MS) return;
+    wheelLast = now;
+    gesture(up ? "wheel-up" : "wheel-down");
+  }
+  let wheelHooked = false;
+  function hookWheel(on) {
+    if (on === wheelHooked) return;
+    wheelHooked = on;
+    wheelTotal = 0;
+    if (on) window.addEventListener("wheel", onHoldWheel, { capture: true, passive: false });
+    else window.removeEventListener("wheel", onHoldWheel, { capture: true });
+  }
+  function endStroke() {
+    stroke = null;
+    hookWheel(false);
+  }
+  const swallow = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
   window.addEventListener(
     "mousedown",
     (event) => {
-      if (event.button !== 2) return;
-      stroke = null;
-      if (replaying || !config.draw || selecting() || typing()) return;
-      stroke = { points: [{ x: event.clientX, y: event.clientY }], menu: null };
+      if (event.button === 2) {
+        endStroke();
+        if (replaying) return;
+        // Rocker: esquerdo segurado + clique direito (sem selecionar texto arrastando).
+        if (event.buttons & 1 && config.rockerRight && !selecting() && !modified(event)) {
+          swallow(event);
+          suppressMenuUntil = Date.now() + 1000;
+          swallowLeftUp = true;
+          gesture("rocker-right");
+          return;
+        }
+        if (!holding() || selecting() || typing()) return;
+        stroke = { button: 2, points: [{ x: event.clientX, y: event.clientY }], menu: null };
+        if (config.wheel) hookWheel(true);
+        return;
+      }
+      if (event.button !== 0) return;
+      // Rocker: direito segurado + clique esquerdo. O clique não chega à página.
+      if (stroke && stroke.button === 2 && event.buttons & 2) {
+        if (!config.rockerLeft) return;
+        swallow(event);
+        stroke.used = true;
+        swallowLeftUp = true;
+        gesture("rocker-left");
+        return;
+      }
+      // Alt + arrastar desenha como o botão direito (campos de texto ficam de fora).
+      if (
+        config.altDraw &&
+        event.altKey &&
+        !modified(event) &&
+        !typing() &&
+        !editable(event.target)
+      ) {
+        endStroke();
+        // Sem seleção de texto nem arrastar link enquanto desenha; o clique continua valendo.
+        event.preventDefault();
+        stroke = { button: 0, points: [{ x: event.clientX, y: event.clientY }], menu: null };
+      }
     },
     true,
   );
@@ -729,8 +822,8 @@ function installGestures() {
     "mousemove",
     (event) => {
       if (!stroke) return;
-      if (!(event.buttons & 2)) {
-        stroke = null;
+      if (!(event.buttons & (stroke.button === 2 ? 2 : 1))) {
+        endStroke();
         return;
       }
       stroke.points.push({ x: event.clientX, y: event.clientY });
@@ -744,13 +837,11 @@ function installGestures() {
         replaying = false;
         return;
       }
-      if (stroke) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+      if (stroke && stroke.button === 2) {
+        swallow(event);
         stroke.menu = { x: event.clientX, y: event.clientY };
       } else if (Date.now() < suppressMenuUntil) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+        swallow(event);
         suppressMenuUntil = 0;
       }
     },
@@ -759,10 +850,33 @@ function installGestures() {
   window.addEventListener(
     "mouseup",
     (event) => {
-      if (event.button !== 2 || !stroke) return;
+      if (event.button === 0) {
+        if (swallowLeftUp) {
+          // O botão esquerdo do rocker: nem mouseup nem click chegam à página.
+          swallowLeftUp = false;
+          swallowClickUntil = Date.now() + 500;
+          swallow(event);
+          return;
+        }
+        if (!stroke || stroke.button !== 0) return;
+        const current = stroke;
+        endStroke();
+        const name = STROKES[directionsOf(current.points, STROKE_SEGMENT)];
+        if (!name || !config.draw) return;
+        swallowClickUntil = Date.now() + 500;
+        swallow(event);
+        gesture(name);
+        return;
+      }
+      if (event.button !== 2 || !stroke || stroke.button !== 2) return;
       const current = stroke;
-      stroke = null;
-      const name = STROKES[directionsOf(current.points, STROKE_SEGMENT)];
+      endStroke();
+      if (current.used) {
+        // Serviu de rocker ou de roda: o menu não abre (Windows manda depois do mouseup).
+        suppressMenuUntil = Date.now() + 400;
+        return;
+      }
+      const name = config.draw ? STROKES[directionsOf(current.points, STROKE_SEGMENT)] : null;
       if (name) {
         // Windows: o menu vem depois do mouseup; não deixa abrir.
         suppressMenuUntil = Date.now() + 400;
@@ -777,6 +891,20 @@ function installGestures() {
     },
     true,
   );
+  window.addEventListener(
+    "click",
+    (event) => {
+      if (event.button !== 0 || Date.now() > swallowClickUntil) return;
+      swallowClickUntil = 0;
+      swallow(event);
+    },
+    true,
+  );
+  // Janela perdeu o foco no meio do gesto (Alt+Tab, menu do sistema): esquece o traço.
+  window.addEventListener("blur", () => {
+    endStroke();
+    swallowLeftUp = false;
+  });
 }
 
 /** Pontos do traço → direções ("UD", "DR"…), juntando repetidas. */

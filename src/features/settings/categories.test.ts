@@ -86,6 +86,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "apps-pwa": "apps/apps-pwa",
   "extensoes-lista": "apps/extensoes",
   "atalhos-ferramentas": "atalhos/atalhos-teclado",
+  "cadeias-comandos": "atalhos/cadeias",
   versao: "sobre/versao",
   atualizacoes: "sobre/versao",
   biblioteca: "sobre/biblioteca",

@@ -23,6 +23,7 @@ import { DEFAULT_LIMITS } from "../control/limits";
 import { DEFAULT_SIDE_PANELS, SIDE_BAR_WIDTH, SIDE_PANEL_WIDTH } from "../side-panels";
 import { DEFAULT_SOUND_TICK, type SoundTick } from "@/features/sounds/sounds";
 import { DEFAULT_GESTURES, type GesturePrefs } from "@/features/gestures/gestures";
+import type { CommandChain } from "@/features/chains/model";
 import { TERMINAL_HEIGHT } from "@/features/terminal/model";
 import { DEFAULT_TERMINAL, type TerminalSettings } from "@/features/terminal/config";
 import { defaultFeaturePrefs, type FeaturePrefs } from "../feature-prefs";
@@ -145,6 +146,8 @@ export type Prefs = {
   aiModel: string;
   /** Gestos de trackpad e mouse (4.0): ligado e ação de cada um. */
   gestures: GesturePrefs;
+  /** 5.3.0: cadeias de comandos (macros), validadas contra o registro de comandos. */
+  chains: CommandChain[];
   /** Terminal (4.0): painel aberto, altura (px), shell e pasta inicial ("" = padrão). */
   terminalOpen: boolean;
   terminalHeight: number;
@@ -203,6 +206,7 @@ export const defaultPrefs: Prefs = {
   keyBarPinned: false,
   aiModel: "",
   gestures: DEFAULT_GESTURES,
+  chains: [],
   terminalOpen: false,
   terminalHeight: TERMINAL_HEIGHT.initial,
   terminalShell: "",

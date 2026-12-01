@@ -1040,3 +1040,88 @@ test("5.3.0: ⋯ › Histórico e Senhas abrem submenus ao pausar o mouse e pelo
   const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }));
   expect(stored).not.toContain("4111111111111111");
 });
+
+test("5.3.0: cadeia de comandos no editor, testar, atalho, barra, Ctrl+K e exportar", async ({
+  page,
+}) => {
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const openShortcuts = async () => {
+    await go(page, "agzos://configuracoes");
+    await page
+      .getByRole("navigation", { name: "Seções das configurações" })
+      .getByRole("button", { name: "Atalhos e gestos" })
+      .click();
+  };
+  await openShortcuts();
+  await expect(page.getByRole("heading", { name: "Cadeias de comandos" })).toBeVisible();
+  await page.getByRole("button", { name: "Nova cadeia" }).click();
+  const form = page.getByRole("form", { name: "Nova cadeia" });
+  // Sem nome nem comando o editor avisa.
+  await form.getByRole("button", { name: "Salvar" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Dê um nome à cadeia.");
+  await form.getByLabel("Nome da cadeia").fill("Duas guias");
+  await form.getByRole("button", { name: "📌" }).click();
+  await form.getByLabel("Comando para adicionar").selectOption({ label: "Nova guia à direita" });
+  await form.getByRole("button", { name: "Adicionar espera" }).click();
+  await form.getByLabel("Espera do passo 2 (ms)").fill("150");
+  await form.getByLabel("Comando para adicionar").selectOption({ label: "Duplicar" });
+  // Reordenar: Duplicar sobe para o primeiro passo.
+  await form.getByRole("button", { name: "Subir o passo 3" }).click();
+  await form.getByRole("button", { name: "Subir o passo 2" }).click();
+  await expect(form.getByLabel("Comando do passo 1")).toHaveValue("tab.duplicate");
+  await expect(form.getByLabel("Espera do passo 3 (ms)")).toHaveValue("150");
+  // Atalho: Ctrl+T é do navegador; Ctrl+Alt+1 fica.
+  const recorder = form.getByRole("button", { name: "Atalho da cadeia" });
+  await recorder.click();
+  await page.keyboard.press(`${mod}+t`);
+  await expect(form.getByRole("alert")).toContainText("já é um atalho do navegador");
+  await recorder.click();
+  await page.keyboard.press(`${mod}+Alt+1`);
+  await expect(recorder).toContainText(/Alt\+1|⌥1/);
+  await form.getByRole("checkbox", { name: "Botão na barra de ferramentas" }).check();
+  await form.getByRole("button", { name: "Salvar" }).click();
+  const list = page.getByRole("list", { name: "Cadeias de comandos" });
+  await expect(list).toContainText("Duas guias");
+  await expect(list).toContainText("3 passos");
+
+  // Testar pelo editor: a cadeia roda na guia de agora (Configurações).
+  await expect(tabs(page)).toHaveCount(1);
+  await list.getByRole("button", { name: "Testar Duas guias" }).click();
+  await expect(tabs(page)).toHaveCount(3);
+
+  // Atalho, botão na barra e busca de comandos.
+  await page.keyboard.press(`${mod}+Alt+1`);
+  await expect(tabs(page)).toHaveCount(5);
+  await page.getByRole("button", { name: "Cadeia: Duas guias" }).click();
+  await expect(tabs(page)).toHaveCount(7);
+  await page.keyboard.press(`${mod}+k`);
+  const search = page.getByRole("combobox", { name: "Buscar comandos" });
+  await search.fill("duas guias");
+  await search.press("Enter");
+  await expect(tabs(page)).toHaveCount(9);
+
+  // Exportar e importar (a importada entra sem atalho repetido); gesto com a cadeia.
+  await openShortcuts();
+  await page.getByRole("button", { name: "Exportar" }).click();
+  const json = await page.getByLabel("JSON das cadeias").inputValue();
+  expect(JSON.parse(json)).toMatchObject({
+    format: "agzos-command-chains",
+    chains: [{ name: "Duas guias", steps: [{ id: "tab.duplicate" }, {}, { ms: 150 }] }],
+  });
+  await page.getByRole("button", { name: "Importar", exact: true }).first().click();
+  await page.getByLabel("Colar JSON das cadeias").fill(json);
+  await page
+    .locator(".chains-transfer")
+    .getByRole("button", { name: "Importar", exact: true })
+    .click();
+  await expect(list.locator("li")).toHaveCount(2);
+  const gesture = page.getByLabel("Ação de Segurar o direito + clicar o esquerdo", { exact: true });
+  await expect(gesture.locator("option", { hasText: "📌 Duas guias" })).toHaveCount(2);
+  await expect(gesture.locator("option", { hasText: /^Duplicar$/ })).toHaveCount(1);
+  await reload(page);
+  await page
+    .getByRole("navigation", { name: "Seções das configurações" })
+    .getByRole("button", { name: "Atalhos e gestos" })
+    .click();
+  await expect(list.locator("li")).toHaveCount(2);
+});

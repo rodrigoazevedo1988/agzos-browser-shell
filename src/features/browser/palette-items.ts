@@ -1,4 +1,6 @@
 import { commands, isEnabled, labelOf, shortcutLabel, type CommandContext } from "./commands";
+import { comboLabel } from "./feature-prefs";
+import type { CommandChain } from "@/features/chains/model";
 import type { PaletteItem } from "./palette";
 import { sidePanelApp } from "./side-panels";
 import { activeTabOf, entryOf, hostOf, orderTabs } from "./store/selectors";
@@ -13,7 +15,14 @@ const HIDDEN = new Set<string>([
 ]);
 
 /** Tudo o que a busca de comandos oferece, na ordem dos grupos. */
-export function paletteItems(ctx: CommandContext, { mac }: { mac: boolean }): PaletteItem[] {
+export function paletteItems(
+  ctx: CommandContext,
+  {
+    mac,
+    chains = [],
+    runningChain = null,
+  }: { mac: boolean; chains?: CommandChain[]; runningChain?: string | null },
+): PaletteItem[] {
   const { state } = ctx;
   const active = activeTabOf(state);
   const items: PaletteItem[] = [];
@@ -41,6 +50,19 @@ export function paletteItems(ctx: CommandContext, { mac }: { mac: boolean }): Pa
         keywords: "workspace espaço",
       });
     }
+  }
+
+  // 5.3.0: cadeias de comandos (a que está rodando aparece como "Cancelar").
+  for (const chain of chains) {
+    const running = chain.id === runningChain;
+    items.push({
+      id: `chain:${chain.id}`,
+      group: "Cadeias",
+      label: `${chain.icon} ${running ? `Cancelar ${chain.name}` : chain.name}`,
+      detail: running ? "Rodando" : `${chain.steps.length} passos`,
+      shortcut: chain.shortcut ? comboLabel(chain.shortcut, mac) : undefined,
+      keywords: "cadeia macro sequencia comandos",
+    });
   }
 
   for (const command of commands) {
