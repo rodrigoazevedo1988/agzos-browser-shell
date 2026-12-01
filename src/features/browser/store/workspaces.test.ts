@@ -4,6 +4,7 @@ import type { Entry } from "../types";
 import { browserReducer, recentOrder, type BrowserAction } from "./reducer";
 import { entryOf, splitShown, workspaceTabs } from "./selectors";
 import { DEFAULT_WORKSPACE_ID, initialState, type BrowserState } from "./state";
+import { pairTile, tileIds } from "../tiling";
 
 // 2.0: grupos de guias, workspaces e tela dividida.
 
@@ -179,12 +180,14 @@ describe("workspaces", () => {
   });
 });
 
+const ids = (state: BrowserState) => (state.split ? tileIds(state.split.root) : []);
+
 describe("tela dividida", () => {
   it("abre com uma guia nova ao lado; aparece só com uma das duas ativa", () => {
     let state = withPages("a", "b");
     const b = state.activeId;
     state = apply(state, { type: "split/open" });
-    expect(state.split).toEqual({ ids: [b, state.activeId], ratio: 0.5 });
+    expect(state.split).toEqual({ root: pairTile(b, state.activeId) });
     expect(splitShown(state)).not.toBeNull();
     state = apply(state, { type: "tab/activate", id: idOf(state, "a") });
     expect(splitShown(state)).toBeNull();
@@ -196,12 +199,125 @@ describe("tela dividida", () => {
     let state = withPages("a", "b", "c");
     state = apply(state, { type: "split/open", id: idOf(state, "a") });
     expect(titles(state)).toEqual(["b", "c", "a"]);
-    expect(state.split!.ids).toEqual([idOf(state, "c"), idOf(state, "a")]);
-    state = apply(state, { type: "split/ratio", ratio: 0.95 });
-    expect(state.split!.ratio).toBe(0.8);
+    expect(ids(state)).toEqual([idOf(state, "c"), idOf(state, "a")]);
+    state = apply(state, { type: "tile/resize", path: [], index: 0, position: 0.95 });
+    expect((state.split!.root as { sizes: number[] }).sizes[0]).toBeCloseTo(0.9);
     state = apply(state, { type: "split/swap" });
-    expect(state.split!.ids).toEqual([idOf(state, "a"), idOf(state, "c")]);
+    expect(ids(state)).toEqual([idOf(state, "a"), idOf(state, "c")]);
     state = apply(state, { type: "tab/close", id: idOf(state, "a") });
     expect(state.split).toBeNull();
+  });
+});
+
+describe("tiling (5.3)", () => {
+  it("split.open com add vira mais um pane; sem add, um par novo (2.0)", () => {
+    let state = withPages("a", "b");
+    state = apply(state, { type: "split/open" }, { type: "split/open", add: true });
+    expect(ids(state)).toHaveLength(3);
+    state = apply(state, { type: "split/open" });
+    expect(ids(state)).toHaveLength(2);
+  });
+
+  it("presets: grade com 4 a partir da ativa; vertical/horizontal mantêm os panes", () => {
+    let state = withPages("a", "b", "c", "d", "e");
+    state = apply(state, { type: "tab/activate", id: idOf(state, "b") });
+    state = apply(state, { type: "tile/preset", preset: "grid" });
+    expect(ids(state)).toEqual(["b", "c", "d", "e"].map((title) => idOf(state, title)));
+    expect(state.split!.root).toMatchObject({ dir: "column" });
+    state = apply(state, { type: "tile/preset", preset: "horizontal" });
+    expect(state.split!.root).toMatchObject({ dir: "column", sizes: [0.25, 0.25, 0.25, 0.25] });
+    state = apply(state, { type: "tile/preset", preset: "vertical" });
+    expect(state.split!.root).toMatchObject({ dir: "row" });
+    // Uma guia só: abre uma nova para o par.
+    let single = withPages("a");
+    single = apply(single, { type: "tile/preset", preset: "vertical" });
+    expect(single.tabs).toHaveLength(2);
+    expect(ids(single)).toHaveLength(2);
+  });
+
+  it("arrastar para a borda ou o centro de um pane; a guia vem para o workspace do pane", () => {
+    let state = withPages("a", "b", "c", "d");
+    const [a, b, c, d] = ["a", "b", "c", "d"].map((title) => idOf(state, title)) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    // Sem tiling: só a guia ativa é alvo, e o centro não faz nada.
+    expect(apply(state, { type: "tile/insert", id: a, target: d, edge: "center" })).toBe(state);
+    state = apply(state, { type: "tile/insert", id: a, target: d, edge: "left" });
+    expect(ids(state)).toEqual([a, d]);
+    expect(state.activeId).toBe(a);
+    state = apply(state, { type: "tile/insert", id: b, target: d, edge: "bottom" });
+    expect(ids(state)).toEqual([a, d, b]);
+    // Centro: troca de lugar.
+    state = apply(state, { type: "tile/insert", id: a, target: b, edge: "center" });
+    expect(ids(state)).toEqual([b, d, a]);
+    // Outro workspace: a guia vem para o do tiling.
+    state = apply(state, { type: "workspace/create", name: "W", icon: "🗂️" });
+    const other = state.tabs.find((tab) => tab.workspaceId === state.activeWorkspaceId)!.id;
+    state = apply(state, { type: "tab/activate", id: a });
+    state = apply(state, { type: "tile/insert", id: other, target: a, edge: "right" });
+    expect(ids(state)).toContain(other);
+    expect(state.tabs.find((tab) => tab.id === other)!.workspaceId).toBeUndefined();
+    expect(ids(state)).not.toContain(c);
+  });
+
+  it("fechar pane mantém a guia; o foco vai para o vizinho; com uma sobra desfaz", () => {
+    let state = withPages("a", "b", "c");
+    state = apply(state, { type: "tab/activate", id: idOf(state, "a") });
+    state = apply(state, { type: "tile/preset", preset: "vertical" });
+    expect(ids(state)).toEqual([idOf(state, "a"), idOf(state, "b")]);
+    state = apply(state, { type: "tab/activate", id: idOf(state, "b") });
+    state = apply(state, { type: "split/open", add: true, id: idOf(state, "c") });
+    expect(ids(state)).toEqual(["a", "b", "c"].map((title) => idOf(state, title)));
+    state = apply(state, { type: "tab/activate", id: idOf(state, "a") });
+    state = apply(state, { type: "tile/remove" });
+    expect(state.tabs).toHaveLength(3);
+    expect(state.activeId).toBe(idOf(state, "b"));
+    expect(ids(state)).toEqual([idOf(state, "b"), idOf(state, "c")]);
+    state = apply(state, { type: "tile/remove", id: idOf(state, "c") });
+    expect(state.split).toBeNull();
+  });
+
+  it("foco por direção na grade e limite de 9 panes", () => {
+    let state = withPages(..."abcdefghij".split(""));
+    state = apply(state, { type: "tab/activate", id: idOf(state, "a") });
+    state = apply(state, { type: "tile/preset", preset: "grid" });
+    state = apply(state, { type: "tile/focus", direction: "right" });
+    expect(state.activeId).toBe(idOf(state, "b"));
+    state = apply(state, { type: "tile/focus", direction: "down" });
+    expect(state.activeId).toBe(idOf(state, "d"));
+    expect(apply(state, { type: "tile/focus", direction: "down" })).toBe(state);
+    for (const title of "efghi") {
+      state = apply(state, { type: "split/open", add: true, id: idOf(state, title) });
+    }
+    expect(ids(state)).toHaveLength(9);
+    const full = state;
+    state = apply(state, { type: "split/open", add: true, id: idOf(state, "j") });
+    expect(state).toBe(full);
+  });
+
+  it("abrir link em tile: ao lado do pane de origem", () => {
+    let state = withPages("a", "b");
+    const a = idOf(state, "a");
+    state = apply(state, { type: "tab/activate", id: a });
+    state = apply(state, { type: "tab/open-page", entry: page("x"), from: a, tile: true });
+    expect(ids(state)).toEqual([a, idOf(state, "x")]);
+    state = apply(state, { type: "tab/open-page", entry: page("y"), from: a, tile: true });
+    expect(ids(state)).toEqual([a, idOf(state, "y"), idOf(state, "x")]);
+    expect(state.activeId).toBe(idOf(state, "y"));
+  });
+
+  it("guia hibernada volta ao entrar no tiling à vista", () => {
+    let state = withPages("a", "b");
+    state = { ...state, hibernated: [idOf(state, "a")] };
+    state = apply(state, {
+      type: "tile/insert",
+      id: idOf(state, "a"),
+      target: state.activeId,
+      edge: "left",
+    });
+    expect(state.hibernated).toEqual([]);
   });
 });

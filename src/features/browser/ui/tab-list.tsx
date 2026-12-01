@@ -32,6 +32,8 @@ type ListProps = {
   onStripMenu: (event: MouseEvent) => void;
   /** Guia arrastada para `index` da ordem exibida (contada sem ela). */
   onMoveTab: (id: number, index: number) => void;
+  /** 5.3: guia arrastada para fora da barra, sobre os panes do tiling. */
+  tileDrag?: TileDragHandlers | undefined;
   /** Grupos de guias (2.0): o chip do grupo aparece antes das guias dele. */
   groups?: TabGroup[];
   /** Guias da tela dividida (marcadas na barra). */
@@ -43,6 +45,18 @@ type ListProps = {
 };
 
 const DRAG_THRESHOLD = 6;
+/** Distância além da barra a partir da qual o arraste passa a mirar os panes (5.3). */
+const TILE_DRAG_MARGIN = 16;
+
+/**
+ * 5.3: arrastar uma guia para fora da barra mira o tiling. `move` diz se há um pane sob
+ * o ponteiro, `end` solta (true quando a guia foi para o tiling) e `leave` volta à barra.
+ */
+export type TileDragHandlers = {
+  move: (id: number, point: { x: number; y: number }) => boolean;
+  end: (id: number, commit: boolean) => boolean;
+  leave: () => void;
+};
 
 type Drop = { id: number; index: number; before: number | null };
 
@@ -51,11 +65,17 @@ type Drop = { id: number; index: number; before: number | null };
  * igual no Electron). A guia segue o mouse e uma linha mostra onde ela vai cair; soltar
  * move, Esc cancela. O clique que termina o arraste não ativa a guia.
  */
-function useTabDrag(vertical: boolean, onMove: (id: number, index: number) => void) {
+function useTabDrag(
+  vertical: boolean,
+  onMove: (id: number, index: number) => void,
+  tileDrag?: TileDragHandlers,
+) {
   const [drop, setDrop] = useState<Drop | null>(null);
   const suppressClick = useRef(false);
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
+  const tileDragRef = useRef(tileDrag);
+  tileDragRef.current = tileDrag;
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -68,6 +88,8 @@ function useTabDrag(vertical: boolean, onMove: (id: number, index: number) => vo
     const start = vertical ? event.clientY : event.clientX;
     let dragging = false;
     let current: Drop | null = null;
+    // 5.3: ponteiro fora da barra (mirando os panes do tiling).
+    let outside = false;
 
     const targetOf = (position: number): Drop => {
       const others = [...list.querySelectorAll<HTMLElement>('[role="tab"]')].filter(
@@ -93,7 +115,8 @@ function useTabDrag(vertical: boolean, onMove: (id: number, index: number) => vo
       if (dragging) {
         suppressClick.current = true;
         window.setTimeout(() => (suppressClick.current = false), 0);
-        if (commit && current) onMoveRef.current(current.id, current.index);
+        if (outside && tileDragRef.current) tileDragRef.current.end(id, commit);
+        else if (commit && current) onMoveRef.current(current.id, current.index);
       }
       setDrop(null);
     };
@@ -106,6 +129,23 @@ function useTabDrag(vertical: boolean, onMove: (id: number, index: number) => vo
       }
       const offset = position - start;
       element.style.transform = vertical ? `translateY(${offset}px)` : `translateX(${offset}px)`;
+      const box = list.getBoundingClientRect();
+      const away =
+        moveEvent.clientX < box.left - TILE_DRAG_MARGIN ||
+        moveEvent.clientX > box.right + TILE_DRAG_MARGIN ||
+        moveEvent.clientY < box.top - TILE_DRAG_MARGIN ||
+        moveEvent.clientY > box.bottom + TILE_DRAG_MARGIN;
+      if (away && tileDragRef.current) {
+        outside = true;
+        tileDragRef.current.move(id, { x: moveEvent.clientX, y: moveEvent.clientY });
+        current = null;
+        setDrop(null);
+        return;
+      }
+      if (outside) {
+        outside = false;
+        tileDragRef.current?.leave();
+      }
       current = targetOf(position);
       setDrop((previous) =>
         previous?.index === current!.index && previous.before === current!.before
@@ -244,7 +284,7 @@ function lastOther(tabs: Tab[], id: number) {
 }
 
 export function TabStrip(props: ListProps) {
-  const { drop, dragProps } = useTabDrag(false, props.onMoveTab);
+  const { drop, dragProps } = useTabDrag(false, props.onMoveTab, props.tileDrag);
   const scroller = useRef<HTMLDivElement | null>(null);
   // 5.0.1: com muitas abas a fileira rola por dentro (os botões de nova aba ficam à mão) e a
   // aba ativa volta à vista ao trocar. Não usa scrollIntoView: ele rolaria o pai também.
@@ -347,7 +387,7 @@ export function TabRail({
     };
   }, [collapsed]);
   const expanded = !collapsed || peek;
-  const { drop, dragProps } = useTabDrag(true, props.onMoveTab);
+  const { drop, dragProps } = useTabDrag(true, props.onMoveTab, props.tileDrag);
 
   return (
     <aside

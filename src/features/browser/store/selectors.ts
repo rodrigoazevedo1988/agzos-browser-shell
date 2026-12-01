@@ -1,4 +1,5 @@
 import type { Entry, Tab } from "../types";
+import { tileIds } from "../tiling";
 import { DEFAULT_WORKSPACE_ID, homeEntry, type BrowserState } from "./state";
 
 export function entryOf(tab: Tab): Entry {
@@ -41,9 +42,17 @@ export function workspaceTabs(
   return orderTabs(state.tabs.filter((tab) => workspaceOf(tab) === workspaceId));
 }
 
-/** A tela dividida está à vista (a guia ativa é uma das duas). */
+/** A tela dividida (tiling, 5.3) está à vista: a guia ativa é um dos panes. */
 export function splitShown(state: Pick<BrowserState, "split" | "activeId">) {
-  return state.split !== null && state.split.ids.includes(state.activeId) ? state.split : null;
+  return state.split !== null && tileIds(state.split.root).includes(state.activeId)
+    ? state.split
+    : null;
+}
+
+/** Guias dos panes à vista (vazio fora do tiling). */
+export function splitShownIds(state: Pick<BrowserState, "split" | "activeId">): number[] {
+  const split = splitShown(state);
+  return split ? tileIds(split.root) : [];
 }
 
 export function activeTabOf(state: BrowserState): Tab {

@@ -1,3 +1,5 @@
+import type { TileLayout } from "./tiling";
+
 /** "internal": páginas da própria casca (agzos://historico, agzos://favoritos). */
 export type Entry = { title: string; url: string; kind: "home" | "page" | "internal" };
 export type Tab = {
@@ -87,8 +89,11 @@ export type TabGroup = {
 };
 /** Workspace (como no Opera/Vivaldi): um conjunto de guias com nome e ícone. */
 export type Workspace = { id: number; name: string; icon: string };
-/** Tela dividida: duas guias lado a lado; `ratio` é a largura da primeira (0–1). */
-export type SplitView = { ids: [number, number]; ratio: number };
+/**
+ * Tela dividida / tiling (5.3): árvore de divisões com as guias nas folhas (ver tiling.ts).
+ * Sessões do 2.0 gravavam `{ ids: [a, b], ratio }`; a leitura converte.
+ */
+export type SplitView = TileLayout;
 export type ClosedTab = { title: string; url: string };
 export type TabOrientation = "horizontal" | "vertical";
 export type Credential = { domain: string; user: string; password: string };

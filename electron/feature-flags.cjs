@@ -19,6 +19,8 @@ const FLAG_DEFAULTS = Object.freeze({
   editor: true,
   // 6.0: transmissão para Chromecast / Android TV pela ponte window.agzosCast.
   cast: true,
+  // 5.3: tiling de guias (até 9 panes em árvore). Desligado, volta a tela dividida de 2.
+  tab_tiling: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

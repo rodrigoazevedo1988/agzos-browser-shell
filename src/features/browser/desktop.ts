@@ -542,8 +542,13 @@ export type DesktopBridge = DesktopExtras & {
   activateTab(id: number): Promise<void>;
   /** Área da página; com `id` (2.0), a do pane daquela guia na tela dividida. */
   setBounds(rect: DesktopRect, id?: number): Promise<void>;
-  /** Tela dividida à vista (as duas guias) ou null. */
-  setSplit(ids: [number, number] | null): Promise<void>;
+  /** Tela dividida / tiling à vista (as guias dos panes, 2 a 9) ou null. */
+  setSplit(ids: number[] | null): Promise<void>;
+  /**
+   * 5.3: guia sendo arrastada para o tiling. Enquanto dura, o main esconde as páginas para
+   * a casca mostrar onde a guia vai cair (e receber o ponteiro por cima da área delas).
+   */
+  setTileDrag(active: boolean): Promise<void>;
   /** Painéis laterais (2.0): o app aberto, a área dele, recarregar e descarregar. */
   sidePanelShow(app: string, url: string): Promise<void>;
   sidePanelHide(): Promise<void>;
@@ -935,7 +940,10 @@ export type DesktopBridge = DesktopExtras & {
   onUpdate(callback: (state: UpdateState) => void): () => void;
   onTabEvent(callback: (event: DesktopTabEvent) => void): () => void;
   /** `from`: guia de onde o link saiu (null quando veio de outro lugar). */
-  onOpenRequest(callback: (payload: { url: string; from?: number }) => void): () => void;
+  /** `tile` (5.3): "Abrir link em tile" no menu de contexto do link. */
+  onOpenRequest(
+    callback: (payload: { url: string; from?: number; tile?: boolean }) => void,
+  ): () => void;
   onFullscreen(callback: (payload: { active: boolean }) => void): () => void;
   onHotkey(
     callback: (payload: {

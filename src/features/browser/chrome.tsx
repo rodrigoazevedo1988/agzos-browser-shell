@@ -121,7 +121,7 @@ import {
   entryOf,
   hostOf,
   navState,
-  splitShown,
+  splitShownIds,
   workspaceTabs,
 } from "./store/selectors";
 import {
@@ -157,7 +157,8 @@ import { TabRail, TabStrip } from "./ui/tab-list";
 import type { TabHandlers } from "./ui/tab-item";
 import { Toolbar } from "./ui/toolbar";
 import { StartupNotice, UnresponsiveBar } from "./ui/notice-bars";
-import { Viewport, type ErrorActions } from "./ui/viewport";
+import { Viewport, tileDropAt, type ErrorActions, type TileDrop } from "./ui/viewport";
+import { tileIds } from "./tiling";
 import { WhatsNew } from "./ui/whats-new";
 import { AccountButton } from "@/features/account/button";
 import { ACCOUNT_URL } from "@/features/account/model";
@@ -293,6 +294,8 @@ export function AgzosBrowser() {
   const [copied, setCopied] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState<number | null>(null);
+  // 5.3: prévia de onde a guia arrastada da barra vai cair no tiling.
+  const [tileDrop, setTileDrop] = useState<TileDrop | null>(null);
   const [permission, setPermission] = useState<DesktopPermissionRequest | null>(null);
   // Faixa "salvar no Agzos Key?" (login detectado numa página) e popup de autofill.
   const [saveCandidate, setSaveCandidate] = useState<SaveCandidate | null>(null);
@@ -1764,6 +1767,7 @@ export function AgzosBrowser() {
         openInternal(editorUrlOf({ session: newEditorSession() }), "Editor de texto"),
       devtools: (tabId, action) => void v48.run(tabId, action),
       devtoolsEnabled: () => v48.devtoolsEnabled,
+      tilingEnabled: () => !desktop || v48.flags?.tab_tiling !== false,
       devtoolsSide: (side) => v48.setSide(side),
       bookmarkPage,
       bookmarkAllTabs,
@@ -2056,7 +2060,7 @@ export function AgzosBrowser() {
         groups: state.groups.map((group) => ({ id: group.id, title: group.title })),
         workspaceId: tab.workspaceId ?? 1,
         workspaces: state.workspaces,
-        inSplit: splitShown(state)?.ids.includes(tab.id) ?? false,
+        inSplit: splitShownIds(state).includes(tab.id),
       });
       return;
     }
@@ -2134,6 +2138,50 @@ export function AgzosBrowser() {
     onClose: requestClose,
   };
 
+  // 5.3: guia arrastada da barra para a área das páginas: borda de um pane divide, o
+  // centro troca. Enquanto dura, o main esconde as páginas e a casca mostra a prévia.
+  const tilingEnabled = !desktop || v48.flags?.tab_tiling !== false;
+  const tileDragActive = useRef(false);
+  const tileDropRef = useRef<TileDrop | null>(null);
+  const setTileDragActive = (active: boolean) => {
+    if (tileDragActive.current === active) return;
+    tileDragActive.current = active;
+    void desktop?.setTileDrag(active);
+  };
+  const tileDrag = {
+    move: (id: number, point: { x: number; y: number }) => {
+      if (!tilingEnabled) return false;
+      setTileDragActive(true);
+      const found = tileDropAt(point);
+      // A própria guia sozinha na tela não tem onde cair.
+      const next =
+        found && !(found.target === id && splitShownIds(state).length === 0) ? found : null;
+      const same =
+        next?.target === tileDropRef.current?.target && next?.edge === tileDropRef.current?.edge;
+      if (!same) {
+        tileDropRef.current = next;
+        setTileDrop(next);
+      }
+      return next !== null;
+    },
+    end: (id: number, commit: boolean) => {
+      const drop = tileDropRef.current;
+      tileDropRef.current = null;
+      setTileDrop(null);
+      setTileDragActive(false);
+      if (!commit || !drop || drop.target === id) return false;
+      dispatch({ type: "tile/insert", id, target: drop.target, edge: drop.edge });
+      return true;
+    },
+    leave: () => {
+      if (tileDropRef.current) {
+        tileDropRef.current = null;
+        setTileDrop(null);
+      }
+      setTileDragActive(false);
+    },
+  };
+
   const listProps = {
     tabs: orderedTabs,
     activeId: state.activeId,
@@ -2152,8 +2200,9 @@ export function AgzosBrowser() {
     onNewSessionTab: desktop ? () => runCommandRef.current("tab.new-session", null) : undefined,
     onStripMenu: openStripMenu,
     onMoveTab: (id: number, index: number) => dispatch({ type: "tab/move", id, index }),
+    tileDrag,
     groups: state.groups,
-    splitIds: state.split?.ids ?? null,
+    splitIds: state.split ? tileIds(state.split.root) : null,
     onGroupToggle: (groupId: number) => {
       const group = state.groups.find((item) => item.id === groupId);
       if (group) dispatch({ type: "group/update", groupId, collapsed: !group.collapsed });
@@ -3288,9 +3337,13 @@ export function AgzosBrowser() {
                     ) : null
                   }
                   errors={errorActions}
-                  onSplitRatio={(ratio) => dispatch({ type: "split/ratio", ratio })}
+                  onTileResize={(path, index, position) =>
+                    dispatch({ type: "tile/resize", path, index, position })
+                  }
                   onActivatePane={(id) => dispatch({ type: "tab/activate", id })}
+                  onClosePane={(id) => dispatch({ type: "tile/remove", id })}
                   onCloseSplit={() => dispatch({ type: "split/close" })}
+                  tileDrop={tileDrop}
                   onRecover={(id) => {
                     dispatch({ type: "view/recovered", id });
                     void desktop?.reload(id);

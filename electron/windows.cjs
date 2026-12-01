@@ -32,8 +32,24 @@ function validSession(session) {
     // 2.0: a casca valida o conteúdo (persistence/snapshot.ts); aqui só a forma.
     ...(Array.isArray(session.groups) ? { groups: session.groups } : {}),
     ...(Array.isArray(session.workspaces) ? { workspaces: session.workspaces } : {}),
-    ...(isObject(session.split) ? { split: session.split } : {}),
+    ...(isObject(session.split) ? { split: migrateSplit(session.split) } : {}),
   };
+}
+
+/**
+ * 5.3: a tela dividida do 2.0 (`{ ids: [a, b], ratio }`) vira a árvore do tiling
+ * (`{ root }`, ver src/features/browser/tiling.ts). A árvore passa como veio: a casca
+ * valida o conteúdo (parseTileLayout).
+ */
+function migrateSplit(split) {
+  if (!Array.isArray(split.ids)) return split;
+  const [a, b] = split.ids;
+  if (split.ids.length !== 2 || !Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a === b) {
+    return split;
+  }
+  const raw = Number.isFinite(split.ratio) ? split.ratio : 0.5;
+  const ratio = Math.min(0.9, Math.max(0.1, raw));
+  return { root: { dir: "row", sizes: [ratio, 1 - ratio], children: [{ tab: a }, { tab: b }] } };
 }
 
 function parseRecords(value) {
@@ -259,6 +275,7 @@ module.exports = {
   safeSession,
   tabCount,
   parseRecords,
+  migrateSplit,
   STABLE_AFTER_MS,
   MAX_WINDOWS,
 };
