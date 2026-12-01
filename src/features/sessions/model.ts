@@ -10,7 +10,13 @@ import {
   parseWorkspaces,
 } from "@/features/browser/persistence/snapshot";
 import { workspaceOf } from "@/features/browser/store/selectors";
-import { isLeaf, normalizeTile, removeTile, tileIds, type TileNode } from "@/features/browser/tiling";
+import {
+  isLeaf,
+  normalizeTile,
+  removeTile,
+  tileIds,
+  type TileNode,
+} from "@/features/browser/tiling";
 import { DEFAULT_WORKSPACE_ID } from "@/features/browser/store/state";
 import type { SplitView, Tab, TabGroup, Workspace } from "@/features/browser/types";
 
