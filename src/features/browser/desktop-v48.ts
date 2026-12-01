@@ -13,7 +13,10 @@ export type FeatureFlagName =
   | "default_browser"
   | "command_chains"
   // 5.3: tiling de guias (até 9 panes).
-  | "tab_tiling";
+  | "tab_tiling"
+  // 5.3: Sessões salvas e Foco.
+  | "named_sessions"
+  | "focus_tools";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

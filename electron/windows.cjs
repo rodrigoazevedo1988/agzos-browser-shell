@@ -276,6 +276,7 @@ module.exports = {
   tabCount,
   parseRecords,
   migrateSplit,
+  validSession,
   STABLE_AFTER_MS,
   MAX_WINDOWS,
 };

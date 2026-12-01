@@ -2,6 +2,7 @@
 @source "../src";
 @import "tw-animate-css";
 @import "./styles-v47.css";
+@import "./styles-v53.css";
 
 @custom-variant dark (&:is(.dark *));
 

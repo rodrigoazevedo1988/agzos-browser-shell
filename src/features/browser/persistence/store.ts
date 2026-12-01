@@ -44,6 +44,8 @@ export function syncPayloadOf(sections: Record<string, unknown>): SyncPayload {
 }
 
 export const STATE_KEY = "agzos-state";
+/** Seções com leitura e gravação próprias: a gravação da casca não as apaga (web). */
+const OWN_SECTIONS = ["media", "savedSessions", "focus"] as const;
 
 export function createLocalStore(storage: StorageLike): BrowserStore {
   return {
@@ -66,21 +68,20 @@ export function createLocalStore(storage: StorageLike): BrowserStore {
     },
     async save(snapshot) {
       // 5.1: a biblioteca de mídia (section "media") não vem no snapshot da casca: a
-      // gravação dele mantém a que já está guardada.
-      if (snapshot.media === undefined) {
-        let stored: unknown = null;
-        try {
-          stored = JSON.parse(storage.getItem(STATE_KEY) ?? "null");
-        } catch {
-          stored = null;
-        }
-        const media = (stored as { media?: unknown } | null)?.media;
-        if (media !== undefined) {
-          storage.setItem(STATE_KEY, JSON.stringify({ ...snapshot, media }));
-          return;
-        }
+      // gravação dele mantém a que já está guardada. 5.3: o mesmo vale para as sessões
+      // salvas e o Foco.
+      const kept: Record<string, unknown> = {};
+      let stored: unknown = null;
+      try {
+        stored = JSON.parse(storage.getItem(STATE_KEY) ?? "null");
+      } catch {
+        stored = null;
       }
-      storage.setItem(STATE_KEY, JSON.stringify(snapshot));
+      for (const key of OWN_SECTIONS) {
+        const value = (stored as Record<string, unknown> | null)?.[key];
+        if (snapshot[key as keyof Snapshot] === undefined && value !== undefined) kept[key] = value;
+      }
+      storage.setItem(STATE_KEY, JSON.stringify({ ...snapshot, ...kept }));
     },
   };
 }

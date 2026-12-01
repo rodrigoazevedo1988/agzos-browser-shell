@@ -1125,3 +1125,93 @@ test("5.3.0: cadeia de comandos no editor, testar, atalho, barra, Ctrl+K e expor
     .click();
   await expect(list.locator("li")).toHaveCount(2);
 });
+
+test("5.3: salva as guias como sessão, renomeia e substitui a janela por ela", async ({ page }) => {
+  await go(page, "github.com");
+  await page.keyboard.press("Control+t");
+  await go(page, "example.com");
+  await expect(tabs(page)).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Menu do Agzos" }).click();
+  await page.getByRole("menuitem", { name: "Sessões salvas" }).click();
+  await expect(omnibox(page)).toHaveValue("agzos://sessoes");
+  const sessions = page.locator(".sessions-page");
+  await expect(sessions.getByText("Nenhuma sessão salva ainda.")).toBeVisible();
+  await sessions.getByLabel("Nome da sessão").fill("Pesquisa");
+  await sessions.getByRole("button", { name: "Salvar sessão" }).click();
+  const item = sessions.locator(".sessions-item");
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText("Pesquisa");
+  await expect(item).toContainText("3 guias");
+
+  await item.getByRole("button", { name: "Renomear Pesquisa" }).click();
+  await item.getByLabel("Novo nome da sessão").fill("Trabalho");
+  await item.getByLabel("Novo nome da sessão").press("Enter");
+  await expect(item.locator("strong")).toHaveText("Trabalho");
+
+  // Gravada fora do snapshot da casca: sobrevive a recarregar.
+  await reload(page);
+  await expect(page.locator(".sessions-item strong")).toHaveText("Trabalho");
+
+  // Fecha as guias de site e substitui a janela pela sessão.
+  for (const host of ["github.com", "example.com"]) {
+    await tabs(page).filter({ hasText: host }).click();
+    await page.keyboard.press("Control+w");
+  }
+  await expect(tabs(page)).toHaveCount(1);
+  await expect(omnibox(page)).toHaveValue("agzos://sessoes");
+  await page.getByRole("button", { name: "Substituir esta janela" }).click();
+  await expect(tabs(page)).toHaveCount(3);
+  await expect(tabs(page).filter({ hasText: "github.com" })).toHaveCount(1);
+  await expect(tabs(page).filter({ hasText: "example.com" })).toHaveCount(1);
+});
+
+test("5.3: Foco roda um ciclo curto do Pomodoro, guarda tarefas e o modo pausa cobre a tela", async ({
+  page,
+}) => {
+  // Tempos curtos gravados direto na seção "focus" (a tela só edita minutos).
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "agzos-state",
+      JSON.stringify({
+        focus: { settings: { focusSec: 2, shortSec: 2, longSec: 3, sound: false } },
+      }),
+    ),
+  );
+  await reload(page);
+  await page.getByRole("button", { name: "Menu do Agzos" }).click();
+  await page.getByRole("menuitem", { name: /^Foco/ }).click();
+  const panel = page.getByRole("complementary", { name: "Foco" });
+  await expect(panel.getByLabel("Tempo restante")).toHaveText("00:02");
+  await panel.getByRole("button", { name: "Iniciar", exact: true }).click();
+  // Indicador discreto na barra enquanto roda.
+  await expect(page.locator(".focus-indicator")).toBeVisible();
+  // Virada de ciclo: o foco acaba e a pausa curta fica esperando (sem início automático).
+  await expect(panel.locator(".focus-phase")).toContainText("Pausa curta", { timeout: 6_000 });
+  await expect(panel.locator(".focus-phase")).toContainText("1 foco concluído");
+  await expect(panel.getByRole("button", { name: "Iniciar", exact: true })).toBeVisible();
+  await expect(page.locator(".focus-indicator")).toHaveCount(0);
+
+  await panel.getByLabel("Nova tarefa").fill("Revisar relatório");
+  await panel.getByRole("button", { name: "Adicionar" }).click();
+  await panel.getByLabel("Concluir Revisar relatório").check();
+
+  // O relógio e as tarefas ficam fora do React e gravados: recarregar mantém.
+  await reload(page);
+  await page.getByRole("button", { name: "Menu do Agzos" }).click();
+  await page.getByRole("menuitem", { name: /^Foco/ }).click();
+  const again = page.getByRole("complementary", { name: "Foco" });
+  await expect(again.locator(".focus-phase")).toContainText("Pausa curta");
+  await expect(again.getByLabel("Concluir Revisar relatório")).toBeChecked();
+
+  await again.getByRole("button", { name: "Modo pausa" }).click();
+  const pause = page.getByRole("dialog", { name: "Modo pausa" });
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pause).toHaveCount(0);
+  // O atalho entra e sai.
+  await page.keyboard.press("Control+Alt+Shift+P");
+  await expect(pause).toBeVisible();
+  await pause.getByRole("button", { name: "Voltar ao navegador" }).click();
+  await expect(pause).toHaveCount(0);
+});

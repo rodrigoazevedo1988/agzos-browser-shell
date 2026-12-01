@@ -103,6 +103,10 @@ import { useFlixShell } from "@/features/flix/use-flix";
 import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
+import { useV53Shell } from "./v53-shell";
+import { FocusIndicator, FocusPanel, PauseScreen } from "@/features/focus/panel";
+import { SAVED_SESSIONS_URL } from "@/features/sessions/model";
+import { SavedSessionsPage } from "@/features/sessions/page";
 import type { SettingsSectionId } from "@/features/settings/page";
 import type { ToolId } from "@/features/tools/tools";
 import type { ExtensionMenuAction } from "@/features/extensions/menu";
@@ -1518,6 +1522,17 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.3: Sessões salvas e Foco.
+  const v53 = useV53Shell({
+    desktop,
+    flags: v48.flags,
+    state,
+    dispatch,
+    setNotice,
+    openInternal,
+    closeOtherDocks: () => setPrefs({ notesOpen: false, aiOpen: false }),
+    otherDockOpen: prefs.notesOpen || prefs.aiOpen,
+  });
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -1828,6 +1843,13 @@ export function AgzosBrowser() {
         setPanel("key");
       },
       openAutofillSettings: () => openSettingsAt("preenchimento"),
+      sessionsEnabled: () => v53.sessionsEnabled,
+      focusEnabled: () => v53.focusEnabled,
+      openSavedSessions: v53.openSavedSessions,
+      saveSession: v53.saveSession,
+      toggleFocus: v53.toggleFocus,
+      toggleFocusTimer: v53.toggleFocusTimer,
+      togglePauseMode: v53.togglePauseMode,
       bookmarkPage,
       bookmarkAllTabs,
       pictureInPicture,
@@ -2329,6 +2351,7 @@ export function AgzosBrowser() {
 
   const settingsButton = (
     <>
+      {v53.focusEnabled && <FocusIndicator onOpen={v53.toggleFocus} />}
       <AccountButton
         state={account.state}
         windowProfile={account.windowProfile}
@@ -2612,6 +2635,8 @@ export function AgzosBrowser() {
                 dark: prefs.dark,
                 closed: recentlyClosedItems(state.closedTabs),
                 historyPeriods,
+                sessions: v53.sessionsEnabled,
+                focus: v53.focusEnabled,
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -2926,7 +2951,9 @@ export function AgzosBrowser() {
     whatsNew !== null ||
     account.picker !== null ||
     linkDialog !== null ||
-    capture !== null;
+    capture !== null ||
+    // 5.3: modo pausa (a tela de pausa cobre a janela; as guias saem de cena, vivas).
+    v53.pauseSince !== null;
 
   const [viewHidden, setViewHidden] = useState(false);
   const [snapshot, setSnapshot] = useState<string | null>(null);
@@ -3402,6 +3429,13 @@ export function AgzosBrowser() {
                           onNotice={setNotice}
                         />
                       </Suspense>
+                    ) : pageUrl === SAVED_SESSIONS_URL ? (
+                      <SavedSessionsPage
+                        desktop={desktop}
+                        current={state}
+                        onOpen={v53.openSession}
+                        onNotice={setNotice}
+                      />
                     ) : pageUrl === DOWNLOADS_URL ? (
                       <DownloadsManager
                         downloads={state.downloads}
@@ -3517,6 +3551,18 @@ export function AgzosBrowser() {
             </div>
             {devtoolsSide === "right" && devtoolsDock}
             {!terminalBottom && terminalDock}
+            {v53.focusOpen && !state.fullscreen && (
+              <FocusPanel
+                page={
+                  current.kind === "page" && !activeTab.private
+                    ? { url: current.url, title: current.title }
+                    : null
+                }
+                onPauseMode={v53.togglePauseMode}
+                onOpenUrl={(url) => openUrl(url, true)}
+                onClose={() => v53.setFocusOpen(false)}
+              />
+            )}
             {prefs.notesOpen && !state.fullscreen && (
               <NotesPanel
                 pageKey={activeTab.private ? null : noteKey}
@@ -3602,6 +3648,7 @@ export function AgzosBrowser() {
           onClose={closeWhatsNew}
         />
       )}
+      {v53.pauseSince !== null && <PauseScreen since={v53.pauseSince} onResume={v53.endPause} />}
       {account.bridge && <ConnectNotice bridge={account.bridge} />}
       {account.picker && account.bridge && !whatsNew && (
         <ProfilePicker

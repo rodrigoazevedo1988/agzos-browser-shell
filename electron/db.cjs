@@ -122,6 +122,9 @@ const STATE_SECTIONS = [
   "colors",
   // 5.1: biblioteca de vídeo e áudio (recentes, favoritos, pastas).
   "media",
+  // 5.3: sessões salvas (conjuntos de guias com nome) e Foco (Pomodoro e tarefas).
+  "savedSessions",
+  "focus",
 ];
 const MAX_STATE_BYTES = 2 * 1024 * 1024;
 

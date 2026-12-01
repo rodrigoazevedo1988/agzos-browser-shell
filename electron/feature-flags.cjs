@@ -25,6 +25,10 @@ const FLAG_DEFAULTS = Object.freeze({
   command_chains: true,
   // 5.3: tiling de guias (até 9 panes em árvore). Desligado, volta a tela dividida de 2.
   tab_tiling: true,
+  // 5.3: Sessões salvas (conjuntos de guias com nome) no menu ⋯ e na busca de comandos.
+  named_sessions: true,
+  // 5.3: Foco (Pomodoro, modo pausa e tarefas).
+  focus_tools: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

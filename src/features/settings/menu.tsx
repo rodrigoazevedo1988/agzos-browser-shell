@@ -24,6 +24,8 @@ import {
   VenetianMask,
   Sparkles,
   SquareTerminal,
+  Layers,
+  Timer,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -46,6 +48,8 @@ export type AppMenuAction =
   | "page.capture"
   | "ai.toggle"
   | "terminal.toggle"
+  | "sessions.open"
+  | "focus.toggle"
   | "settings.open"
   | "account.open"
   // 5.3.0: Senhas e preenchimento automático (seções do Agzos Key e as configurações).
@@ -103,6 +107,8 @@ export function AppMenu({
   dark,
   closed = [],
   historyPeriods = [],
+  sessions = false,
+  focus = false,
   onAction,
   onReopenClosed,
   onOpenUrl,
@@ -125,6 +131,9 @@ export function AppMenu({
   closed?: ClosedMenuItem[];
   /** 5.3.0: sites mais visitados por período (Hoje, Ontem, Últimos 7 dias, Mais antigo). */
   historyPeriods?: HistoryPeriod[];
+  /** 5.3: Sessões salvas e Foco (flags named_sessions e focus_tools). */
+  sessions?: boolean;
+  focus?: boolean;
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
@@ -252,6 +261,13 @@ export function AppMenu({
         icon: SquareTerminal,
         shortcut: isMac ? "⌘⌥T" : "Ctrl+Alt+T",
         hidden: !desktop,
+      },
+      { action: "sessions.open", label: "Sessões salvas", icon: Layers, hidden: !sessions },
+      {
+        action: "focus.toggle",
+        label: "Foco (Pomodoro e tarefas)",
+        icon: Timer,
+        hidden: !focus,
       },
     ],
   ];

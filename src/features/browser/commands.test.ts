@@ -67,6 +67,13 @@ function context(state: BrowserState = initialState, desktop = false) {
     openEditor: vi.fn(),
     openKey: vi.fn(),
     openAutofillSettings: vi.fn(),
+    sessionsEnabled: () => true,
+    focusEnabled: () => true,
+    openSavedSessions: vi.fn(),
+    saveSession: vi.fn(),
+    toggleFocus: vi.fn(),
+    toggleFocusTimer: vi.fn(),
+    togglePauseMode: vi.fn(),
   };
   const ctx: CommandContext = {
     state,
