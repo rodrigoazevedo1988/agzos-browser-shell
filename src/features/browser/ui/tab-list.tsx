@@ -455,6 +455,8 @@ function StackChip({
       title={`${name} (${count}): ${entry.title}`}
       data-tab-id={firstId}
       data-stack-id={group.id}
+      // O balão de renomear (o mesmo do grupo) se ancora no chip por este atributo.
+      data-group-id={group.id}
       data-lead-id={lead.id}
       className={cn(
         "browser-tab tab-stack",

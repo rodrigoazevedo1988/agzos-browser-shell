@@ -46,6 +46,9 @@ export function GroupEditor({
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
+  // 5.3: a pilha usa o mesmo balão (nome, cor, desfazer, fechar).
+  const stack = group.kind === "stack";
+  const noun = stack ? "pilha" : "grupo";
   const commit = () => {
     if (title.trim() !== group.title) onRename(title);
   };
@@ -53,7 +56,7 @@ export function GroupEditor({
   return (
     <aside
       className="key-panel group-editor"
-      aria-label="Editar grupo"
+      aria-label={`Editar ${noun}`}
       style={{ left: Math.max(8, anchor.x), top: Math.max(8, anchor.y) }}
     >
       <form
@@ -68,12 +71,16 @@ export function GroupEditor({
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           onBlur={commit}
-          placeholder="Nome do grupo"
-          aria-label="Nome do grupo"
+          placeholder={stack ? "Nome da pilha" : "Nome do grupo"}
+          aria-label={stack ? "Nome da pilha" : "Nome do grupo"}
           maxLength={60}
         />
       </form>
-      <div className="group-colors" role="radiogroup" aria-label="Cor do grupo">
+      <div
+        className="group-colors"
+        role="radiogroup"
+        aria-label={stack ? "Cor da pilha" : "Cor do grupo"}
+      >
         {TAB_GROUP_COLORS.map((color) => (
           <button
             key={color}
@@ -88,12 +95,16 @@ export function GroupEditor({
           />
         ))}
       </div>
-      <div className="group-actions" role="menu" aria-label="Ações do grupo">
+      <div
+        className="group-actions"
+        role="menu"
+        aria-label={stack ? "Ações da pilha" : "Ações do grupo"}
+      >
         <button type="button" role="menuitem" onClick={() => (onNewTab(), onClose())}>
-          Nova guia no grupo
+          {stack ? "Nova guia na pilha" : "Nova guia no grupo"}
         </button>
         <button type="button" role="menuitem" onClick={() => (onUngroup(), onClose())}>
-          Desagrupar
+          {stack ? "Desfazer pilha" : "Desagrupar"}
         </button>
         <button
           type="button"
@@ -101,7 +112,7 @@ export function GroupEditor({
           className="danger"
           onClick={() => (onCloseGroup(), onClose())}
         >
-          Fechar grupo
+          {stack ? "Fechar pilha" : "Fechar grupo"}
         </button>
       </div>
     </aside>

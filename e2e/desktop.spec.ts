@@ -1610,6 +1610,203 @@ test("1.7: mover guia para nova janela leva a página viva (sem recarregar)", as
   }
 });
 
+// --- 5.3 (C1): destacar guias, pilhas e hibernação manual. ---
+
+/** Arrasta com o ponteiro da casca de `from` até (x, y) da janela, em passos. */
+async function dragTo(window: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await window.mouse.move(from.x, from.y);
+  await window.mouse.down();
+  await window.mouse.move(from.x + 12, from.y + 2, { steps: 3 });
+  await window.mouse.move(to.x, to.y, { steps: 10 });
+}
+
+const centerOf = (box: { x: number; y: number; width: number; height: number }) => ({
+  x: box.x + box.width / 2,
+  y: box.y + box.height / 2,
+});
+
+test("5.3: destacar guia arrastando abre janela nova com a página viva; soltar sobre outra janela leva a guia; Ctrl+N da página", async () => {
+  const { app, window } = await launch(tempProfile());
+  try {
+    await go(window, `${origin}/fica`);
+    await window.getByRole("button", { name: "Nova aba", exact: true }).click();
+    await go(window, `${origin}/destacada`);
+    await expect(tabs(window).last()).toContainText("Página DESTACADA");
+    await inTab(app, `${origin}/destacada`, "window.marca = 7");
+
+    // Arrasta para baixo, bem longe da barra (por cima da página), e solta.
+    const box = (await tabs(window).last().boundingBox())!;
+    await dragTo(window, centerOf(box), { x: box.x + 60, y: box.y + 320 });
+    await expect(tabs(window).last()).toHaveClass(/detaching/);
+    await window.mouse.up();
+    const [, detached] = await waitShells(app, 2);
+    await expect(tabs(detached!)).toHaveCount(1);
+    await expect(tabs(detached!).first()).toContainText("Página DESTACADA");
+    await expect(tabs(window)).toHaveCount(1);
+    // A mesma página (sem recarregar) e uma só.
+    expect(await inTab(app, `${origin}/destacada`, "window.marca")).toBe(7);
+    expect(await liveViews(app, "/destacada")).toHaveLength(1);
+    // Não entra em "reabrir guia fechada".
+    await expect(window.getByRole("button", { name: "Reabrir guia fechada" })).toHaveCount(0);
+
+    // Soltar sobre a outra janela: a guia entra nela. A janela nova fica sob o ponto de
+    // soltura (abaixo da barra desta).
+    await window.getByRole("button", { name: "Nova aba", exact: true }).click();
+    await go(window, `${origin}/viajante`);
+    await expect(tabs(window).last()).toContainText("Página VIAJANTE");
+    await inTab(app, `${origin}/viajante`, "window.marca = 9");
+    const drop = { x: 300, y: 420 };
+    await app.evaluate(({ BrowserWindow }, point) => {
+      const [first, second] = BrowserWindow.getAllWindows()
+        .filter((win) => win.webContents.getURL().includes("/dist/index.html"))
+        .sort((a, b) => a.id - b.id);
+      const content = first!.getContentBounds();
+      // A outra janela cobre o ponto de soltura (em coordenadas da tela).
+      second!.setBounds({
+        x: content.x + point.x - 200,
+        y: content.y + point.y - 150,
+        width: 900,
+        height: 600,
+      });
+      second!.showInactive();
+    }, drop);
+    const source = (await tabs(window).last().boundingBox())!;
+    await dragTo(window, centerOf(source), drop);
+    await window.mouse.up();
+    await expect(tabs(detached!)).toHaveCount(2);
+    await expect(tabs(detached!).filter({ hasText: "VIAJANTE" })).toHaveCount(1);
+    await expect(tabs(window).filter({ hasText: "VIAJANTE" })).toHaveCount(0);
+    expect(await inTab(app, `${origin}/viajante`, "window.marca")).toBe(9);
+    expect(await liveViews(app, "/viajante")).toHaveLength(1);
+    // A guia recebida fica ativa e com a página à vista na janela de destino.
+    await expect(detached!.locator(".browser-tab.active")).toContainText("VIAJANTE");
+
+    // Ctrl+N com o foco na página (até com o Agzos AI com o foco na casca): janela nova.
+    // Antes, o foco que a casca devolvia ao Agzos AI (aberto por padrão) virava "conversa
+    // nova" e nenhuma janela abria.
+    const aiFocused = await window.evaluate(() => {
+      document.querySelector<HTMLElement>(".ai-sidebar textarea, .ai-sidebar button")?.focus();
+      return Boolean(document.activeElement?.closest(".ai-sidebar"));
+    });
+    expect(aiFocused).toBe(true);
+    await keyInTab(app, `${origin}/fica`, "N", ["control"]);
+    await waitShells(app, 3);
+  } finally {
+    await app.close();
+  }
+});
+
+test("5.3: pilhas de guias: arrastar sobre outra empilha, duas barras, acordeão, vertical, hibernar e mover a pilha", async () => {
+  const { app, window } = await launch(tempProfile());
+  try {
+    await go(window, `${origin}/um`);
+    for (const name of ["dois", "tres"]) {
+      await window.getByRole("button", { name: "Nova aba", exact: true }).click();
+      await go(window, `${origin}/${name}`);
+      await expect(tabs(window).last()).toContainText(`Página ${name.toUpperCase()}`);
+    }
+    await inTab(app, `${origin}/dois`, "window.marca = 2");
+
+    // Arrasta TRES e para sobre DOIS: soltar empilha.
+    const target = (await tabs(window).filter({ hasText: "Página DOIS" }).boundingBox())!;
+    const dragged = (await tabs(window).filter({ hasText: "Página TRES" }).boundingBox())!;
+    await dragTo(window, centerOf(dragged), centerOf(target));
+    await expect(tabs(window).filter({ hasText: "Página DOIS" })).toHaveClass(/drop-onto/);
+    await window.mouse.up();
+
+    // Duas barras: a pilha vira uma guia só e as guias dela ficam na segunda barra.
+    const chip = window.locator(".tabs .tab-stack");
+    await expect(chip).toHaveCount(1);
+    await expect(chip.locator(".stack-count")).toHaveText("2");
+    await expect(chip).toHaveAttribute("aria-selected", "true");
+    const bar = window.locator(".stack-bar .browser-tab");
+    await expect(bar).toHaveCount(2);
+    await expect(window.locator(".tabs .browser-tab:not(.tab-stack)")).toHaveCount(1);
+    await bar.filter({ hasText: "Página DOIS" }).click();
+    await expect(omnibox(window)).toHaveValue(`${origin}/dois`);
+    expect(await inTab(app, `${origin}/dois`, "window.marca")).toBe(2);
+
+    // Renomear pelo balão (o mesmo do grupo).
+    const dois = await tabIdOf(window, "Página DOIS");
+    // Ação do menu da guia na janela `index` (0 = a primeira aberta).
+    const menu = (action: string, tabId: number, index = 0) =>
+      app.evaluate(
+        ({ BrowserWindow }, [name, id, at]) => {
+          BrowserWindow.getAllWindows()
+            .filter((win) => win.webContents.getURL().includes("/dist/index.html"))
+            .sort((a, b) => a.id - b.id)
+            [at as number]?.webContents.send("agzos:tabmenu-action", { action: name, tabId: id });
+        },
+        [action, tabId, index] as const,
+      );
+    await menu("stack.rename", dois);
+    const layer = await overlayPage(app);
+    const name = layer.getByRole("textbox", { name: "Nome da pilha" });
+    await expect(name).toBeVisible();
+    await name.fill("Leitura");
+    await name.press("Enter");
+    await expect(chip.locator(".stack-name")).toHaveText("Leitura");
+
+    // Fora da pilha: a segunda barra some; "Hibernar pilha" descarrega as duas páginas.
+    await tabs(window).filter({ hasText: "Página UM" }).click();
+    await expect(window.locator(".stack-bar")).toHaveCount(0);
+    await menu("stack.hibernate", dois);
+    await expect.poll(() => liveViews(app, "/dois")).toHaveLength(0);
+    await expect.poll(() => liveViews(app, "/tres")).toHaveLength(0);
+    // Clicar na pilha volta para a guia usada por último nela (a página volta).
+    await chip.click();
+    await expect(omnibox(window)).toHaveValue(`${origin}/dois`);
+    await expect.poll(() => liveViews(app, "/dois")).toHaveLength(1);
+
+    // Hibernar guia com formulário preenchido: não hiberna e diz por quê.
+    await inTab(
+      app,
+      `${origin}/dois`,
+      "(() => { const f = document.createElement('input'); document.body.append(f); f.value = 'rascunho'; window.marca = 2; })()",
+    );
+    await tabs(window).filter({ hasText: "Página UM" }).click();
+    await menu("tab.hibernate", dois);
+    await expect(window.locator(".agzos-notice")).toContainText("tem um formulário preenchido");
+    expect(await liveViews(app, "/dois")).toHaveLength(1);
+
+    // Acordeão: o chip abre e fecha as guias da pilha na própria barra.
+    await window.keyboard.press(`${MOD}+,`);
+    await window
+      .getByRole("navigation", { name: "Seções das configurações" })
+      .getByRole("button", { name: "Aparência" })
+      .click();
+    await window.getByRole("radio", { name: "Acordeão" }).click();
+    await window.keyboard.press(`${MOD}+w`);
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
+    await expect(window.locator(".tabs .browser-tab.in-stack")).toHaveCount(2);
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-expanded", "false");
+    await expect(window.locator(".tabs .browser-tab.in-stack")).toHaveCount(0);
+
+    // Barra vertical: a pilha aparece no trilho.
+    await menu("tabs.vertical", dois);
+    await expect(window.locator(".rail-tabs .tab-stack")).toHaveCount(1);
+    await window.locator(".rail-tabs .tab-stack").click();
+    await expect(window.locator(".rail-tabs .browser-tab.in-stack")).toHaveCount(2);
+
+    // Mover a pilha para uma janela nova: as páginas vão vivas e continuam empilhadas.
+    await menu("stack.move-to-window", dois);
+    const [, moved] = await waitShells(app, 2);
+    await expect(moved!.locator(".tab-stack")).toHaveCount(1);
+    await expect(moved!.locator(".tab-stack .stack-name")).toHaveText("Leitura");
+    await expect(window.locator(".tab-stack")).toHaveCount(0);
+    expect(await inTab(app, `${origin}/dois`, "window.marca")).toBe(2);
+    expect(await liveViews(app, "/dois")).toHaveLength(1);
+
+    // Desfazer a pilha na janela nova: as guias ficam soltas.
+    await menu("stack.ungroup", await tabIdOf(moved!, "Página DOIS"), 1);
+    await expect(moved!.locator(".tab-stack")).toHaveCount(0);
+    await expect(moved!.locator(".browser-tab")).toHaveCount(2);
+  } finally {
+    await app.close();
+  }
+});
+
 test("1.7: tela de erro quando a página não carrega, e 'Tentar novamente' recupera", async () => {
   const { app, window } = await launch(tempProfile());
   try {
