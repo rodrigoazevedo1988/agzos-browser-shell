@@ -64,6 +64,7 @@ const { createAgzosKey } = require("./agzos-key.cjs");
 const passkeyGuard = require("./passkey-guard.cjs");
 const { createKeyBiometrics } = require("./key-biometrics.cjs");
 const formIntel = require("./form-intel.cjs");
+const closedWindows = require("./closed-windows.cjs");
 const { createAutofillStore } = require("./autofill-store.cjs");
 const { createUpdater, compareVersions, DEFAULT_FEED, MAC_CERT_SHA1 } = require("./updater.cjs");
 const {
@@ -778,6 +779,24 @@ function send(ctx, channel, payload) {
 /** Para todas as janelas (downloads, estatística do escudo, atualização). */
 function broadcast(channel, payload, except = null) {
   for (const ctx of contexts.values()) if (ctx !== except) send(ctx, channel, payload);
+}
+
+/**
+ * 5.3.0: a janela que fecha entre várias entra nas fechadas recentemente (seção
+ * compartilhada `closedTabs`) e as outras janelas passam a vê-la. Perfis Google e janelas
+ * sem site ficam de fora.
+ */
+function rememberClosedWindow(ctx) {
+  if (!database || ctx.profile || ctx.closedRemembered) return;
+  ctx.closedRemembered = true;
+  const entry = closedWindows.closedWindowEntry(ctx.session);
+  if (!entry) return;
+  try {
+    const closedTabs = closedWindows.withClosedEntry(database.loadState().closedTabs, entry);
+    if (database.saveState({ closedTabs })) broadcast("agzos:state-sync", { closedTabs }, ctx);
+  } catch {
+    // Sem gravar: a janela só não aparece em "fechadas recentemente".
+  }
 }
 
 function ctxOfEvent(event) {
@@ -3035,7 +3054,11 @@ function createWindow({
     rememberBounds(ctx);
     // Fechar uma janela entre várias descarta as guias dela (como no Chrome). A última
     // janela, ou todas ao sair do app, ficam salvas para o próximo início.
-    if (!quitting && contexts.size > 1) windowStore?.remove(ctx.key);
+    if (!quitting && contexts.size > 1) {
+      windowStore?.remove(ctx.key);
+      // 5.3.0: e ela entra em "Guias fechadas recentemente" ("N guias") das outras.
+      rememberClosedWindow(ctx);
+    }
   });
   window.on("blur", () => {
     hidePreview(ctx);
@@ -6021,6 +6044,28 @@ function registerIpc() {
 
   ipcMain.handle("window:new", (event, options) => {
     const near = ctxOfEvent(event);
+    // 5.3.0: janela fechada reaberta pelo ⋯ › Histórico (as guias dela, só sites).
+    if (Array.isArray(options?.pages)) {
+      const tabs = options.pages
+        .filter((page) => typeof page?.url === "string" && isWebUrl(page.url))
+        .slice(0, 50)
+        .map((page, index) => ({
+          id: index + 1,
+          history: [
+            {
+              title: typeof page.title === "string" ? page.title.slice(0, 500) : page.url,
+              url: page.url,
+              kind: "page",
+            },
+          ],
+          index: 0,
+        }));
+      if (tabs.length) {
+        const active = tabs.find((tab) => tab.history[0].url === options.activeUrl) ?? tabs[0];
+        createWindow({ near, session: { tabs, activeId: active.id } });
+        return;
+      }
+    }
     const url = typeof options?.url === "string" && isWebUrl(options.url) ? options.url : null;
     createWindow({
       near,
@@ -7434,6 +7479,8 @@ function registerIpc() {
           windowStore?.update(ctx.key, { session: ctx.session });
         }
       }
+      // Janela fechando: a cópia dela das fechadas é velha (falta a própria janela).
+      if (ctx?.closedRemembered) delete shared.closedTabs;
       if (!Object.keys(shared).length) return { ok: true };
       const ok = database.saveState(shared);
       // As outras janelas passam a ver a mudança (tema, favoritos…).

@@ -643,7 +643,12 @@ export type DesktopBridge = DesktopExtras & {
   /** Menu nativo; devolve o id escolhido ou null. */
   showMenu(items: NativeMenuItem[]): Promise<string | null>;
   /** Janela nova (vazia, ou com `url` numa guia). */
-  newWindow(options?: { url?: string }): Promise<void>;
+  /** 5.3.0: `pages` reabre uma janela fechada (as guias dela, `activeUrl` à vista). */
+  newWindow(options?: {
+    url?: string;
+    pages?: { title: string; url: string }[];
+    activeUrl?: string;
+  }): Promise<void>;
   /** Leva a guia (e a página viva) para uma janela nova. */
   moveTabToWindow(id: number, tab: Tab): Promise<{ ok: boolean }>;
   /** Guias que a casca conhece: o main fecha as outras (casca recarregada). */

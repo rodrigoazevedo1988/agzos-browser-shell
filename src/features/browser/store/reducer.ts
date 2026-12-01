@@ -1,5 +1,6 @@
 import { emptyColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { BOOKMARKS_LIMIT, moveNode, seedFromLinks, subtreeIds } from "../bookmarks";
+import { closedFavicon, pagesOf } from "../closed-tabs";
 import type {
   AdblockStats,
   BlockedTracker,
@@ -89,7 +90,10 @@ export type BrowserAction =
   /** Uma posição para trás (-1) ou para frente (1) na ordem exibida (Ctrl+Shift+PgUp/PgDn). */
   | { type: "tab/move-relative"; id: number; delta: 1 | -1 }
   | { type: "tab/toggle-mute"; id: number }
-  | { type: "tab/reopen-closed" }
+  /** Sem `index`: a última fechada (Ctrl+Shift+T). Janela fechada: todas as guias dela. */
+  | { type: "tab/reopen-closed"; index?: number }
+  /** Tira uma entrada das fechadas (a janela reaberta numa janela nova pelo main). */
+  | { type: "closed/forget"; index: number }
   | { type: "tabs/reset" }
   | { type: "nav/push"; entry: Entry }
   /**
@@ -305,9 +309,13 @@ function withoutKey<T>(record: Record<number, T>, id: number): Record<number, T>
 function rememberClosed(closed: ClosedTab[], tabs: Tab[]): ClosedTab[] {
   const additions = tabs
     .filter((tab) => !tab.private && entryOf(tab).kind === "page")
-    .map((tab) => {
+    .map((tab): ClosedTab => {
       const entry = entryOf(tab);
-      return { title: entry.title, url: entry.url };
+      // 5.3.0: o ícone vai junto (o submenu "Histórico" mostra a guia como ela era).
+      const favicon = closedFavicon(tab.favicon);
+      return favicon
+        ? { title: entry.title, url: entry.url, favicon }
+        : { title: entry.title, url: entry.url };
     });
   if (!additions.length) return closed;
   return [...closed, ...additions].slice(-CLOSED_TABS_LIMIT);
@@ -665,26 +673,37 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
       return mapTab(state, action.id, (tab) => ({ ...tab, muted: !tab.muted }));
 
     case "tab/reopen-closed": {
-      const last = state.closedTabs[state.closedTabs.length - 1];
-      if (!last) return state;
-      const tab = inWorkspace(
-        {
-          id: state.nextId,
-          history: [{ title: last.title, url: last.url, kind: "page" }],
-          index: 0,
-        },
-        state.activeWorkspaceId,
+      const index = action.index ?? state.closedTabs.length - 1;
+      const entry = state.closedTabs[index];
+      if (!entry) return state;
+      const opened = pagesOf(entry).map((page, offset) =>
+        inWorkspace(
+          {
+            id: state.nextId + offset,
+            history: [{ title: page.title, url: page.url, kind: "page" as const }],
+            index: 0,
+            ...(page.favicon ? { favicon: page.favicon } : {}),
+          },
+          state.activeWorkspaceId,
+        ),
       );
+      // Janela: a guia que estava ativa nela (a do título) fica à vista.
+      const focus = opened.find((_tab, offset) => pagesOf(entry)[offset]?.url === entry.url);
       return activate(
         {
           ...state,
-          tabs: [...state.tabs, tab],
-          nextId: state.nextId + 1,
-          closedTabs: state.closedTabs.slice(0, -1),
+          tabs: [...state.tabs, ...opened],
+          nextId: state.nextId + opened.length,
+          closedTabs: state.closedTabs.filter((_item, at) => at !== index),
         },
-        tab,
+        focus ?? opened[opened.length - 1]!,
       );
     }
+
+    case "closed/forget":
+      return state.closedTabs[action.index]
+        ? { ...state, closedTabs: state.closedTabs.filter((_item, at) => at !== action.index) }
+        : state;
 
     case "tabs/reset": {
       const tab = homeTab(state.nextId);

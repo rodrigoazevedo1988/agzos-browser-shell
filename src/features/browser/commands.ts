@@ -217,6 +217,28 @@ export type Command = {
   run: (ctx: CommandContext, tabId: number, source: CommandSource) => void;
 };
 
+/**
+ * Reabre uma entrada de "fechadas recentemente" (sem `index`: a última). Janela fechada no
+ * app volta numa janela nova, com as guias dela; na web (uma janela só), nesta janela.
+ */
+export function reopenClosed(
+  ctx: Pick<CommandContext, "state" | "dispatch" | "desktop">,
+  index?: number,
+) {
+  const at = index ?? ctx.state.closedTabs.length - 1;
+  const entry = ctx.state.closedTabs[at];
+  if (!entry) return;
+  if (entry.tabs?.length && ctx.desktop) {
+    void ctx.desktop.newWindow({
+      pages: entry.tabs.map(({ title, url }) => ({ title, url })),
+      activeUrl: entry.url,
+    });
+    ctx.dispatch({ type: "closed/forget", index: at });
+    return;
+  }
+  ctx.dispatch({ type: "tab/reopen-closed", index: at });
+}
+
 const tabById = (ctx: CommandContext, tabId: number) =>
   ctx.state.tabs.find((tab) => tab.id === tabId);
 
@@ -319,7 +341,7 @@ export const commands: Command[] = [
     label: "Reabrir guia fechada",
     shortcuts: [{ key: "t", shift: true }],
     enabled: ({ state }) => state.closedTabs.length > 0,
-    run: ({ dispatch }) => dispatch({ type: "tab/reopen-closed" }),
+    run: (ctx) => reopenClosed(ctx),
   },
   {
     id: "tab.duplicate",
