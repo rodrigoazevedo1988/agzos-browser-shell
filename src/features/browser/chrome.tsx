@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AI_NEW_CHAT_EVENT } from "@/features/ai/events";
 import { runGesture } from "@/features/gestures/run";
+import { useCommandChains } from "@/features/chains/use-chains";
 import { useGestures } from "@/features/gestures/use-gestures";
 import { TerminalDock } from "@/features/terminal/dock";
 import { TerminalView } from "@/features/terminal/view";
@@ -1371,8 +1372,22 @@ export function AgzosBrowser() {
   );
   const openPdfTools = (request: Omit<PdfRequest, "at"> | null = null) =>
     openPdfPage(request ? { ...request, at: Date.now() } : null);
+  // 5.3.0: cadeias de comandos (atalho, gesto, barra e busca). O contexto de comandos só
+  // existe mais abaixo; o ref é preenchido depois dele.
+  const chainCtxRef = useRef<CommandContext | null>(null);
+  const chains = useCommandChains({
+    desktop,
+    chains: prefs.chains,
+    ctxRef: chainCtxRef,
+    setNotice,
+  });
+  const chainComboRef = useRef(chains.chainForCombo);
+  chainComboRef.current = chains.chainForCombo;
+  const chainRunRef = useRef(chains.run);
+  chainRunRef.current = chains.run;
   const v47 = useV47Shell({
     desktop,
+    extraCombos: chains.combos,
     dispatch,
     prefs,
     colors: state.colors,
@@ -1816,6 +1831,7 @@ export function AgzosBrowser() {
   };
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
+  chainCtxRef.current = ctx;
 
   // Gestos (4.0): a ação de cada gesto vem das preferências; a superfície, do main.
   const gestureRef = useRef<(event: GestureEvent) => void>(() => {});
@@ -1833,6 +1849,7 @@ export function AgzosBrowser() {
       panelZoom: (app, direction) => void desktop?.sidePanelZoom(app, direction),
       panelNav: (app, action) => void desktop?.sidePanelNav(app, action),
       command: (id, tabId) => runCommand(now, id, tabId, "keyboard"),
+      chain: (id) => void chainRunRef.current(id),
     });
   };
   useGestures(desktop, prefs.gestures, gestureRef);
@@ -1866,8 +1883,14 @@ export function AgzosBrowser() {
       const command = commandForKey(input);
       if (!command) {
         // 4.7: atalhos configuráveis (ColorTools, PDF Tools, tema da página).
-        const feature = featureComboRef.current(comboOfHotkey(input));
+        const combo = comboOfHotkey(input);
+        const feature = featureComboRef.current(combo);
         if (feature) runCommand(ctxRef.current, feature, null, "keyboard");
+        else {
+          // 5.3.0: atalho de uma cadeia de comandos.
+          const chain = chainComboRef.current(combo);
+          if (chain) void chainRunRef.current(chain.id);
+        }
         return;
       }
       if (command.id === "window.new" && aiNewChat()) return;
@@ -1912,7 +1935,15 @@ export function AgzosBrowser() {
         const feature =
           combo.startsWith("mod+") || !editable ? featureComboRef.current(combo) : null;
         const featureCommand = feature ? commands.find((item) => item.id === feature) : undefined;
-        if (!featureCommand || !isEnabled(ctxRef.current, featureCommand)) return;
+        if (!featureCommand) {
+          // 5.3.0: atalho de uma cadeia de comandos (mesma regra dos campos de texto).
+          const chain = combo.startsWith("mod+") || !editable ? chainComboRef.current(combo) : null;
+          if (!chain) return;
+          event.preventDefault();
+          void chainRunRef.current(chain.id);
+          return;
+        }
+        if (!isEnabled(ctxRef.current, featureCommand)) return;
         event.preventDefault();
         runCommand(ctxRef.current, featureCommand.id, null, "keyboard");
         return;
@@ -2367,7 +2398,10 @@ export function AgzosBrowser() {
       setPrefs({ sidebar: true });
       setSidePanel(value);
     } else if (kind === "url") openUrl(value, true);
-    else if (kind === "cmd") {
+    else if (kind === "chain") {
+      // 5.3.0: depois de o painel fechar, como os comandos.
+      window.setTimeout(() => void chainRunRef.current(value), 0);
+    } else if (kind === "cmd") {
       // Depois de o painel fechar: comandos que abrem outro painel (downloads) não brigam.
       window.setTimeout(() => runCommand(ctxRef.current, value, null, "menu"), 0);
     }
@@ -2559,7 +2593,11 @@ export function AgzosBrowser() {
                     ? {
                         kind: "palette",
                         props: {
-                          items: paletteItems(ctx, { mac: isMac }),
+                          items: paletteItems(ctx, {
+                            mac: isMac,
+                            chains: chains.enabled ? prefs.chains : [],
+                            runningChain: chains.running,
+                          }),
                           onRun: runPaletteItem,
                           onClose: closePanel,
                         },
@@ -2885,6 +2923,13 @@ export function AgzosBrowser() {
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}
           reader={readerButton}
           pageTheme={v47.pageThemeButton}
+          chains={chains.toolbar.map((chain) => ({
+            id: chain.id,
+            name: chain.name,
+            icon: chain.icon,
+            running: chains.running === chain.id,
+          }))}
+          onChainClick={(id) => void chains.run(id)}
           pdf={v47.pdfButton}
           translate={
             translate.urlButton
@@ -3202,6 +3247,15 @@ export function AgzosBrowser() {
                           onOpenUrl={(url) => openUrl(url, true)}
                           requestedSection={settingsRequest}
                           onNotice={setNotice}
+                          chains={
+                            chains.enabled
+                              ? {
+                                  running: chains.running,
+                                  onTest: (chain) => void chains.run(chain),
+                                  onCancel: chains.cancel,
+                                }
+                              : null
+                          }
                         />
                       </Suspense>
                     ) : pageUrl === ACCOUNT_URL ? (

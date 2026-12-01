@@ -510,7 +510,12 @@ describe("gestos", () => {
     expect(prefs["swipe-right"].action).toBe("forward");
     expect(prefs.pinch).toEqual({ on: false, action: "zoom" });
     expect(prefs["draw-down"].action).toBe("tab-new");
-    expect(gestureConfigOf(prefs)).toEqual({ swipe: true, pinch: false, draw: true, mouse: true });
+    expect(gestureConfigOf(prefs)).toMatchObject({
+      swipe: true,
+      pinch: false,
+      draw: true,
+      mouse: true,
+    });
     expect(gestureAction(prefs, "pinch")).toBeNull();
     expect(parsePrefs({}).gestures).toEqual(DEFAULT_GESTURES);
   });

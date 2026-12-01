@@ -3,7 +3,14 @@
  * (electron/feature-flags.cjs, electron/capabilities.cjs).
  */
 export type FeatureFlagName =
-  "devtools" | "print_shield" | "scroll_stitch" | "copilot" | "rewind" | "kiosk" | "pwa_mac_apps";
+  | "devtools"
+  | "print_shield"
+  | "scroll_stitch"
+  | "copilot"
+  | "rewind"
+  | "kiosk"
+  | "pwa_mac_apps"
+  | "command_chains";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

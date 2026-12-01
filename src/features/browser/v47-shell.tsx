@@ -37,6 +37,7 @@ export type PdfRequest = { url?: string; path?: string; at: number };
 
 export function useV47Shell({
   desktop,
+  extraCombos = [],
   dispatch,
   prefs,
   colors,
@@ -52,6 +53,8 @@ export function useV47Shell({
   openSettings,
 }: {
   desktop: DesktopBridge | null;
+  /** 5.3.0: outros combos que o main repassa com o foco na página (cadeias de comandos). */
+  extraCombos?: string[];
   dispatch: Dispatch<BrowserAction>;
   prefs: Prefs;
   colors: ColorLibrary;
@@ -360,9 +363,15 @@ export function useV47Shell({
     activePdf !== null ? { onOpen: () => openPdfPage({ url: activePdf, at: Date.now() }) } : null;
 
   // --- Atalhos configuráveis: o main repassa os combos com o foco na página ---
+  const extraKey = extraCombos.join(" ");
   const combos = useMemo(
-    () => FEATURE_SHORTCUTS.map((item) => features.shortcuts[item.id]).filter(Boolean),
-    [features.shortcuts],
+    () => [
+      ...new Set([
+        ...FEATURE_SHORTCUTS.map((item) => features.shortcuts[item.id]).filter(Boolean),
+        ...extraKey.split(" ").filter(Boolean),
+      ]),
+    ],
+    [features.shortcuts, extraKey],
   );
   useEffect(() => {
     void desktop?.setExtraShortcuts(combos);

@@ -17,6 +17,7 @@ import {
   type GestureId,
   type GestureSetting,
 } from "@/features/gestures/gestures";
+import { chainCommandOptions, gestureActionLabel } from "@/features/chains/step";
 import { Toggle } from "@/features/ui/toggle";
 
 /** Chave da Groq (4.0): mostra só se existe; trocar e remover passam pelo main. */
@@ -171,6 +172,8 @@ export function GestureRow({
   hint,
   setting,
   fixed,
+  toggle = false,
+  chains = null,
   onChange,
 }: {
   id: GestureId;
@@ -178,8 +181,19 @@ export function GestureRow({
   hint: string;
   setting: GestureSetting;
   fixed: boolean;
+  /** Só liga/desliga (Alt + arrastar). */
+  toggle?: boolean;
+  /** 5.3.0: cadeias que podem ser a ação (null: flag desligada, sem cadeias nem comandos). */
+  chains?: { id: string; name: string; icon: string }[] | null;
   onChange: (setting: GestureSetting) => void;
 }) {
+  const commandOptions = chains ? chainCommandOptions() : [];
+  const current = setting.action;
+  // Ação gravada que não está nas listas (cadeia removida, flag desligada): fica visível.
+  const listed =
+    (NAV_ACTIONS as string[]).includes(current) ||
+    (current.startsWith("cmd:") && commandOptions.some((item) => `cmd:${item.id}` === current)) ||
+    (current.startsWith("chain:") && (chains ?? []).some((item) => `chain:${item.id}` === current));
   return (
     <div className="gesture-row">
       <Toggle
@@ -188,7 +202,7 @@ export function GestureRow({
         checked={setting.on}
         onChange={(on) => onChange({ ...setting, on })}
       />
-      {!fixed && (
+      {!fixed && !toggle && (
         <select
           aria-label={`Ação de ${label}`}
           value={setting.action}
@@ -197,11 +211,30 @@ export function GestureRow({
             onChange({ ...setting, action: event.target.value as GestureSetting["action"] })
           }
         >
+          {!listed && <option value={current}>{gestureActionLabel(current, chains ?? [])}</option>}
           {NAV_ACTIONS.map((action) => (
             <option key={action} value={action}>
               {ACTION_LABELS[action]}
             </option>
           ))}
+          {chains && chains.length > 0 && (
+            <optgroup label="Cadeias de comandos">
+              {chains.map((chain) => (
+                <option key={chain.id} value={`chain:${chain.id}`}>
+                  {`${chain.icon} ${chain.name}`}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {commandOptions.length > 0 && (
+            <optgroup label="Comandos">
+              {commandOptions.map((item) => (
+                <option key={item.id} value={`cmd:${item.id}`}>
+                  {item.label}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       )}
     </div>

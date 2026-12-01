@@ -33,7 +33,9 @@ import { PERMISSION_LABELS } from "@/features/site/permissions";
 import { playSound } from "@/features/sounds/player";
 import { SOUND_TICKS, soundGain, type SoundTick } from "@/features/sounds/sounds";
 import { Toggle } from "@/features/ui/toggle";
-import { ACTION_LABELS, GESTURES } from "@/features/gestures/gestures";
+import { DEFAULT_GESTURES, GESTURES, type GesturePrefs } from "@/features/gestures/gestures";
+import { ChainsSettings, type ChainRuntime } from "@/features/chains/editor";
+import type { CommandChain } from "@/features/chains/model";
 import { FEATURE_SHORTCUTS } from "@/features/browser/feature-prefs";
 import {
   CATEGORIES,
@@ -62,6 +64,7 @@ import { DevtoolsSettings } from "./v48-rows";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
+import { gestureActionLabel } from "@/features/chains/step";
 import {
   SshConnectionsSetting,
   SshKeysSetting,
@@ -126,7 +129,24 @@ export type SettingsPageProps = {
   requestedSection?: { id: SettingsSectionId; at: number } | null;
   /** 4.7: avisos da casca (regras de download, senhas esquecidas…). */
   onNotice?: (text: string) => void;
+  /** 5.3.0: cadeias de comandos (testar e cancelar na janela); null com a flag desligada. */
+  chains?: ChainRuntime | null;
 };
+
+/** Gestos cuja ação era uma cadeia que saiu da lista voltam à ação padrão. */
+function gesturesWithoutChains(gestures: GesturePrefs, chains: CommandChain[]): GesturePrefs {
+  const ids = new Set(chains.map((chain) => `chain:${chain.id}`));
+  let changed = false;
+  const next = { ...gestures };
+  for (const { id } of GESTURES) {
+    const action = next[id].action;
+    if (action.startsWith("chain:") && !ids.has(action)) {
+      next[id] = { ...next[id], action: DEFAULT_GESTURES[id].action };
+      changed = true;
+    }
+  }
+  return changed ? next : gestures;
+}
 
 /** Uma linha das Configurações: `category` e `group` dizem onde ela fica (sem eles, `categorize` escolhe). */
 export type Row = {
@@ -538,13 +558,15 @@ export function buildSettingsRows(
       category: "atalhos",
       group: "gestos",
       label: gesture.label,
-      keywords: `gestos trackpad mouse ${gesture.hint} ${ACTION_LABELS[prefs.gestures[gesture.id].action]}`,
+      keywords: `gestos trackpad mouse rocker roda alt ${gesture.hint} ${gestureActionLabel(prefs.gestures[gesture.id].action, prefs.chains)}`,
       node: (
         <GestureRow
           id={gesture.id}
           label={gesture.label}
           hint={gesture.hint}
           fixed={Boolean(gesture.fixed)}
+          toggle={Boolean(gesture.toggle)}
+          chains={props.chains ? prefs.chains : null}
           setting={prefs.gestures[gesture.id]}
           onChange={(setting) =>
             setPrefs({ gestures: { ...prefs.gestures, [gesture.id]: setting } })
@@ -1040,30 +1062,53 @@ export function buildSettingsRows(
     },
   );
 
-  rows.push(...shortcutRows(props.isMac), {
-    // Os mesmos campos dos cards das ferramentas: a busca por "atalho" acha os dois.
-    id: "atalhos-ferramentas",
-    category: "atalhos",
-    group: "atalhos-teclado",
-    label: "Atalhos das ferramentas",
-    keywords: `atalho teclado ferramentas ${FEATURE_SHORTCUTS.map((item) => item.label).join(" ")}`,
-    node: (
-      <div className="settings-block">
-        <span className="settings-block row">
-          <span>
-            <strong>Atalhos das ferramentas</strong>
-            <small>Também ficam no card de cada ferramenta.</small>
+  rows.push(
+    ...shortcutRows(props.isMac),
+    {
+      id: "cadeias-comandos",
+      category: "atalhos",
+      group: "cadeias",
+      label: "Cadeias de comandos",
+      keywords:
+        "cadeia macro sequencia comandos automatizar atalho gesto barra importar exportar json",
+      node: (
+        <ChainsSettings
+          chains={prefs.chains}
+          onChange={(chains) =>
+            setPrefs({ chains, gestures: gesturesWithoutChains(prefs.gestures, chains) })
+          }
+          featureCombos={Object.values(prefs.features.shortcuts).filter(Boolean)}
+          runtime={props.chains ?? null}
+          isMac={props.isMac}
+          onNotice={props.onNotice}
+        />
+      ),
+    },
+    {
+      // Os mesmos campos dos cards das ferramentas: a busca por "atalho" acha os dois.
+      id: "atalhos-ferramentas",
+      category: "atalhos",
+      group: "atalhos-teclado",
+      label: "Atalhos das ferramentas",
+      keywords: `atalho teclado ferramentas ${FEATURE_SHORTCUTS.map((item) => item.label).join(" ")}`,
+      node: (
+        <div className="settings-block">
+          <span className="settings-block row">
+            <span>
+              <strong>Atalhos das ferramentas</strong>
+              <small>Também ficam no card de cada ferramenta.</small>
+            </span>
+            <Button variant="outline" size="sm" onClick={() => goTo("ferramentas")}>
+              Abrir Ferramentas
+            </Button>
           </span>
-          <Button variant="outline" size="sm" onClick={() => goTo("ferramentas")}>
-            Abrir Ferramentas
-          </Button>
-        </span>
-        {FEATURE_SHORTCUTS.map((item) => (
-          <ShortcutField key={item.id} id={item.id} {...featureProps} />
-        ))}
-      </div>
-    ),
-  });
+          {FEATURE_SHORTCUTS.map((item) => (
+            <ShortcutField key={item.id} id={item.id} {...featureProps} />
+          ))}
+        </div>
+      ),
+    },
+  );
 
   const update = props.update;
   rows.push(

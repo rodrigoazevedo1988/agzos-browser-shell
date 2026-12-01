@@ -14,6 +14,8 @@ import { isMusicUrl } from "@/features/media/audio/model";
 import { isEditorUrl } from "@/features/editor/url";
 import { parsePlaylists, type Playlist } from "@/features/media/audio/playlists";
 import { parseGestures } from "@/features/gestures/gestures";
+import { parseChains } from "@/features/chains/model";
+import { isChainCommand } from "@/features/chains/step";
 import { clampTerminalHeight } from "@/features/terminal/model";
 import { parseTerminalSettings } from "@/features/terminal/config";
 import type { HydratePayload } from "../store/reducer";
@@ -307,6 +309,22 @@ function parseCastOrigins(value: unknown): string[] {
   return out.slice(0, 50);
 }
 
+/**
+ * 5.3.0: cadeias (só comandos do registro) e gestos; ação de gesto com comando ou cadeia
+ * que não existe mais volta ao padrão.
+ */
+function parseChainPrefs(raw: Record<string, unknown>): Pick<Prefs, "chains" | "gestures"> {
+  const chains = parseChains(raw["chains"], isChainCommand);
+  const ids = new Set(chains.map((chain) => chain.id));
+  return {
+    chains,
+    gestures: parseGestures(raw["gestures"], {
+      command: isChainCommand,
+      chain: (id) => ids.has(id),
+    }),
+  };
+}
+
 export function parsePrefs(value: unknown): Prefs {
   const raw = isObject(value) ? value : {};
   const bool = (key: keyof Prefs) =>
@@ -374,7 +392,7 @@ export function parsePrefs(value: unknown): Prefs {
         : defaultPrefs.backgroundOpacity,
     uiBlur: typeof raw["uiBlur"] === "boolean" ? raw["uiBlur"] : defaultPrefs.uiBlur,
     aiModel: isString(raw["aiModel"]) ? raw["aiModel"].slice(0, 120) : defaultPrefs.aiModel,
-    gestures: parseGestures(raw["gestures"]),
+    ...parseChainPrefs(raw),
     terminalOpen: bool("terminalOpen"),
     terminalHeight: clampTerminalHeight(raw["terminalHeight"]),
     terminalShell: isString(raw["terminalShell"])

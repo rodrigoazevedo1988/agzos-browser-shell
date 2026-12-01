@@ -392,6 +392,11 @@ export const CATEGORIES: SettingsCategory[] = [
         keywords: ["atalho", "teclado", "tecla", "ctrl", "shift", "alt"],
       },
       {
+        id: "cadeias",
+        label: "Cadeias de comandos",
+        keywords: ["cadeia", "macro", "sequencia"],
+      },
+      {
         id: "gestos",
         label: "Gestos",
         keywords: ["gesto", "trackpad", "mouse", "arrastar", "deslizar", "pinca", "dedos"],

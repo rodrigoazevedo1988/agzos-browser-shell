@@ -2,10 +2,10 @@
  * Busca de comandos (Ctrl+K), como o Quick Commands do Vivaldi: comandos do navegador,
  * guias abertas, workspaces e favoritos numa lista só, filtrada pelo que se digita.
  */
-export type PaletteGroup = "Guias" | "Workspaces" | "Comandos" | "Favoritos";
+export type PaletteGroup = "Guias" | "Workspaces" | "Cadeias" | "Comandos" | "Favoritos";
 
 export type PaletteItem = {
-  /** "cmd:<CommandId>", "tab:<id>", "ws:<id>" ou "url:<endereço>". */
+  /** "cmd:<CommandId>", "tab:<id>", "ws:<id>", "chain:<id>" ou "url:<endereço>". */
   id: string;
   group: PaletteGroup;
   label: string;
@@ -16,7 +16,7 @@ export type PaletteItem = {
   keywords?: string | undefined;
 };
 
-const GROUP_ORDER: PaletteGroup[] = ["Guias", "Workspaces", "Comandos", "Favoritos"];
+const GROUP_ORDER: PaletteGroup[] = ["Guias", "Workspaces", "Cadeias", "Comandos", "Favoritos"];
 /** Sem texto digitado: só os primeiros de cada grupo. */
 const IDLE_PER_GROUP = 6;
 const MAX_RESULTS = 60;

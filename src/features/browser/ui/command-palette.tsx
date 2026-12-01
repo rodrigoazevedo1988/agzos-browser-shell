@@ -1,4 +1,13 @@
-import { AppWindow, Command, Globe, LayoutGrid, Search, Star, type LucideIcon } from "lucide-react";
+import {
+  AppWindow,
+  Command,
+  Globe,
+  LayoutGrid,
+  ListChecks,
+  Search,
+  Star,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { cn } from "@/lib/utils";
@@ -9,6 +18,7 @@ const GROUP_ICONS: Record<PaletteGroup, LucideIcon> = {
   Guias: AppWindow,
   Workspaces: LayoutGrid,
   Comandos: Command,
+  Cadeias: ListChecks,
   Favoritos: Star,
 };
 

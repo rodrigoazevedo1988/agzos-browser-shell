@@ -2642,8 +2642,22 @@ const GESTURE_NAMES = new Set([
   "draw-up-down",
   "draw-down",
   "draw-down-right",
+  // 5.3.0: rocker e roda com o botão direito segurado.
+  "rocker-left",
+  "rocker-right",
+  "wheel-up",
+  "wheel-down",
 ]);
-let gestureConfig = { swipe: true, pinch: true, draw: true, mouse: true };
+let gestureConfig = {
+  swipe: true,
+  pinch: true,
+  draw: true,
+  mouse: true,
+  rockerLeft: false,
+  rockerRight: false,
+  wheel: false,
+  altDraw: false,
+};
 
 function emitGesture(ctx, gesture, surface, extra = {}) {
   if (!ctx || !GESTURE_NAMES.has(gesture)) return;
@@ -6566,6 +6580,11 @@ function registerIpc() {
       pinch: value.pinch !== false,
       draw: value.draw !== false,
       mouse: value.mouse !== false,
+      // 5.3.0: desligados até a casca pedir.
+      rockerLeft: value.rockerLeft === true,
+      rockerRight: value.rockerRight === true,
+      wheel: value.wheel === true,
+      altDraw: value.altDraw === true,
     };
     for (const contents of gestureTargets()) contents.send("agzos:gestures-config", gestureConfig);
   });
@@ -6656,7 +6675,8 @@ function registerIpc() {
       (Array.isArray(combos) ? combos : [])
         .filter((combo) => typeof combo === "string" && EXTRA_COMBO.test(combo))
         .filter((combo) => combo !== "shift+" && !/^shift\+[^+]+$/.test(combo))
-        .slice(0, 16),
+        // 5.3.0: os atalhos das cadeias de comandos também passam por aqui.
+        .slice(0, 64),
     );
   });
   // 4.7: PDF Tools.

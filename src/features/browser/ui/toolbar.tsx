@@ -78,6 +78,9 @@ export type ToolbarProps = {
     label: string;
     onToggle: (anchor: DOMRect) => void;
   } | null;
+  /** 5.3.0: cadeias de comandos com botão na barra (clicar de novo cancela). */
+  chains?: { id: string; name: string; icon: string; running: boolean }[];
+  onChainClick?: (id: string) => void;
   /** 4.7: ColorTools (conta-gotas na barra). */
   colors?: { open: boolean; onToggle: (anchor: DOMRect) => void } | null;
   /** 5.0: baixar o vídeo da página com o yt-dlp; destaque nos sites de vídeo conhecidos. */
@@ -533,6 +536,25 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
               <Pipette />
             </Button>
           )}
+          {props.chains?.map((chain) => (
+            <Button
+              key={chain.id}
+              variant={chain.running ? "default" : "ghost"}
+              size="icon"
+              className="chain-button"
+              title={chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`}
+              aria-label={
+                chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`
+              }
+              aria-pressed={chain.running}
+              data-chain={chain.id}
+              onClick={() => props.onChainClick?.(chain.id)}
+            >
+              <span className="chain-button-icon" aria-hidden="true">
+                {chain.icon}
+              </span>
+            </Button>
+          ))}
           {props.pinnedExtensions?.map((item) => (
             <Button
               key={item.dir}
