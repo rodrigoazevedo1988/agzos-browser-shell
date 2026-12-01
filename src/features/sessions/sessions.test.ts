@@ -53,7 +53,7 @@ describe("5.3 Sessões salvas: montar e validar", () => {
     expect(saved.tabs.some((tab) => "private" in tab)).toBe(false);
     expect(saved.groups.map((group) => group.id)).toEqual([7]);
     expect(saved.workspaces.map((item) => item.id)).toEqual([1, 2]);
-    expect(saved.split).toEqual({ ids: [1, 2], ratio: 0.4 });
+    expect(saved.split).toEqual({ root: pairTile(1, 2, 0.4) });
     expect(saved.activeId).toBe(2);
   });
 
@@ -114,7 +114,7 @@ describe("5.3 Sessões salvas: reabrir", () => {
     const restored = restoreWindow(savedWindowOf(windowState)!, 50);
     expect(restored.tabs.map((tab) => tab.id)).toEqual([50, 51, 52]);
     expect(restored.activeId).toBe(51);
-    expect(restored.split).toEqual({ ids: [50, 51], ratio: 0.4 });
+    expect(restored.split).toEqual({ root: pairTile(50, 51, 0.4) });
     expect(restored.nextId).toBe(53);
   });
 
