@@ -148,6 +148,36 @@ function isAuthFlow(pageUrl, requestUrl) {
   return isAuthUrl(pageUrl) || isAuthHost(hostnameOf(requestUrl));
 }
 
+// 5.3.0: recursos que uma regra das listas pega mas sem os quais o site quebra. Cada item
+// é um host (e subdomínios) mais um caminho exato; nada mais do site é liberado.
+// - Globoplay/g1/ge: a "Player API" da Globo baixa as configurações do player em
+//   s3.glbimg.com/v1/AUTH_<conta>/web/settings/<canal>/settings.min.js. A EasyList Brasil
+//   tem `||glbimg.com^*/settings.min.js`: com ele a Player API tenta de novo para sempre
+//   ("settings.min.js load error. Retrying to load ...") e o player nunca abre. Ver
+//   docs/globoplay-drm.md.
+const UNBREAK_REQUESTS = [
+  {
+    host: "glbimg.com",
+    path: /^\/v1\/AUTH_[0-9a-f]+\/web\/settings\/[\w.-]+\/settings\.min\.js$/,
+  },
+];
+
+/** A requisição é um recurso que o site precisa para funcionar (ver UNBREAK_REQUESTS)? */
+function isUnbreakRequest(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname;
+  return UNBREAK_REQUESTS.some(
+    (rule) =>
+      (host === rule.host || host.endsWith(`.${rule.host}`)) && rule.path.test(parsed.pathname),
+  );
+}
+
 function isAllowedSite(config, pageUrl) {
   if (!config.enabled) return true;
   if (isAuthUrl(pageUrl)) return true;
@@ -356,6 +386,7 @@ function createAdblock({
     }
     if (!vendor || isAllowedSite(config, pageUrl ?? sourceUrl ?? "")) return null;
     if (isAuthFlow(sourceUrl ?? "", url)) return null;
+    if (isUnbreakRequest(url)) return null;
     const request = vendor.Request.fromRawDetails({
       url,
       type: requestTypeOf(resourceType),
@@ -530,6 +561,7 @@ module.exports = {
   isAllowedSite,
   isAuthFlow,
   isAuthUrl,
+  isUnbreakRequest,
   AUTH_PATH_SOURCE: AUTH_PATH.source,
   listsFromEnv,
   domainOf,
