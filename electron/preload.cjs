@@ -107,6 +107,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   updateInstall: () => ipcRenderer.invoke("update:install"),
   newWindow: (options) => ipcRenderer.invoke("window:new", options ?? {}),
   moveTabToWindow: (id, tab) => ipcRenderer.invoke("tab:move-to-window", { id, tab }),
+  // 5.3: destacar guia/pilha e soltar em outra janela.
+  moveTabsToWindow: (payload) => ipcRenderer.invoke("tabs:move-to-window", payload ?? {}),
+  claimAdopted: (token, ids) => ipcRenderer.invoke("tabs:claim-adopted", { token, ids }),
+  onAdoptTabs: subscribe("agzos:adopt-tabs"),
   syncTabs: (ids) => ipcRenderer.invoke("tabs:known", { ids }),
   pictureInPicture: (id, mode) => ipcRenderer.invoke("tab:pip", { id, mode }),
   hibernateTab: (id) => ipcRenderer.invoke("tab:hibernate", { id }),

@@ -2,7 +2,14 @@ import type { Dispatch } from "react";
 
 import type { DesktopBridge } from "./desktop";
 import type { BrowserAction } from "./store/reducer";
-import { activeTabOf, entryOf, splitShown } from "./store/selectors";
+import {
+  activeTabOf,
+  entryOf,
+  splitShown,
+  stackLead,
+  stackMembers,
+  workspaceTabs,
+} from "./store/selectors";
 import {
   BOOKMARKS_URL,
   DIAL_URL,
@@ -10,7 +17,8 @@ import {
   SETTINGS_URL,
   type BrowserState,
 } from "./store/state";
-import { newTabSession } from "./types";
+import { hibernateSummary } from "./hibernate-reasons";
+import { isStack, newTabSession, type Tab } from "./types";
 import { ACCOUNT_URL } from "@/features/account/model";
 import { VIDEOS_URL } from "@/features/media/video/model";
 import { MUSIC_URL } from "@/features/media/audio/model";
@@ -41,6 +49,12 @@ export type CommandId =
   | "music.open"
   | "help.whats-new"
   | "tabs.hibernate-others"
+  | "stack.create"
+  | "stack.rename"
+  | "stack.hibernate"
+  | "stack.move-to-window"
+  | "stack.ungroup"
+  | "stack.close"
   | "tab.new-private"
   | "tab.new-session"
   | "page.inspect"
@@ -205,6 +219,10 @@ export type CommandContext = {
     devtoolsEnabled: () => boolean;
     /** 4.8: lado do DevTools no workspace (move o da guia ativa, se aberto). */
     devtoolsSide: (side: "right" | "bottom" | "window") => void;
+    /** 5.3: aviso curto na casca (ex.: guia que não pôde hibernar e por quê). */
+    notice: (text: string) => void;
+    /** 5.3: flag tab_stacks (no web vale sempre). */
+    stacksEnabled: () => boolean;
   };
 };
 
@@ -229,6 +247,65 @@ const onDesktopPage = (ctx: CommandContext, tabId: number) => {
 /** Sem Flix configurado o rótulo diz onde configurar (o comando fica desabilitado). */
 const flixLabel = (text: string) => (ctx: CommandContext) =>
   ctx.ui.flixConfigured() ? text : `${text} (configure em Configurações)`;
+
+/** 5.3: pilha da guia (só com a flag ligada). */
+const stackOfTab = (ctx: CommandContext, tabId: number) => {
+  if (!ctx.ui.stacksEnabled()) return undefined;
+  const groupId = tabById(ctx, tabId)?.groupId;
+  return ctx.state.groups.find((group) => group.id === groupId && isStack(group));
+};
+
+/** Guias para "Empilhar": as selecionadas mais a do menu, na ordem da barra. */
+export function stackSelection(ctx: Pick<CommandContext, "state">, tabId: number): number[] {
+  const ids = new Set([...ctx.state.selected, tabId]);
+  return workspaceTabs(ctx.state)
+    .filter((tab) => ids.has(tab.id))
+    .map((tab) => tab.id);
+}
+
+/** Hiberna as guias uma a uma e avisa as que não puderam (e por quê). */
+function hibernateMany(desktop: DesktopBridge | null, ui: CommandContext["ui"], tabs: Tab[]) {
+  if (!desktop || !tabs.length) return;
+  void Promise.all(
+    tabs.map((tab) =>
+      desktop
+        .hibernateTab(tab.id)
+        .then((result) => ({ title: entryOf(tab).title, result }))
+        .catch(() => ({ title: entryOf(tab).title, result: { ok: false } })),
+    ),
+  ).then((results) => {
+    const text = hibernateSummary(results);
+    if (text) ui.notice(text);
+  });
+}
+
+/**
+ * 5.3: leva a pilha inteira (páginas vivas) para outra janela. `point`: onde foi solta ao
+ * destacar (tela); null abre uma janela nova.
+ */
+export function moveStackToWindow(
+  ctx: Pick<CommandContext, "state" | "dispatch" | "desktop">,
+  groupId: number,
+  point: { x: number; y: number } | null,
+) {
+  const { state, desktop, dispatch } = ctx;
+  const stack = state.groups.find((group) => group.id === groupId);
+  const members = stackMembers(state, groupId);
+  if (!desktop || !stack || !members.length) return;
+  const ids = members.map((tab) => tab.id);
+  const lead = stackLead(state, groupId);
+  void desktop
+    .moveTabsToWindow({
+      ids,
+      tabs: members,
+      activeId: lead?.id ?? null,
+      stack: { title: stack.title, color: stack.color },
+      point,
+    })
+    .then(({ ok }) => {
+      if (ok) dispatch({ type: "tabs/detach", ids });
+    });
+}
 
 const selectCommands: Command[] = ([1, 2, 3, 4, 5, 6, 7, 8] as const).map((n) => ({
   id: `tab.select-${n}` as const,
@@ -283,7 +360,16 @@ export const commands: Command[] = [
         entryOf(tab).kind === "page"
       );
     },
-    run: ({ desktop }, tabId) => void desktop?.hibernateTab(tabId),
+    run: ({ desktop, ui, state }, tabId) => {
+      if (!desktop) return;
+      const tab = state.tabs.find((item) => item.id === tabId);
+      const title = tab ? entryOf(tab).title : "";
+      // 5.3: as regras da automática valem aqui também; quando não pode, diz por quê.
+      void desktop.hibernateTab(tabId).then((result) => {
+        const text = hibernateSummary([{ title, result }]);
+        if (text) ui.notice(text);
+      });
+    },
   },
   {
     id: "tab.new-private",
@@ -557,11 +643,80 @@ export const commands: Command[] = [
           !state.hibernated.includes(tab.id) &&
           entryOf(tab).kind === "page",
       ),
-    run: ({ state, desktop }) => {
-      for (const tab of state.tabs) {
-        if (tab.id === state.activeId || state.hibernated.includes(tab.id)) continue;
-        if (entryOf(tab).kind === "page") void desktop?.hibernateTab(tab.id);
+    run: ({ state, desktop, ui }, tabId) => {
+      // Do menu da guia: todas menos ela (e a ativa, que está à vista).
+      const keep = new Set([state.activeId, tabId]);
+      const targets = state.tabs.filter(
+        (tab) =>
+          !keep.has(tab.id) && !state.hibernated.includes(tab.id) && entryOf(tab).kind === "page",
+      );
+      hibernateMany(desktop, ui, targets);
+    },
+  },
+  // --- Pilhas de guias (5.3) ---
+  {
+    id: "stack.create",
+    label: "Empilhar guias selecionadas",
+    visible: (ctx) => ctx.ui.stacksEnabled(),
+    // A guia do menu entra junto com as selecionadas (Ctrl/Shift+clique).
+    enabled: (ctx, tabId) => stackSelection(ctx, tabId).length > 1,
+    run: (ctx, tabId) => ctx.dispatch({ type: "stack/create", ids: stackSelection(ctx, tabId) }),
+  },
+  {
+    id: "stack.rename",
+    label: "Renomear pilha…",
+    visible: (ctx, tabId) => stackOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const stack = stackOfTab(ctx, tabId);
+      if (stack) ctx.ui.editGroup(stack.id);
+    },
+  },
+  {
+    id: "stack.hibernate",
+    label: "Hibernar pilha",
+    visible: (ctx, tabId) => ctx.desktop !== null && stackOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const stack = stackOfTab(ctx, tabId);
+      if (!stack) return;
+      const { state } = ctx;
+      const targets = stackMembers(state, stack.id).filter(
+        (tab) =>
+          tab.id !== state.activeId &&
+          !state.hibernated.includes(tab.id) &&
+          entryOf(tab).kind === "page",
+      );
+      if (!targets.length) {
+        ctx.ui.notice("Nenhuma guia da pilha pode hibernar agora (a ativa fica sempre carregada).");
+        return;
       }
+      hibernateMany(ctx.desktop, ctx.ui, targets);
+    },
+  },
+  {
+    id: "stack.move-to-window",
+    label: "Mover pilha para nova janela",
+    visible: (ctx, tabId) => ctx.desktop !== null && stackOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const stack = stackOfTab(ctx, tabId);
+      if (stack) moveStackToWindow(ctx, stack.id, null);
+    },
+  },
+  {
+    id: "stack.ungroup",
+    label: "Desfazer pilha",
+    visible: (ctx, tabId) => stackOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const stack = stackOfTab(ctx, tabId);
+      if (stack) ctx.dispatch({ type: "group/ungroup", groupId: stack.id });
+    },
+  },
+  {
+    id: "stack.close",
+    label: "Fechar pilha",
+    visible: (ctx, tabId) => stackOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const stack = stackOfTab(ctx, tabId);
+      if (stack) ctx.dispatch({ type: "group/close", groupId: stack.id });
     },
   },
   {
@@ -633,7 +788,10 @@ export const commands: Command[] = [
   },
   {
     id: "group.leave",
-    label: "Remover do grupo",
+    label: (ctx, tabId) =>
+      isStack(ctx.state.groups.find((group) => group.id === tabById(ctx, tabId)?.groupId))
+        ? "Tirar da pilha"
+        : "Remover do grupo",
     visible: (ctx, tabId) => tabById(ctx, tabId)?.groupId !== undefined,
     run: ({ dispatch }, tabId) => dispatch({ type: "group/leave", id: tabId }),
   },

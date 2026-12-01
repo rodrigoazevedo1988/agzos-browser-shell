@@ -204,6 +204,7 @@ describe("4.8 Fase 0: flags por bloco", () => {
       ytdlp: true,
       editor: true,
       cast: true,
+      tab_stacks: true,
     });
   });
 

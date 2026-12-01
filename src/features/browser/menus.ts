@@ -14,7 +14,17 @@ export const TAB_MENU: MenuLayout = [
   "separator",
   ["group.new", "group.leave", "split.with-tab", "split.swap", "split.close"],
   "separator",
-  ["tab.toggle-pin", "tab.toggle-mute", "tab.hibernate"],
+  // 5.3: pilhas de guias.
+  [
+    "stack.create",
+    "stack.rename",
+    "stack.hibernate",
+    "stack.move-to-window",
+    "stack.ungroup",
+    "stack.close",
+  ],
+  "separator",
+  ["tab.toggle-pin", "tab.toggle-mute", "tab.hibernate", "tabs.hibernate-others"],
   "separator",
   ["tab.reload", "tab.copy-url"],
   "separator",

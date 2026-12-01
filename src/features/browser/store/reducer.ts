@@ -22,8 +22,10 @@ import {
   type Workspace,
   NOTES_LIMIT,
   NOTE_TEXT_LIMIT,
+  STACK_DEFAULT_TITLE,
+  isStack,
 } from "../types";
-import { entryOf, orderTabs, workspaceOf, workspaceTabs } from "./selectors";
+import { entryOf, orderTabs, stackMembers, workspaceOf, workspaceTabs } from "./selectors";
 import {
   CLOSED_TABS_LIMIT,
   DEFAULT_WORKSPACE_ID,
@@ -171,6 +173,38 @@ export type BrowserAction =
   | { type: "group/ungroup"; groupId: number }
   /** Fecha todas as guias do grupo. */
   | { type: "group/close"; groupId: number }
+  // --- Pilhas de guias (5.3) ---
+  /** Nova pilha com as guias (juntas, na posição da primeira). */
+  | { type: "stack/create"; ids: number[]; title?: string }
+  /** Guia `id` solta sobre a guia `onto`: entra na pilha dela ou as duas viram uma pilha. */
+  | { type: "stack/drop"; id: number; onto: number }
+  /** Move a pilha inteira para o fim de outro workspace (continua pilha). */
+  | { type: "stack/move-to-workspace"; groupId: number; workspaceId: number }
+  /** Arrasta a pilha inteira para antes da guia `before` (null: fim do workspace). */
+  | { type: "stack/move-before"; groupId: number; before: number | null }
+  /** Reordena dentro da pilha: `id` antes de `before` (null: última da pilha). */
+  | { type: "stack/reorder"; id: number; before: number | null }
+  /** Arrasta a guia para antes de `before` na ordem exibida (null: fim do workspace). */
+  | { type: "tab/move-before"; id: number; before: number | null }
+  /** Ctrl/⌘+clique marca/desmarca; Shift+clique marca da ativa até ela. */
+  | { type: "tab/select"; id: number; mode: "toggle" | "range" }
+  | { type: "tab/select-clear" }
+  /** Várias guias foram para outra janela (pilha movida): saem sem ir para "reabrir". */
+  | { type: "tabs/detach"; ids: number[] }
+  /**
+   * Guias que chegaram de outra janela. `live[i]`: a página veio junto (senão ela volta
+   * do histórico ao abrir). `stack`: chegaram como pilha. `before`: posição na barra.
+   */
+  | {
+      type: "tabs/adopt";
+      token: string;
+      tabs: Tab[];
+      live: boolean[];
+      stack?: { title: string; color: TabGroupColor } | null | undefined;
+      before?: number | null | undefined;
+    }
+  /** A casca já avisou o main dos ids das guias recebidas. */
+  | { type: "tabs/adopted-clear"; token: string }
   // --- Workspaces (2.0) ---
   | { type: "workspace/create"; name: string; icon: string }
   | { type: "workspace/switch"; id: number }
@@ -339,8 +373,34 @@ function activate(state: BrowserState, tab: Tab): BrowserState {
     recent,
     // A guia visível volta a ter página (o main recria a hibernada).
     hibernated: withoutId(state.hibernated, tab.id),
+    // Clique normal desfaz a seleção múltipla (como no Chrome).
+    selected: state.selected.length ? [] : state.selected,
   };
 }
+
+/** Guias `ids` saíram do workspace ativo: se a ativa era uma delas, a vizinha assume. */
+function refillWorkspace(state: BrowserState, next: BrowserState, ids: Set<number>): BrowserState {
+  if (!ids.has(state.activeId)) return next;
+  const own = workspaceTabs(state);
+  const index = own.findIndex((item) => item.id === state.activeId);
+  const left = workspaceTabs(next, state.activeWorkspaceId);
+  const fallback = left[Math.max(0, index - 1)] ?? left[0];
+  if (fallback) return activate(next, fallback);
+  const home = inWorkspace(homeTab(next.nextId), state.activeWorkspaceId);
+  return activate({ ...next, tabs: [...next.tabs, home], nextId: next.nextId + 1 }, home);
+}
+
+/** Índice de `before` na ordem exibida do workspace de `id`, contado sem ela. */
+function displayIndexBefore(tabs: Tab[], id: number, before: number | null): number | null {
+  const display = orderTabs(tabs.filter((tab) => workspaceOf(tab) === workspaceOfId(tabs, id)));
+  const others = display.filter((tab) => tab.id !== id);
+  if (before === null) return others.length;
+  const index = others.findIndex((tab) => tab.id === before);
+  return index < 0 ? null : index;
+}
+
+const isStackId = (state: BrowserState, groupId: number | undefined) =>
+  groupId !== undefined && state.groups.some((group) => group.id === groupId && isStack(group));
 
 /** Abas na ordem do Ctrl+Tab: usadas mais recentemente primeiro, depois as nunca vistas. */
 export function recentOrder(state: BrowserState): number[] {
@@ -1126,9 +1186,10 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         ...state,
         groups: state.groups.map((item) => (item.id === group.id ? next : item)),
       };
-      // Recolher o grupo da guia ativa: a ativa passa para a primeira guia fora dele.
+      // Recolher o grupo da guia ativa: a ativa passa para a primeira guia fora dele. A
+      // pilha recolhida (acordeão) continua mostrando a ativa no lugar dela.
       const active = state.tabs.find((tab) => tab.id === state.activeId);
-      if (next.collapsed && active?.groupId === group.id) {
+      if (next.collapsed && active?.groupId === group.id && !isStack(group)) {
         const outside = workspaceTabs(state).find((tab) => tab.groupId !== group.id);
         if (!outside) return state;
         result = activate(result, outside);
@@ -1149,6 +1210,175 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         state,
         state.tabs.filter((tab) => tab.groupId === action.groupId),
       );
+
+    // --- Pilhas de guias (5.3) ---
+
+    case "stack/create": {
+      const members = state.tabs.filter((tab) => action.ids.includes(tab.id));
+      if (!members.length) return state;
+      const id = Math.max(0, ...state.groups.map((group) => group.id)) + 1;
+      const stack: TabGroup = {
+        id,
+        title: action.title?.trim().slice(0, 60) || STACK_DEFAULT_TITLE,
+        color: nextGroupColor(state.groups),
+        kind: "stack",
+      };
+      // A pilha fica no workspace da primeira guia (na ordem da barra).
+      const workspaceId = workspaceOf(orderTabs(members)[0]!);
+      const ids = new Set(members.map((tab) => tab.id));
+      const tabs = gather(state.tabs, ids, (tab) =>
+        inWorkspace({ ...tab, pinned: false, groupId: id }, workspaceId),
+      );
+      return pruneOrphans({ ...state, tabs, groups: [...state.groups, stack], selected: [] });
+    }
+
+    case "stack/drop": {
+      const tab = state.tabs.find((item) => item.id === action.id);
+      const onto = state.tabs.find((item) => item.id === action.onto);
+      if (!tab || !onto || tab.id === onto.id) return state;
+      if (isStackId(state, onto.groupId)) {
+        return browserReducer(state, { type: "group/add", id: tab.id, groupId: onto.groupId! });
+      }
+      // As duas viram uma pilha, com a solta logo depois da outra.
+      const rest = state.tabs.filter((item) => item.id !== tab.id);
+      const placed = { ...state, tabs: insertAfter(rest, onto.id, tab) };
+      const next = browserReducer(pruneOrphans(placed), {
+        type: "stack/create",
+        ids: [onto.id, tab.id],
+      });
+      const moved = next.tabs.find((item) => item.id === tab.id);
+      return moved && tab.id === state.activeId ? activate(next, moved) : next;
+    }
+
+    case "stack/move-to-workspace": {
+      const members = state.tabs.filter((tab) => tab.groupId === action.groupId);
+      if (!members.length || !isStackId(state, action.groupId)) return state;
+      if (!state.workspaces.some((item) => item.id === action.workspaceId)) return state;
+      if (members.every((tab) => workspaceOf(tab) === action.workspaceId)) return state;
+      const ids = new Set(members.map((tab) => tab.id));
+      const moved = orderTabs(members).map((tab) => inWorkspace(tab, action.workspaceId));
+      const next = pruneOrphans({
+        ...state,
+        tabs: [...state.tabs.filter((tab) => !ids.has(tab.id)), ...moved],
+      });
+      return refillWorkspace(state, next, ids);
+    }
+
+    case "stack/move-before": {
+      const members = state.tabs.filter((tab) => tab.groupId === action.groupId);
+      if (!members.length || !isStackId(state, action.groupId)) return state;
+      if (action.before !== null && members.some((tab) => tab.id === action.before)) return state;
+      const ids = new Set(members.map((tab) => tab.id));
+      const rest = state.tabs.filter((tab) => !ids.has(tab.id));
+      const block = orderTabs(members);
+      const at = action.before === null ? -1 : rest.findIndex((tab) => tab.id === action.before);
+      if (action.before !== null && at < 0) return state;
+      const tabs =
+        at < 0 ? [...rest, ...block] : [...rest.slice(0, at), ...block, ...rest.slice(at)];
+      return tabs.every((tab, index) => tab === state.tabs[index]) ? state : { ...state, tabs };
+    }
+
+    case "stack/reorder": {
+      const tab = state.tabs.find((item) => item.id === action.id);
+      if (!tab || !isStackId(state, tab.groupId)) return state;
+      const members = stackMembers(state, tab.groupId!);
+      if (action.before !== null && !members.some((item) => item.id === action.before)) {
+        return state;
+      }
+      if (action.before === action.id) return state;
+      const rest = state.tabs.filter((item) => item.id !== tab.id);
+      let tabs: Tab[];
+      if (action.before === null) {
+        const last = members.filter((item) => item.id !== tab.id).pop();
+        if (!last) return state;
+        tabs = insertAfter(rest, last.id, tab);
+      } else {
+        const at = rest.findIndex((item) => item.id === action.before);
+        tabs = [...rest.slice(0, at), tab, ...rest.slice(at)];
+      }
+      return tabs.every((item, index) => item === state.tabs[index]) ? state : { ...state, tabs };
+    }
+
+    case "tab/move-before": {
+      const index = displayIndexBefore(state.tabs, action.id, action.before);
+      if (index === null) return state;
+      return browserReducer(state, { type: "tab/move", id: action.id, index });
+    }
+
+    case "tab/select": {
+      const display = workspaceTabs(state);
+      if (!display.some((tab) => tab.id === action.id)) return state;
+      if (action.mode === "range") {
+        const from = display.findIndex((tab) => tab.id === state.activeId);
+        const to = display.findIndex((tab) => tab.id === action.id);
+        const [a, b] = from < to ? [from, to] : [to, from];
+        return { ...state, selected: display.slice(Math.max(0, a), b + 1).map((tab) => tab.id) };
+      }
+      // A ativa faz parte da seleção desde o primeiro Ctrl+clique.
+      const base = state.selected.length ? state.selected : [state.activeId];
+      const selected = base.includes(action.id)
+        ? base.filter((id) => id !== action.id)
+        : [...base, action.id];
+      return { ...state, selected };
+    }
+
+    case "tab/select-clear":
+      return state.selected.length ? { ...state, selected: [] } : state;
+
+    case "tabs/detach": {
+      const ids = new Set(action.ids);
+      const doomed = state.tabs.filter((tab) => ids.has(tab.id));
+      return removeTabs(state, doomed, undefined, false);
+    }
+
+    case "tabs/adopt": {
+      if (!action.tabs.length) return state;
+      const workspaceId = state.activeWorkspaceId;
+      let groups = state.groups;
+      let groupId: number | undefined;
+      if (action.stack) {
+        groupId = Math.max(0, ...groups.map((group) => group.id)) + 1;
+        groups = [
+          ...groups,
+          {
+            id: groupId,
+            title: action.stack.title.trim().slice(0, 60) || STACK_DEFAULT_TITLE,
+            color: action.stack.color,
+            kind: "stack",
+          },
+        ];
+      }
+      let nextId = state.nextId;
+      const incoming = action.tabs.map((tab) => {
+        const { groupId: _group, workspaceId: _workspace, pinned: _pinned, ...rest } = tab;
+        const fresh: Tab = { ...rest, id: nextId++ };
+        return inWorkspace(groupId === undefined ? fresh : { ...fresh, groupId }, workspaceId);
+      });
+      const at =
+        action.before == null ? -1 : state.tabs.findIndex((tab) => tab.id === action.before);
+      const tabs =
+        at < 0
+          ? [...state.tabs, ...incoming]
+          : [...state.tabs.slice(0, at), ...incoming, ...state.tabs.slice(at)];
+      const sleeping = incoming.filter((_tab, index) => !action.live[index]).map((tab) => tab.id);
+      let next: BrowserState = {
+        ...state,
+        tabs,
+        groups,
+        nextId,
+        hibernated: [...state.hibernated, ...sleeping],
+        adopted: { token: action.token, ids: incoming.map((tab) => tab.id) },
+      };
+      // A guia solta entra no lugar certo (antes de uma guia de grupo, entra nele).
+      if (groupId === undefined && incoming.length === 1) {
+        next = { ...next, tabs: regroupAfterMove(next.tabs, incoming[0]!.id) };
+      }
+      const first = next.tabs.find((tab) => tab.id === incoming[0]!.id)!;
+      return activate(pruneOrphans(next), first);
+    }
+
+    case "tabs/adopted-clear":
+      return state.adopted?.token === action.token ? { ...state, adopted: null } : state;
 
     // --- Workspaces ---
 

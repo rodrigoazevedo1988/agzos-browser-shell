@@ -59,6 +59,7 @@ import { FormAutofillSettings } from "./autofill-rows";
 import { KeyBiometricSetting, PasskeysSetting } from "./v51-rows";
 import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
+import { TabStacksSettings } from "./v53-rows";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -227,6 +228,20 @@ export function buildSettingsRows(
           hint="Barra de guias à esquerda, em vez de em cima"
           checked={prefs.orientation === "vertical"}
           onChange={(vertical) => setPrefs({ orientation: vertical ? "vertical" : "horizontal" })}
+        />
+      ),
+    },
+    {
+      id: "pilhas-guias",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Pilhas de guias",
+      keywords: "pilha stack empilhar agrupar duas barras acordeão abas",
+      node: (
+        <TabStacksSettings
+          desktop={desktop ? desktopBridge() : null}
+          mode={prefs.stackMode}
+          onMode={(stackMode) => setPrefs({ stackMode })}
         />
       ),
     },

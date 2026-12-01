@@ -8,7 +8,8 @@ import { entryOf } from "../store/selectors";
 import type { Tab } from "../types";
 
 export type TabHandlers = {
-  onActivate: (tab: Tab) => void;
+  /** `event`: Ctrl/⌘ ou Shift no clique marcam a guia (seleção múltipla, 5.3). */
+  onActivate: (tab: Tab, event?: MouseEvent) => void;
   onContextMenu: (event: MouseEvent, tab: Tab) => void;
   onTogglePin: (id: number) => void;
   onClose: (id: number) => void;
@@ -28,6 +29,9 @@ export function TabItem({
   handlers,
   groupColor = null,
   inSplit = false,
+  selected = false,
+  stackId = null,
+  dropOnto = false,
 }: {
   tab: Tab;
   active: boolean;
@@ -41,6 +45,12 @@ export function TabItem({
   groupColor?: string | null;
   /** Uma das duas guias da tela dividida. */
   inSplit?: boolean;
+  /** 5.3: marcada com Ctrl/Shift+clique. */
+  selected?: boolean;
+  /** 5.3: pilha da guia (aparece dentro dela: segunda barra ou acordeão). */
+  stackId?: number | null;
+  /** 5.3: arrastando outra guia parada em cima desta: soltar empilha. */
+  dropOnto?: boolean;
 }) {
   const entry = entryOf(tab);
   return (
@@ -62,7 +72,9 @@ export function TabItem({
         .filter(Boolean)
         .join(", ")}
       data-tab-id={tab.id}
-      onClick={() => handlers.onActivate(tab)}
+      data-stack-member={stackId ?? undefined}
+      data-selected={selected ? "true" : undefined}
+      onClick={(event) => handlers.onActivate(tab, event)}
       // Botão do meio fecha a aba, como em todo navegador.
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault();
@@ -86,6 +98,9 @@ export function TabItem({
         dropMark && `drop-${dropMark}`,
         groupColor && "grouped",
         inSplit && "in-split",
+        selected && "selected",
+        stackId !== null && "in-stack",
+        dropOnto && "drop-onto",
       )}
       style={
         groupColor || tab.session

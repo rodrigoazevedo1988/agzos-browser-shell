@@ -19,6 +19,8 @@ const FLAG_DEFAULTS = Object.freeze({
   editor: true,
   // 6.0: transmissão para Chromecast / Android TV pela ponte window.agzosCast.
   cast: true,
+  // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
+  tab_stacks: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

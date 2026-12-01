@@ -9560,3 +9560,190 @@ button.download-name:hover {
   max-height: calc(100vh - 110px);
   overflow-y: auto;
 }
+
+/* 5.3: pilhas de guias (duas barras ou acordeão), seleção múltipla e destacar guia. */
+.browser-tab.tab-stack {
+  box-shadow: inset 0 -2px 0 var(--group-color);
+}
+.browser-tab.tab-stack .stack-icon {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+}
+.browser-tab.tab-stack .stack-icon > img {
+  position: relative;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+/* Cartas atrás do ícone: dá para ver que é uma pilha. */
+.browser-tab.tab-stack .stack-icon::before,
+.browser-tab.tab-stack .stack-icon::after {
+  content: "";
+  position: absolute;
+  inset: 1px 0 1px 4px;
+  border: 1px solid var(--group-color);
+  border-radius: 4px;
+  opacity: 0.55;
+  transform: translate(3px, -2px);
+}
+.browser-tab.tab-stack .stack-icon::after {
+  opacity: 0.3;
+  transform: translate(6px, -4px);
+}
+.browser-tab.tab-stack > .tab-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.browser-tab.tab-stack .stack-name {
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  color: var(--group-color);
+}
+.browser-tab.tab-stack .stack-lead {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.browser-tab.tab-stack .stack-count {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--group-color) 22%, transparent);
+  color: var(--foreground);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.browser-tab.tab-stack .stack-chevron {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s var(--ease-out);
+}
+.browser-tab.tab-stack .stack-chevron.open {
+  transform: rotate(180deg);
+}
+/* Acordeão: as guias da pilha aberta ficam coladas no chip. */
+.tabs .browser-tab.in-stack {
+  width: min(180px, 20vw);
+  min-width: 96px;
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--group-color) 55%, transparent);
+}
+.rail-tabs .browser-tab.tab-stack {
+  box-shadow: inset 3px 0 0 var(--group-color);
+}
+.rail-tabs .browser-tab.in-stack {
+  margin-left: 14px;
+  width: calc(100% - 14px);
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--group-color) 55%, transparent);
+}
+
+/* Segunda barra: as guias da pilha ativa, logo abaixo da barra principal. */
+.stack-bar {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--border);
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--group-color) 10%, transparent),
+      transparent
+    ),
+    var(--secondary);
+  animation: stack-bar-in 0.18s var(--ease-out);
+}
+@keyframes stack-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.stack-bar-name {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  max-width: 160px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--group-color) 24%, transparent);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.stack-bar-name > svg {
+  width: 14px;
+  height: 14px;
+}
+.stack-bar-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-bar-tabs {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  align-self: stretch;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.stack-bar-tabs .browser-tab {
+  height: 31px;
+  width: min(190px, 20vw);
+  min-width: 96px;
+}
+.stack-bar-tabs .browser-tab.drop-before {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.stack-bar-tabs .browser-tab.drop-after {
+  box-shadow: inset -3px 0 0 var(--primary);
+}
+
+/* Seleção múltipla (Ctrl/Shift+clique). */
+.browser-tab.selected:not(.active) {
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+  color: var(--foreground);
+}
+/* Parada sobre a guia: soltar empilha. */
+.browser-tab.drop-onto {
+  outline: 2px dashed var(--primary);
+  outline-offset: -3px;
+}
+/* Arrastada para fora: soltar destaca para outra janela. */
+.browser-tab.detaching {
+  opacity: 0.6;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.tabs.detaching,
+.rail-tabs.detaching,
+.stack-bar-tabs.detaching {
+  cursor: copy;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stack-bar,
+  .browser-tab.tab-stack .stack-chevron {
+    animation: none;
+    transition: none;
+  }
+}

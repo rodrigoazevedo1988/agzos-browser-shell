@@ -70,6 +70,9 @@ export const defaultDial: QuickLink[] = [
 ];
 
 export type PasskeyMode = "block" | "click" | "allow";
+/** 5.3: pilhas de guias em duas barras (a do stack ativo logo abaixo) ou em acordeão. */
+export type StackMode = "two-level" | "accordion";
+export const STACK_MODES: readonly StackMode[] = ["two-level", "accordion"];
 
 export type Prefs = {
   dark: boolean;
@@ -87,6 +90,8 @@ export type Prefs = {
   /** Picture-in-Picture (4.9): janela de vídeo do Agzos (com controles) ou a do Chromium. */
   pipMode: PipMode;
   orientation: TabOrientation;
+  /** 5.3: como a barra mostra as pilhas de guias. */
+  stackMode: StackMode;
   railCollapsed: boolean;
   pausedHosts: string[];
   /** 6.0: sites https que podem usar a ponte de Chromecast (window.agzosCast). */
@@ -175,6 +180,7 @@ export const defaultPrefs: Prefs = {
   aiSidebar: true,
   aiChatWidth: AI_CHAT_WIDTH.initial,
   orientation: "horizontal",
+  stackMode: "two-level",
   railCollapsed: false,
   pausedHosts: [],
   castOrigins: ["https://flix.rsolutionsbr.com"],
@@ -275,6 +281,13 @@ export type BrowserState = {
   thumbnails: Record<number, string>;
   /** Última guia ativa de cada workspace (voltar a ele reabre nela). */
   workspaceActive: Record<number, number>;
+  /** 5.3: guias marcadas com Ctrl/Shift+clique (empilhar as selecionadas). */
+  selected: number[];
+  /**
+   * 5.3: guias que vieram de outra janela (destacar/soltar na barra): ids que o reducer deu
+   * a elas, para a casca avisar o main (que liga cada página ao id novo).
+   */
+  adopted: { token: string; ids: number[] } | null;
 };
 
 export const initialState: BrowserState = {
@@ -316,4 +329,6 @@ export const initialState: BrowserState = {
   switcher: null,
   thumbnails: {},
   workspaceActive: {},
+  selected: [],
+  adopted: null,
 };

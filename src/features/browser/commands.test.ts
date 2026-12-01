@@ -65,6 +65,8 @@ function context(state: BrowserState = initialState, desktop = false) {
     sendToFlix: vi.fn(),
     flixConfigured: () => true,
     openEditor: vi.fn(),
+    notice: vi.fn(),
+    stacksEnabled: () => true,
   };
   const ctx: CommandContext = {
     state,

@@ -47,9 +47,11 @@ import {
   commandForKey,
   commands,
   isEnabled,
+  moveStackToWindow,
   runCommand,
   shortcutCombo,
   shortcutKey,
+  stackSelection,
   type CommandContext,
 } from "./commands";
 import {
@@ -116,12 +118,15 @@ import { usePersistence } from "./persistence/use-persistence";
 import { browserReducer } from "./store/reducer";
 import { loginUrlOf, matchesForUrl, relatedForUrl, withLoginUrl } from "./vault";
 import {
+  activeStackOf,
   activeTabOf,
   currentBookmark,
   entryOf,
   hostOf,
   navState,
   splitShown,
+  stackLead,
+  stackMembers,
   workspaceTabs,
 } from "./store/selectors";
 import {
@@ -141,10 +146,12 @@ import {
 import { ContextMenu, useContextMenu } from "./tab-menu";
 import {
   BOOKMARK_BAR,
+  isStack,
   noteKeyOf,
   type BookmarkNode,
   type Entry,
   type Tab,
+  type TabGroup,
   type VaultEntry,
 } from "./types";
 import { BookmarksBar } from "./ui/bookmarks-bar";
@@ -153,7 +160,7 @@ import { folderMenu, webMenuGroups } from "./ui/shell-menu";
 import { FindBar } from "./ui/find-bar";
 import { PermissionBar } from "./ui/permission-bar";
 import { TabSwitcher } from "./ui/tab-switcher";
-import { TabRail, TabStrip } from "./ui/tab-list";
+import { StackBar, TabRail, TabStrip, type DragTarget } from "./ui/tab-list";
 import type { TabHandlers } from "./ui/tab-item";
 import { Toolbar } from "./ui/toolbar";
 import { StartupNotice, UnresponsiveBar } from "./ui/notice-bars";
@@ -1461,6 +1468,8 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
+  const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -1765,6 +1774,8 @@ export function AgzosBrowser() {
       devtools: (tabId, action) => void v48.run(tabId, action),
       devtoolsEnabled: () => v48.devtoolsEnabled,
       devtoolsSide: (side) => v48.setSide(side),
+      notice: (text) => setNotice(text),
+      stacksEnabled: () => stacksOn,
       bookmarkPage,
       bookmarkAllTabs,
       pictureInPicture,
@@ -1849,6 +1860,14 @@ export function AgzosBrowser() {
       dispatch({ type: "tab/move-to-workspace", id: target, workspaceId: Number(value) });
       return;
     }
+    // 5.3: "Mover pilha para workspace" (a pilha da guia do menu).
+    if (name === "stack.workspace" && value) {
+      const groupId = ctxRef.current.state.tabs.find((tab) => tab.id === target)?.groupId;
+      if (groupId !== undefined) {
+        dispatch({ type: "stack/move-to-workspace", groupId, workspaceId: Number(value) });
+      }
+      return;
+    }
     runCommand(ctxRef.current, id, tabId);
   });
   // Ctrl+Tab com o foco na página: seletor na camada do main, acima da página, que continua
@@ -1862,6 +1881,7 @@ export function AgzosBrowser() {
       meta: boolean;
       ctrl: boolean;
       layer?: boolean;
+      fromPage?: boolean;
     }) => {
       const command = commandForKey(input);
       if (!command) {
@@ -1870,7 +1890,9 @@ export function AgzosBrowser() {
         if (feature) runCommand(ctxRef.current, feature, null, "keyboard");
         return;
       }
-      if (command.id === "window.new" && aiNewChat()) return;
+      // Ctrl+N vindo da página é sempre janela nova: antes, o foco que a casca devolvia ao
+      // Agzos AI (aberto ao lado) transformava o atalho em "conversa nova" e nada abria.
+      if (command.id === "window.new" && !input.fromPage && aiNewChat()) return;
       if (input.layer && ctxRef.current.state.switcher === null) setSwitcherLayer(true);
       runCommand(ctxRef.current, command.id, null, "keyboard");
     },
@@ -2057,6 +2079,14 @@ export function AgzosBrowser() {
         workspaceId: tab.workspaceId ?? 1,
         workspaces: state.workspaces,
         inSplit: splitShown(state)?.ids.includes(tab.id) ?? false,
+        // 5.3: pilhas e seleção múltipla.
+        stacks: stacksOn,
+        stack: stacksOn
+          ? (state.groups
+              .filter((group) => group.id === tab.groupId && isStack(group))
+              .map((group) => ({ id: group.id, title: group.title }))[0] ?? null)
+          : null,
+        stackCount: stackSelection(ctx, tab.id).length,
       });
       return;
     }
@@ -2123,7 +2153,18 @@ export function AgzosBrowser() {
   });
 
   const tabHandlers: TabHandlers = {
-    onActivate: (tab) => dispatch({ type: "tab/activate", id: tab.id }),
+    onActivate: (tab, event) => {
+      // 5.3: Ctrl/⌘+clique marca a guia; Shift+clique marca da ativa até ela.
+      if (event && (event.ctrlKey || event.metaKey)) {
+        dispatch({ type: "tab/select", id: tab.id, mode: "toggle" });
+        return;
+      }
+      if (event?.shiftKey) {
+        dispatch({ type: "tab/select", id: tab.id, mode: "range" });
+        return;
+      }
+      dispatch({ type: "tab/activate", id: tab.id });
+    },
     onContextMenu: (event, tab) => {
       preview.onHoverEnd(true);
       openTabMenu(event, tab);
@@ -2133,6 +2174,53 @@ export function AgzosBrowser() {
     onTogglePin: (id) => dispatch({ type: "tab/toggle-pin", id }),
     onClose: requestClose,
   };
+
+  // 5.3: guia (ou pilha) arrastada para fora da barra: vai para a janela sob o ponteiro ou
+  // para uma janela nova ali. Só sai daqui depois que o main levou as páginas.
+  function detachFromStrip(target: DragTarget, point: { x: number; y: number }) {
+    if (!desktop) return;
+    const now = stateRef.current;
+    if (target.kind === "stack") {
+      moveStackToWindow({ state: now, dispatch, desktop }, target.groupId, point);
+      return;
+    }
+    const tab = now.tabs.find((item) => item.id === target.id);
+    if (!tab) return;
+    void desktop
+      .moveTabsToWindow({
+        ids: [tab.id],
+        tabs: [tab],
+        activeId: tab.id,
+        point,
+        all: now.tabs.length === 1,
+      })
+      .then(({ ok }) => {
+        if (ok) dispatch({ type: "tabs/detach", ids: [tab.id] });
+      });
+  }
+
+  const activeStack = stacksOn ? activeStackOf(state) : null;
+  const stackBar =
+    activeStack && prefs.stackMode === "two-level" && prefs.orientation === "horizontal" ? (
+      <StackBar
+        group={activeStack}
+        members={stackMembers(state, activeStack.id)}
+        activeId={state.activeId}
+        audioPlaying={state.audioPlaying}
+        hibernated={state.hibernated}
+        confirmingClose={confirmingClose}
+        handlers={tabHandlers}
+        selected={state.selected}
+        onReorder={(id, before) => dispatch({ type: "stack/reorder", id, before })}
+        onNewTab={() => {
+          const last = stackMembers(state, activeStack.id).at(-1);
+          dispatch(last ? { type: "tab/new", rightOf: last.id } : { type: "tab/new" });
+          setTimeout(focusOmnibox, 50);
+        }}
+        onMenu={(event) => openTabMenu(event, activeTab)}
+        onDetach={desktop ? detachFromStrip : undefined}
+      />
+    ) : null;
 
   const listProps = {
     tabs: orderedTabs,
@@ -2151,7 +2239,29 @@ export function AgzosBrowser() {
     },
     onNewSessionTab: desktop ? () => runCommandRef.current("tab.new-session", null) : undefined,
     onStripMenu: openStripMenu,
-    onMoveTab: (id: number, index: number) => dispatch({ type: "tab/move", id, index }),
+    onMoveTab: (id: number, before: number | null) =>
+      dispatch({ type: "tab/move-before", id, before }),
+    // 5.3: pilhas de guias, seleção múltipla e destacar para outra janela.
+    stacksEnabled: stacksOn,
+    stackMode: prefs.stackMode,
+    stackLeadOf: (groupId: number) => stackLead(state, groupId),
+    selected: state.selected,
+    onStackDrop: (id: number, onto: number) => dispatch({ type: "stack/drop", id, onto }),
+    onMoveStack: (groupId: number, before: number | null) =>
+      dispatch({ type: "stack/move-before", groupId, before }),
+    onStackClick: (group: TabGroup) => {
+      if (prefs.stackMode === "accordion") {
+        dispatch({ type: "group/update", groupId: group.id, collapsed: !group.collapsed });
+        return;
+      }
+      const lead = stackLead(state, group.id);
+      if (lead) dispatch({ type: "tab/activate", id: lead.id });
+    },
+    onStackMenu: (event: MouseEvent, group: TabGroup) => {
+      const lead = stackLead(state, group.id);
+      if (lead) openTabMenu(event, lead);
+    },
+    onDetach: desktop ? detachFromStrip : undefined,
     groups: state.groups,
     splitIds: state.split?.ids ?? null,
     onGroupToggle: (groupId: number) => {
@@ -2819,6 +2929,7 @@ export function AgzosBrowser() {
             {settingsButton}
           </header>
         )}
+        {stackBar}
 
         <Toolbar
           ref={omniboxRef}
