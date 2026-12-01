@@ -307,9 +307,6 @@ export function AgzosBrowser() {
   // 5.3.0: seção do Agzos Key aberta pelo ⋯ › Senhas e preenchimento automático; o botão
   // da barra volta a abrir nas senhas.
   const [keySection, setKeySection] = useState<KeySection>("logins");
-  useEffect(() => {
-    if (panel !== "key") setKeySection("logins");
-  }, [panel]);
   // 5.3.0: sites mais visitados por período, lidos quando o ⋯ abre.
   const [historyPeriods, setHistoryPeriods] = useState<HistoryPeriod[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
@@ -347,8 +344,14 @@ export function AgzosBrowser() {
   const omniboxRef = useRef<HTMLInputElement | null>(null);
   const tabMenu = useContextMenu();
   const historyStore = useMemo(() => defaultHistoryStore(), []);
+  // Só quando o submenu "Histórico" abre: o ⋯ abre sem esperar o histórico (a camada não
+  // recebe dados novos no meio da abertura).
+  const [historyWanted, setHistoryWanted] = useState(false);
   useEffect(() => {
-    if (panel !== "menu" || !historyStore) return;
+    if (panel !== "menu") setHistoryWanted(false);
+  }, [panel]);
+  useEffect(() => {
+    if (panel !== "menu" || !historyWanted || !historyStore) return;
     let cancelled = false;
     void loadRecentVisits(historyStore).then((visits) => {
       if (!cancelled) setHistoryPeriods(groupHistoryByPeriod(visits, Date.now()));
@@ -356,7 +359,7 @@ export function AgzosBrowser() {
     return () => {
       cancelled = true;
     };
-  }, [panel, historyStore]);
+  }, [panel, historyWanted, historyStore]);
   const [omniboxOpen, setOmniboxOpen] = useState(false);
   // Favorito em edição (popover da estrela, "Editar…" da barra).
   const [editing, setEditing] = useState<{ id: string; added: boolean } | null>(null);
@@ -952,9 +955,13 @@ export function AgzosBrowser() {
     missed: fillMiss,
     onSave: saveQuickLogin,
     // Desbloquear: o painel do Key; fechado ele, o popup volta já com os logins.
-    onUnlock: () => setPanel("key"),
+    onUnlock: () => {
+      setKeySection("logins");
+      setPanel("key");
+    },
     onOpenVault: () => {
       setAutofillOpen(false);
+      setKeySection("logins");
       setPanel("key");
     },
     onClose: () => {
@@ -1799,11 +1806,7 @@ export function AgzosBrowser() {
       devtoolsSide: (side) => v48.setSide(side),
       openKey: (section) => {
         setKeySection(section);
-        // Vindo do ⋯: o menu fecha (onClose) logo depois; o cofre abre em seguida.
-        window.setTimeout(() => {
-          setKeySection(section);
-          setPanel("key");
-        }, 0);
+        setPanel("key");
       },
       openAutofillSettings: () => openSettingsAt("preenchimento"),
       bookmarkPage,
@@ -2527,6 +2530,9 @@ export function AgzosBrowser() {
                 closed: recentlyClosedItems(state.closedTabs),
                 historyPeriods,
                 onAction: runMenuAction,
+                onSubmenu: (id) => {
+                  if (id === "history") setHistoryWanted(true);
+                },
                 onReopenClosed: (index) => reopenClosed(ctx, index),
                 onOpenUrl: (url) => openUrl(url, true),
                 onZoom: (direction) => void desktop?.zoom(activeTab.id, direction),
@@ -2956,7 +2962,10 @@ export function AgzosBrowser() {
           onTogglePrivacy={() => togglePanel("privacy")}
           onResetZoom={() => void desktop?.zoom(activeTab.id, 0)}
           onToggleDownloads={() => togglePanel("downloads")}
-          onToggleKey={() => togglePanel("key")}
+          onToggleKey={() => {
+            setKeySection("logins");
+            togglePanel("key");
+          }}
           onToggleDark={() => setPrefs({ dark: !prefs.dark })}
           onToggleAi={() => setPrefs({ aiOpen: !prefs.aiOpen })}
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}

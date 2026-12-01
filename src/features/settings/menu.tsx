@@ -106,6 +106,7 @@ export function AppMenu({
   onAction,
   onReopenClosed,
   onOpenUrl,
+  onSubmenu,
   onZoom,
   onFullscreen,
   onToggleDark,
@@ -127,6 +128,8 @@ export function AppMenu({
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
+  /** Um submenu abriu (a casca lê o histórico só então). */
+  onSubmenu?: (id: Submenu) => void;
   onZoom: (direction: -1 | 0 | 1) => void;
   onFullscreen: () => void;
   onToggleDark: () => void;
@@ -164,6 +167,7 @@ export function AppMenu({
     const rect = parentOf(id)?.getBoundingClientRect();
     if (!rect) return;
     focusSub.current = focus;
+    if (sub?.id !== id) onSubmenu?.(id);
     // Abre do lado esquerdo do menu (ele fica colado na borda direita da janela).
     setSub({
       id,
@@ -361,9 +365,11 @@ export function AppMenu({
     </button>
   );
 
+  // Fecha antes de agir: na camada as duas chamadas vão em ordem para a casca, e o painel
+  // que a ação abre (o Agzos Key) não é fechado pelo fim do menu.
   const run = (work: () => void) => {
-    work();
     onClose();
+    work();
   };
   const subItem = (
     key: string,
