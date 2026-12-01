@@ -25,6 +25,7 @@ const adblockModule = require(path.join(electronDir, "adblock.cjs")) as {
   domainOf: (hostname: string) => string;
   isAuthFlow: (pageUrl: string, requestUrl: string) => boolean;
   isAuthUrl: (url: string) => boolean;
+  isUnbreakRequest: (url: string) => boolean;
 };
 const { uniquePath } = require(path.join(electronDir, "downloads.cjs")) as {
   uniquePath: (dir: string, filename: string, taken?: Set<string>) => string;
@@ -134,6 +135,31 @@ describe("adblock.cjs (funções puras)", () => {
     expect(adblockModule.siteHostOf("agzos://inicio")).toBeNull();
   });
 
+  it("libera só as configurações da Player API da Globo (Globoplay, g1)", () => {
+    const settings =
+      "https://s3.glbimg.com/v1/AUTH_e1b09a2d222b4900a437a46914be81e5/web/settings/stable/settings.min.js";
+    expect(adblockModule.isUnbreakRequest(settings)).toBe(true);
+    expect(adblockModule.isUnbreakRequest(`${settings}?v=2`)).toBe(true);
+    expect(adblockModule.isUnbreakRequest(settings.replace("stable", "beta-1.2"))).toBe(true);
+    // Outros scripts da Globo continuam no filtro (rastreio, comScore, horizon…).
+    expect(
+      adblockModule.isUnbreakRequest(
+        "https://s3.glbimg.com/v1/AUTH_e1b09a2d222b4900a437a46914be81e5/static/vendor/libs/comScore-JS-6.3.1.181004.min.js",
+      ),
+    ).toBe(false);
+    expect(
+      adblockModule.isUnbreakRequest("https://s3.glbimg.com/cdn/libs/tv4/1.3.0/tv4.min.js"),
+    ).toBe(false);
+    expect(adblockModule.isUnbreakRequest("https://s.glbimg.com/x/settings.min.js")).toBe(false);
+    // O mesmo caminho em outro host não vale.
+    expect(
+      adblockModule.isUnbreakRequest(
+        "https://glbimg.com.evil.test/v1/AUTH_e1/web/settings/stable/settings.min.js",
+      ),
+    ).toBe(false);
+    expect(adblockModule.isUnbreakRequest("nada")).toBe(false);
+  });
+
   it("login (Google, Apple, Microsoft) nunca passa pelo filtro", () => {
     // O antifraude do login do Google usa play.google.com/log e gen_204; sem eles recusa.
     const signin = "https://accounts.google.com/v3/signin/identifier?continue=x";
@@ -195,7 +221,9 @@ describe("adblock.cjs (motor real)", () => {
     "ads.txt":
       "||ads.exemplo.test^\n/banner-anuncio.\n##.caixa-anuncio\n" +
       "site.test##+js(agzos-teste)\nsite.test##+js(agzos-isolado)\n" +
-      "/substituto.js$script,redirect=noopjs\n",
+      "/substituto.js$script,redirect=noopjs\n" +
+      // EasyList Brasil: pega também a Player API da Globo (o player nunca abria).
+      "||glbimg.com^*/settings.min.js\n||glbimg.com^*/comScore*.js\n",
     "privacy.txt": "||rastreio.exemplo.test^\n||play.google.com/log^\n",
     "resources.json": JSON.stringify({
       scriptlets: [
@@ -309,6 +337,22 @@ describe("adblock.cjs (motor real)", () => {
         sourceUrl: page,
       }),
     ).toEqual({ cancel: true });
+    // Globoplay: a Player API passa; o resto do que a regra da Globo pega segue bloqueado.
+    const globoplay = "https://globoplay.globo.com/v/123/";
+    const fromGlobo = (url: string) => ({
+      url,
+      resourceType: "script",
+      pageUrl: globoplay,
+      sourceUrl: globoplay,
+    });
+    const glb = "https://s3.glbimg.com/v1/AUTH_e1b09a2d222b4900a437a46914be81e5";
+    expect(adblock.decide(fromGlobo(`${glb}/web/settings/stable/settings.min.js`))).toBeNull();
+    expect(adblock.decide(fromGlobo(`${glb}/static/vendor/libs/comScore-JS-6.3.1.min.js`))).toEqual(
+      { cancel: true },
+    );
+    expect(adblock.decide(fromGlobo("https://s.glbimg.com/x/settings.min.js"))).toEqual({
+      cancel: true,
+    });
     adblock.close();
   });
 
