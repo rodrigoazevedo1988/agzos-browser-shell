@@ -11,7 +11,9 @@ export type FeatureFlagName =
   | "kiosk"
   | "pwa_mac_apps"
   | "default_browser"
-  | "command_chains";
+  | "command_chains"
+  // 5.3: tiling de guias (até 9 panes).
+  | "tab_tiling";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

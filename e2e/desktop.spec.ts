@@ -2665,6 +2665,187 @@ test("2.0: tela dividida mostra duas páginas lado a lado; clicar num lado ativa
   }
 });
 
+type ViewBox = { url: string; bounds: { x: number; y: number; width: number; height: number } };
+
+/** Páginas à vista (largura > 0) entre as URLs dadas, na ordem das URLs. */
+async function shownViews(app: ElectronApplication, urls: string[]) {
+  const views = await nativeChildren(app);
+  return urls
+    .map((url) => views.find((view) => view.url === url && view.bounds.width > 0))
+    .filter((view): view is ViewBox => view !== undefined);
+}
+
+/** Retângulos sem sobreposição (tiling: cada pane tem a sua área). */
+function disjoint(views: ViewBox[]) {
+  return views.every((a, i) =>
+    views.every((b, j) => {
+      if (i >= j) return true;
+      const x = Math.min(a.bounds.x + a.bounds.width, b.bounds.x + b.bounds.width);
+      const y = Math.min(a.bounds.y + a.bounds.height, b.bounds.y + b.bounds.height);
+      return x <= Math.max(a.bounds.x, b.bounds.x) || y <= Math.max(a.bounds.y, b.bounds.y);
+    }),
+  );
+}
+
+async function tabMenuAction(app: ElectronApplication, action: string, tabId: number) {
+  await app.evaluate(
+    ({ BrowserWindow }, [name, id]) => {
+      BrowserWindow.getAllWindows()[0]!.webContents.send("agzos:tabmenu-action", {
+        action: name,
+        tabId: id,
+      });
+    },
+    [action, tabId] as const,
+  );
+}
+
+test("5.3: tiling com 3 panes: abrir, arrastar guia para a borda, fechar pane e mover o foco", async () => {
+  const { app, window } = await launch(tempProfile());
+  const [a, b, c] = ["tile-a", "tile-b", "tile-c"].map((name) => `${origin}/${name}`) as [
+    string,
+    string,
+    string,
+  ];
+  try {
+    await go(window, a);
+    await expect(tabs(window).first()).toContainText("Página TILE-A");
+    // Ctrl+Alt+Shift+S com o tiling à vista: a guia nova entra como mais um pane.
+    await window.keyboard.press(`${MOD}+Alt+Shift+s`);
+    await go(window, b);
+    await expect(tabs(window).last()).toContainText("Página TILE-B");
+    await window.keyboard.press(`${MOD}+Alt+Shift+s`);
+    await go(window, c);
+    await expect(tabs(window)).toHaveCount(3);
+    await expect(window.locator(".split-pane")).toHaveCount(3);
+    await expect
+      .poll(async () => {
+        const views = await shownViews(app, [a, b, c]);
+        return (
+          views.length === 3 && views.every((view) => view.bounds.width > 100) && disjoint(views)
+        );
+      })
+      .toBe(true);
+
+    // Fechar o pane do meio: a guia continua aberta, sobram 2 panes.
+    await window.getByRole("button", { name: "Fechar pane Página TILE-B" }).click();
+    await expect(window.locator(".split-pane")).toHaveCount(2);
+    await expect(tabs(window)).toHaveCount(3);
+    await expect.poll(async () => (await shownViews(app, [a, b, c])).length).toBe(2);
+
+    // Arrastar a guia B da barra para a borda de baixo do pane C, com prévia.
+    const source = tabs(window).filter({ hasText: "Página TILE-B" }).first();
+    const from = (await source.boundingBox())!;
+    const pane = window.locator(
+      `.split-pane[data-pane-id="${await tabIdOf(window, "Página TILE-C")}"]`,
+    );
+    const box = (await pane.boundingBox())!;
+    await window.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(from.x + from.width / 2, from.y + 120, { steps: 6 });
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height - 12, { steps: 10 });
+    await expect(pane.locator(".tile-drop-preview")).toHaveAttribute("data-edge", "bottom");
+    // Durante o arraste o main esconde as páginas (a prévia fica à vista).
+    await expect.poll(async () => (await shownViews(app, [a, b, c])).length).toBe(0);
+    await window.mouse.up();
+    await expect(window.locator(".split-pane")).toHaveCount(3);
+    await expect(window.locator(".tile-drop-preview")).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const views = await shownViews(app, [a, b, c]);
+        if (views.length !== 3 || !disjoint(views)) return false;
+        const [, vb, vc] = views as [ViewBox, ViewBox, ViewBox];
+        // B caiu embaixo de C: mesma coluna, mais abaixo.
+        return vb.bounds.x === vc.bounds.x && vb.bounds.y > vc.bounds.y;
+      })
+      .toBe(true);
+    const active = window.locator(".tabs .browser-tab.active");
+    await expect(active).toContainText("TILE-B");
+
+    // Foco entre panes pelo teclado: para cima (C), depois para a esquerda (A).
+    await window.keyboard.press(`${MOD}+Alt+Shift+ArrowUp`);
+    await expect(active).toContainText("TILE-C");
+    await window.keyboard.press(`${MOD}+Alt+Shift+ArrowLeft`);
+    await expect(active).toContainText("TILE-A");
+    // Clique (foco) na página de outro pane: ela vira a ativa (evento focused).
+    await app.evaluate(({ webContents }, target) => {
+      webContents
+        .getAllWebContents()
+        .find((contents) => contents.getURL() === target)!
+        .focus();
+    }, b);
+    await expect(active).toContainText("TILE-B");
+    // As 3 seguem à vista.
+    expect(await shownViews(app, [a, b, c])).toHaveLength(3);
+  } finally {
+    await app.close();
+  }
+});
+
+test("5.3: tiling em grade com 4 panes, divisória redimensiona e link abre em tile", async () => {
+  const { app, window } = await launch(tempProfile());
+  const urls = ["grade-1", "grade-2", "grade-3", "grade-4"].map((name) => `${origin}/${name}`);
+  try {
+    await go(window, urls[0]!);
+    for (const url of urls.slice(1)) {
+      await window.getByRole("button", { name: "Nova aba", exact: true }).click();
+      await go(window, url);
+    }
+    await expect(tabs(window)).toHaveCount(4);
+    const first = await tabIdOf(window, "Página GRADE-1");
+    await tabs(window).filter({ hasText: "Página GRADE-1" }).click();
+    await tabMenuAction(app, "tile.grid", first);
+    await expect(window.locator(".split-pane")).toHaveCount(4);
+    await expect(window.getByLabel("Tiling com 4 guias")).toBeVisible();
+    // 2×2: duas colunas e duas linhas, sem sobreposição.
+    await expect
+      .poll(async () => {
+        const views = await shownViews(app, urls);
+        if (views.length !== 4 || !disjoint(views)) return false;
+        const xs = new Set(views.map((view) => view.bounds.x));
+        const ys = new Set(views.map((view) => view.bounds.y));
+        return xs.size === 2 && ys.size === 2;
+      })
+      .toBe(true);
+
+    // Divisória entre as linhas: arrastar para baixo aumenta a linha de cima.
+    const before = (await shownViews(app, urls))[0]!.bounds.height;
+    const divider = window.locator('.split-divider[aria-orientation="horizontal"]');
+    await expect(divider).toHaveCount(1);
+    const handle = (await divider.boundingBox())!;
+    await window.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2 + 80, {
+      steps: 5,
+    });
+    await window.mouse.up();
+    await expect
+      .poll(async () => (await shownViews(app, urls))[0]!.bounds.height)
+      .toBeGreaterThan(before + 40);
+
+    // "Abrir link em tile" (o menu do link manda o pedido com tile: true).
+    const link = `${origin}/grade-link`;
+    await app.evaluate(
+      ({ BrowserWindow }, [url, from]) => {
+        BrowserWindow.getAllWindows()[0]!.webContents.send("agzos:open-request", {
+          url,
+          from,
+          tile: true,
+        });
+      },
+      [link, first] as const,
+    );
+    await expect(window.locator(".split-pane")).toHaveCount(5);
+    await expect.poll(async () => (await shownViews(app, [...urls, link])).length).toBe(5);
+
+    // Desfazer tile: só a guia ativa fica à vista.
+    await tabMenuAction(app, "tile.undo", first);
+    await expect(window.locator(".split-pane")).toHaveCount(0);
+    await expect.poll(async () => (await shownViews(app, [...urls, link])).length).toBe(1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("2.0: painel lateral abre ao lado da página, fica carregado e some ao fechar", async () => {
   const panelUrl = `${origin}/painel-lateral`;
   const { app, window } = await launch(tempProfile(), { AGZOS_SIDE_PANEL_URL: panelUrl });

@@ -5824,21 +5824,22 @@ button.download-name:hover {
   color: var(--primary);
 }
 
-/* Tela dividida (2.0): dois panes lado a lado e a divisória arrastável entre eles. */
+/*
+ * Tela dividida (2.0) / tiling (5.3): os panes ficam na posição que tiling.ts calcula
+ * (tileRects) e as divisórias arrastáveis ocupam o vão entre eles.
+ */
 .viewport.split {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 .split-view {
+  position: relative;
   flex: 1;
   min-height: 0;
-  display: flex;
-  gap: 0;
 }
 .split-pane {
-  position: relative;
-  flex-basis: 0;
+  position: absolute;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -5848,16 +5849,64 @@ button.download-name:hover {
 .split-pane.active {
   border-top-color: var(--primary);
 }
-.split-pane > * {
+.tile-pane-bar {
+  flex: 0 0 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  background: var(--secondary);
+}
+.split-pane.active .tile-pane-bar {
+  color: var(--foreground);
+}
+.tile-pane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile-pane-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: inherit;
+}
+.tile-pane-close:hover,
+.tile-pane-close:focus-visible {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.tile-pane-close svg {
+  width: 14px;
+  height: 14px;
+}
+.tile-pane-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tile-pane-body > * {
   flex: 1;
   min-height: 0;
 }
 .split-divider {
-  flex: 0 0 8px;
+  position: absolute;
   cursor: col-resize;
   background: var(--secondary);
-  position: relative;
   touch-action: none;
+}
+.split-divider.horizontal {
+  cursor: row-resize;
 }
 .split-divider::after {
   content: "";
@@ -5870,8 +5919,50 @@ button.download-name:hover {
   background: var(--border);
   transform: translate(-50%, -50%);
 }
-.split-divider:hover::after {
+.split-divider.horizontal::after {
+  width: 36px;
+  height: 3px;
+}
+.split-divider:hover::after,
+.split-divider:focus-visible::after {
   background: var(--primary);
+}
+.split-divider:focus-visible {
+  outline: none;
+}
+
+/* 5.3: prévia de onde a guia arrastada da barra vai cair (metade do pane ou ele todo). */
+.tile-drop-preview {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  border: 2px solid var(--primary);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  transition:
+    inset 120ms ease,
+    width 120ms ease,
+    height 120ms ease;
+}
+.tile-drop-preview.edge-center {
+  inset: 4px;
+}
+.tile-drop-preview.edge-left {
+  inset: 4px 50% 4px 4px;
+}
+.tile-drop-preview.edge-right {
+  inset: 4px 4px 4px 50%;
+}
+.tile-drop-preview.edge-top {
+  inset: 4px 4px 50% 4px;
+}
+.tile-drop-preview.edge-bottom {
+  inset: 50% 4px 4px 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile-drop-preview {
+    transition: none;
+  }
 }
 
 /* Painéis laterais (2.0), como no Opera: ícones à esquerda e o painel aberto ao lado. */

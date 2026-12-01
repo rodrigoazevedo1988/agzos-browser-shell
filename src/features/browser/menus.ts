@@ -12,7 +12,7 @@ type MenuLayout = (CommandId[] | "separator")[];
 export const TAB_MENU: MenuLayout = [
   ["window.new", "tab.new-right", "tab.reopen-closed", "tab.duplicate", "tab.move-to-window"],
   "separator",
-  ["group.new", "group.leave", "split.with-tab", "split.swap", "split.close"],
+  ["group.new", "group.leave", "split.with-tab", "split.swap", "tile.close-pane", "split.close"],
   "separator",
   ["tab.toggle-pin", "tab.toggle-mute", "tab.hibernate"],
   "separator",

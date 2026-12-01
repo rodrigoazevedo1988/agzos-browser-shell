@@ -208,6 +208,8 @@ const PRIVATE_PARTITION = "agzos-anonima";
 const SESSION_PARTITION_PREFIX = "persist:agzos-session-";
 const sessionTabSessions = new Set();
 const HIDDEN_RECT = { x: 0, y: 0, width: 0, height: 0 };
+// 5.3: panes no tiling de guias (o mesmo TILE_LIMIT de src/features/browser/tiling.ts).
+const TILE_LIMIT = 9;
 
 // Exceção não tratada no main vira log: o diálogo padrão do Electron é modal e, na
 // saída do app, seguraria o processo aberto.
@@ -839,7 +841,10 @@ function fullRect(ctx) {
   return { x: 0, y: 0, width, height };
 }
 
-/** Guias à vista na janela: a ativa, ou as duas da tela dividida (2.0). */
+/**
+ * Guias à vista na janela: a ativa, ou as de todos os panes da tela dividida (2.0) /
+ * tiling (5.3). A hibernação e o GX Control contam essas como visíveis.
+ */
 function paneIds(ctx) {
   if (ctx.split && ctx.split.includes(ctx.activeTabId)) return ctx.split;
   return ctx.activeTabId === null ? [] : [ctx.activeTabId];
@@ -856,6 +861,8 @@ function isShown(ctx, id) {
   return (
     paneIds(ctx).includes(id) &&
     !ctx.panelOpen &&
+    // 5.3: guia sendo arrastada para o tiling; a casca mostra onde ela vai cair.
+    !ctx.tileDragging &&
     !(ctx.sidePanelExpanded && ctx.sidePanel) &&
     !ctx.covered.has(id) &&
     !ctx.crashed.has(id) &&
@@ -890,7 +897,12 @@ function applyLayout(ctx) {
     if (videoWindow?.view === entry.view) continue;
     let rect = isShown(ctx, id) ? rectOf(ctx, id) : null;
     // 4.8: modo dispositivo do DevTools encaixado (fora da tela dividida).
-    if (rect && id === ctx.activeTabId && !ctx.split && !entry.view.webContents.isDestroyed()) {
+    if (
+      rect &&
+      id === ctx.activeTabId &&
+      paneIds(ctx).length <= 1 &&
+      !entry.view.webContents.isDestroyed()
+    ) {
       rect = devtoolsDocks.pageRect(entry.view.webContents, ctx.devtoolsRect, rect) ?? rect;
     }
     entry.view.setBounds(rect ?? HIDDEN_RECT);
@@ -945,7 +957,7 @@ function layoutDevtools(ctx) {
     visible,
     rect: ctx.devtoolsRect ?? null,
     // Modo dispositivo: o frontend cobre também a área da página (fora da tela dividida).
-    pageRect: visible && !ctx.split ? ctx.lastRect : null,
+    pageRect: visible && paneIds(ctx).length <= 1 ? ctx.lastRect : null,
   });
 }
 
@@ -999,6 +1011,13 @@ function openInNewTab(contents, url) {
     "agzos:open-request",
     Number.isSafeInteger(from) ? { url, from } : { url },
   );
+}
+
+/** 5.3: "Abrir link em tile": a casca põe a guia nova como pane ao lado da de origem. */
+function openInTile(contents, url) {
+  const where = tabOfContents.get(contents.id);
+  if (!where || !isWebUrl(url)) return;
+  send(where.ctx, "agzos:open-request", { url, from: where.id, tile: true });
 }
 
 /** Download que abre o diálogo nativo "Salvar como" (Ctrl+S e menus "Salvar … como"). */
@@ -1165,6 +1184,16 @@ function buildPageContextMenu(contents, params) {
     template.push(
       { type: "separator" },
       { label: "Abrir link em nova guia", click: () => openInNewTab(contents, params.linkURL) },
+      // 5.3: a guia nova entra como pane ao lado desta (tiling).
+      ...(featureFlags().tab_tiling && tabOfContents.has(contents.id)
+        ? [
+            {
+              label: "Abrir link em tile",
+              enabled: isWebUrl(params.linkURL),
+              click: () => openInTile(contents, params.linkURL),
+            },
+          ]
+        : []),
       {
         label: "Abrir link em nova janela",
         enabled: isWebUrl(params.linkURL),
@@ -1461,6 +1490,8 @@ function buildTabContextMenu(ctx, context) {
   items.push({ type: "separator" });
   if (context.inSplit) {
     items.push(action("split.swap", "Trocar os lados da tela dividida"));
+    // 5.3: tira só este pane do tiling (a guia continua aberta).
+    if (featureFlags().tab_tiling) items.push(action("tile.close-pane", "Fechar pane"));
     items.push(action("split.close", "Desfazer tela dividida"));
   } else if (!active) {
     items.push(action("split.with-tab", "Abrir em tela dividida com a guia atual"));
@@ -2003,6 +2034,11 @@ const FORWARDED_SHORTCUTS = new Set([
   "mod+alt+shift+s",
   "mod+alt+arrowup",
   "mod+alt+arrowdown",
+  // 5.3: foco entre os panes do tiling.
+  "mod+alt+shift+arrowleft",
+  "mod+alt+shift+arrowright",
+  "mod+alt+shift+arrowup",
+  "mod+alt+shift+arrowdown",
   "alt+arrowleft",
   "alt+arrowright",
   "mod+=",
@@ -2970,9 +3006,12 @@ function createWindow({
     views: new Map(),
     activeTabId: null,
     lastRect: null,
-    // Tela dividida (2.0): as duas guias e a área de cada pane.
+    // Tela dividida (2.0) / tiling (5.3): as guias dos panes e a área de cada pane.
     split: null,
     paneRects: new Map(),
+    // 5.3: guia sendo arrastada para o tiling (as páginas saem de cena até soltar).
+    tileDragging: false,
+    tileDragTimer: null,
     // Painéis laterais (2.0): app → { view }, o aberto e a área dele.
     sidePanels: new Map(),
     sidePanel: null,
@@ -6024,19 +6063,42 @@ function registerIpc() {
     if (ctx) unloadSidePanel(ctx, app);
   });
 
-  // Tela dividida (2.0): as duas guias à vista, ou null.
+  // Tela dividida (2.0) / tiling (5.3): as guias dos panes à vista (2 a 9), ou null.
+  // Com a flag tab_tiling desligada, só a tela dividida de 2.
   ipcMain.handle("tab:split", (event, ids) => {
     const ctx = ctxOfEvent(event);
     if (!ctx) return;
+    const limit = featureFlags().tab_tiling ? TILE_LIMIT : 2;
     const valid =
       Array.isArray(ids) &&
-      ids.length === 2 &&
+      ids.length >= 2 &&
+      ids.length <= limit &&
       ids.every(Number.isSafeInteger) &&
-      ids[0] !== ids[1];
-    ctx.split = valid ? [ids[0], ids[1]] : null;
+      new Set(ids).size === ids.length;
+    ctx.split = valid ? [...ids] : null;
     for (const key of [...ctx.paneRects.keys()]) {
       if (!ctx.split?.includes(key)) ctx.paneRects.delete(key);
     }
+    applyLayout(ctx);
+  });
+
+  // 5.3: guia arrastada da barra para o tiling. As páginas saem de cena enquanto dura (a
+  // casca desenha a prévia de onde a guia cai e recebe o ponteiro por cima delas). Se a
+  // casca não avisar o fim (recarregou, travou), em 20 s as páginas voltam sozinhas.
+  ipcMain.handle("tab:tile-drag", (event, active) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || (!featureFlags().tab_tiling && active)) return;
+    const on = active === true;
+    if (ctx.tileDragTimer) clearTimeout(ctx.tileDragTimer);
+    ctx.tileDragTimer = on
+      ? setTimeout(() => {
+          ctx.tileDragTimer = null;
+          ctx.tileDragging = false;
+          if (!ctx.window.isDestroyed()) applyLayout(ctx);
+        }, 20_000)
+      : null;
+    if (ctx.tileDragging === on) return;
+    ctx.tileDragging = on;
     applyLayout(ctx);
   });
 

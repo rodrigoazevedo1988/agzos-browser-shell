@@ -23,6 +23,8 @@ const FLAG_DEFAULTS = Object.freeze({
   default_browser: true,
   // 5.3.0: cadeias de comandos (macros) por atalho, gesto, barra e busca de comandos.
   command_chains: true,
+  // 5.3: tiling de guias (até 9 panes em árvore). Desligado, volta a tela dividida de 2.
+  tab_tiling: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

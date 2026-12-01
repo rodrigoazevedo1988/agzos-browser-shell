@@ -24,7 +24,24 @@ import {
   NOTES_LIMIT,
   NOTE_TEXT_LIMIT,
 } from "../types";
-import { entryOf, orderTabs, workspaceOf, workspaceTabs } from "./selectors";
+import {
+  TILE_LIMIT,
+  insertTile,
+  isLeaf,
+  mirrorTile,
+  neighborTile,
+  pairTile,
+  presetTile,
+  removeTile,
+  resizeTile,
+  tileCount,
+  tileIds,
+  type TileDirection,
+  type TileEdge,
+  type TileNode,
+  type TilePreset,
+} from "../tiling";
+import { entryOf, orderTabs, splitShown, workspaceOf, workspaceTabs } from "./selectors";
 import {
   CLOSED_TABS_LIMIT,
   DEFAULT_WORKSPACE_ID,
@@ -71,7 +88,8 @@ export type BrowserAction =
   | { type: "tab/detach"; id: number }
   | { type: "tab/new"; private?: boolean; rightOf?: number; session?: TabSession }
   /** `from`: guia de onde o link saiu (4.5: a nova fica na mesma sessão). */
-  | { type: "tab/open-page"; entry: Entry; from?: number | undefined }
+  /** `tile` (5.3): "Abrir link em tile", a guia nova entra como pane ao lado de `from`. */
+  | { type: "tab/open-page"; entry: Entry; from?: number | undefined; tile?: boolean }
   | { type: "tab/activate"; id: number }
   /** Próxima (1) ou anterior (-1) na ordem exibida, dando a volta. */
   | { type: "tab/activate-relative"; delta: 1 | -1 }
@@ -182,13 +200,25 @@ export type BrowserAction =
   /** Apaga o workspace e fecha as guias dele (o padrão não pode ser apagado). */
   | { type: "workspace/remove"; id: number }
   | { type: "tab/move-to-workspace"; id: number; workspaceId: number }
-  // --- Tela dividida (2.0) ---
-  /** Divide a tela: `id` ao lado da guia ativa (sem `id`: uma guia nova). */
-  | { type: "split/open"; id?: number }
+  // --- Tela dividida (2.0) e tiling (5.3) ---
+  /**
+   * Divide a tela: `id` ao lado da guia ativa (sem `id`: uma guia nova). Com `add` e o
+   * tiling à vista, entra como mais um pane; sem `add`, vira um par novo (2.0).
+   */
+  | { type: "split/open"; id?: number; add?: boolean }
   | { type: "split/close" }
-  | { type: "split/ratio"; ratio: number }
-  /** Troca os lados da tela dividida. */
+  /** Troca os lados (inverte os filhos da raiz). */
   | { type: "split/swap" }
+  /** Guia arrastada para a borda ou o centro do pane de `target`. */
+  | { type: "tile/insert"; id: number; target: number; edge: TileEdge }
+  /** Tile vertical, horizontal ou em grade (os panes atuais, ou a ativa e as seguintes). */
+  | { type: "tile/preset"; preset: TilePreset }
+  /** Fecha o pane (a guia continua aberta); sem `id`, o da guia ativa. */
+  | { type: "tile/remove"; id?: number }
+  /** Divisória `index` da divisão em `path` arrastada para `position` (0–1). */
+  | { type: "tile/resize"; path: number[]; index: number; position: number }
+  /** Foco para o pane vizinho na direção. */
+  | { type: "tile/focus"; direction: TileDirection }
   // --- Notas (4.5) ---
   /** Grava (ou apaga, com texto vazio) a nota da página `key`. */
   | { type: "notes/set"; key: string; url: string; title: string; text: string; now: number }
@@ -225,7 +255,10 @@ function withoutGroup(tab: Tab): Tab {
   return rest;
 }
 
-/** Grupos sem guias somem; a tela dividida some se uma das guias sumiu ou mudou de lugar. */
+/**
+ * Grupos sem guias somem. No tiling, sai o pane da guia que fechou ou foi para outro
+ * workspace (fica o workspace da maioria); com menos de duas guias, o tiling some.
+ */
 function pruneOrphans(state: BrowserState): BrowserState {
   const used = new Set(state.tabs.map((tab) => tab.groupId).filter((id) => id !== undefined));
   const groups = state.groups.some((group) => !used.has(group.id))
@@ -233,10 +266,39 @@ function pruneOrphans(state: BrowserState): BrowserState {
     : state.groups;
   let split = state.split;
   if (split) {
-    const [a, b] = split.ids.map((id) => state.tabs.find((tab) => tab.id === id));
-    if (!a || !b || workspaceOf(a) !== workspaceOf(b)) split = null;
+    const ids = tileIds(split.root);
+    const present = ids
+      .map((id) => state.tabs.find((tab) => tab.id === id))
+      .filter((tab): tab is Tab => tab !== undefined);
+    const votes = new Map<number, number>();
+    for (const tab of present) {
+      votes.set(workspaceOf(tab), (votes.get(workspaceOf(tab)) ?? 0) + 1);
+    }
+    let workspace = present[0] ? workspaceOf(present[0]) : null;
+    for (const [id, count] of votes) {
+      if (workspace === null || count > (votes.get(workspace) ?? 0)) workspace = id;
+    }
+    const keep = new Set(
+      present.filter((tab) => workspaceOf(tab) === workspace).map((tab) => tab.id),
+    );
+    let root: TileNode | null = split.root;
+    for (const id of ids) if (!keep.has(id) && root) root = removeTile(root, id);
+    if (root !== split.root) split = root && !isLeaf(root) ? { root } : null;
   }
   return groups === state.groups && split === state.split ? state : { ...state, groups, split };
+}
+
+/** Panes à vista voltam a ter página (o main recria as guias hibernadas). */
+function wakeTiles(state: BrowserState): BrowserState {
+  if (!state.split) return state;
+  const ids = new Set(tileIds(state.split.root));
+  if (!ids.has(state.activeId) || !state.hibernated.some((id) => ids.has(id))) return state;
+  return { ...state, hibernated: state.hibernated.filter((id) => !ids.has(id)) };
+}
+
+/** Novo layout do tiling (null ou uma guia só desfazem). */
+function withTile(state: BrowserState, root: TileNode | null): BrowserState {
+  return { ...state, split: root && !isLeaf(root) ? { root } : null };
 }
 
 function nextGroupColor(groups: TabGroup[]): TabGroupColor {
@@ -585,6 +647,26 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         { id: state.nextId, history: [action.entry], index: 0, ...sameJar(source) },
         state.activeWorkspaceId,
       );
+      // 5.3: "Abrir link em tile": ao lado do pane de onde veio o link.
+      if (action.tile && source && workspaceOf(source) === state.activeWorkspaceId) {
+        const shown = splitShown(state);
+        const root =
+          shown && tileIds(shown.root).includes(source.id)
+            ? tileCount(shown.root) < TILE_LIMIT
+              ? insertTile(shown.root, source.id, tab.id, "right")
+              : null
+            : source.id === state.activeId
+              ? pairTile(source.id, tab.id)
+              : null;
+        if (root) {
+          const next = {
+            ...state,
+            tabs: insertAfter(state.tabs, source.id, tab),
+            nextId: state.nextId + 1,
+          };
+          return wakeTiles(activate(withTile(next, root), tab));
+        }
+      }
       return activate({ ...state, tabs: [...state.tabs, tab], nextId: state.nextId + 1 }, tab);
     }
 
@@ -1255,14 +1337,17 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
       return next;
     }
 
-    // --- Tela dividida ---
+    // --- Tela dividida (2.0) e tiling (5.3) ---
 
     case "split/open": {
       const active = state.tabs.find((tab) => tab.id === state.activeId);
       if (!active) return state;
+      const shown = action.add ? splitShown(state) : null;
+      if (shown && tileCount(shown.root) >= TILE_LIMIT) return state;
       if (action.id !== undefined) {
         const other = state.tabs.find((tab) => tab.id === action.id);
         if (!other || other.id === active.id) return state;
+        if (shown && tileIds(shown.root).includes(other.id)) return state;
         // A outra guia vem para o workspace da ativa e fica ao lado dela.
         const moved = inWorkspace(other, workspaceOf(active));
         const tabs = insertAfter(
@@ -1270,40 +1355,105 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
           active.id,
           moved,
         );
-        return pruneOrphans({
-          ...state,
-          tabs,
-          split: { ids: [active.id, other.id], ratio: 0.5 },
-        });
+        const root = shown
+          ? insertTile(shown.root, active.id, other.id, "right")
+          : pairTile(active.id, other.id);
+        return wakeTiles(pruneOrphans(withTile({ ...state, tabs }, root)));
       }
       const tab = inWorkspace(homeTab(state.nextId), workspaceOf(active));
-      const next = {
-        ...state,
-        tabs: insertAfter(state.tabs, active.id, tab),
-        nextId: state.nextId + 1,
-        split: { ids: [active.id, tab.id] as [number, number], ratio: 0.5 },
-      };
-      return activate(next, tab);
+      const root = shown
+        ? insertTile(shown.root, active.id, tab.id, "right")
+        : pairTile(active.id, tab.id);
+      const next = withTile(
+        { ...state, tabs: insertAfter(state.tabs, active.id, tab), nextId: state.nextId + 1 },
+        root,
+      );
+      return wakeTiles(activate(next, tab));
     }
 
     case "split/close":
       return state.split ? { ...state, split: null } : state;
 
-    case "split/ratio": {
-      if (!state.split) return state;
-      const ratio = Math.min(0.8, Math.max(0.2, action.ratio));
-      return ratio === state.split.ratio ? state : { ...state, split: { ...state.split, ratio } };
-    }
-
     case "split/swap":
       if (!state.split) return state;
-      return {
-        ...state,
-        split: {
-          ids: [state.split.ids[1], state.split.ids[0]],
-          ratio: 1 - state.split.ratio,
-        },
-      };
+      return withTile(state, mirrorTile(state.split.root));
+
+    case "tile/insert": {
+      const dragged = state.tabs.find((tab) => tab.id === action.id);
+      const target = state.tabs.find((tab) => tab.id === action.target);
+      if (!dragged || !target || dragged.id === target.id) return state;
+      const shown = splitShown(state);
+      let root: TileNode;
+      if (shown && tileIds(shown.root).includes(target.id)) {
+        root = insertTile(shown.root, target.id, dragged.id, action.edge);
+        if (root === shown.root) return state;
+      } else if (target.id === state.activeId && action.edge !== "center") {
+        root = insertTile({ tab: target.id }, target.id, dragged.id, action.edge);
+      } else return state;
+      if (isLeaf(root)) return state;
+      // A guia arrastada vem para o workspace do pane (o tiling só vê um workspace).
+      const moved = inWorkspace(dragged, workspaceOf(target));
+      const tabs = state.tabs.map((tab) => (tab.id === dragged.id ? moved : tab));
+      const next = pruneOrphans(withTile({ ...state, tabs }, root));
+      return wakeTiles(activate(next, moved));
+    }
+
+    case "tile/preset": {
+      const active = state.tabs.find((tab) => tab.id === state.activeId);
+      if (!active) return state;
+      const shown = splitShown(state);
+      let ids: number[];
+      if (shown) ids = tileIds(shown.root);
+      else {
+        // Sem tiling: a ativa e as seguintes do workspace (2 lado a lado, 4 na grade).
+        const display = workspaceTabs(state);
+        const at = Math.max(
+          0,
+          display.findIndex((tab) => tab.id === active.id),
+        );
+        const ordered = [...display.slice(at), ...display.slice(0, at)];
+        ids = ordered.slice(0, action.preset === "grid" ? 4 : 2).map((tab) => tab.id);
+      }
+      if (ids.length < 2) {
+        const tab = inWorkspace(homeTab(state.nextId), workspaceOf(active));
+        const next = {
+          ...state,
+          tabs: insertAfter(state.tabs, active.id, tab),
+          nextId: state.nextId + 1,
+        };
+        return wakeTiles(withTile(next, presetTile([active.id, tab.id], action.preset)));
+      }
+      return wakeTiles(withTile(state, presetTile(ids, action.preset)));
+    }
+
+    case "tile/remove": {
+      const shown = splitShown(state);
+      const id = action.id ?? state.activeId;
+      if (!shown) return state;
+      const ids = tileIds(shown.root);
+      const at = ids.indexOf(id);
+      if (at < 0) return state;
+      const next = withTile(state, removeTile(shown.root, id));
+      if (id !== state.activeId) return next;
+      // O pane ativo fechou: o foco vai para o vizinho na ordem de leitura.
+      const rest = ids.filter((item) => item !== id);
+      const neighbor = state.tabs.find((tab) => tab.id === (rest[at] ?? rest[at - 1]));
+      return neighbor ? activate(next, neighbor) : next;
+    }
+
+    case "tile/resize": {
+      if (!state.split) return state;
+      const root = resizeTile(state.split.root, action.path, action.index, action.position);
+      return root === state.split.root ? state : { ...state, split: { root } };
+    }
+
+    case "tile/focus": {
+      const shown = splitShown(state);
+      if (!shown) return state;
+      const id = neighborTile(shown.root, state.activeId, action.direction);
+      const tab = state.tabs.find((item) => item.id === id);
+      return tab ? activate(state, tab) : state;
+    }
   }
 }
 

@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   activateTab: (id) => ipcRenderer.invoke("tab:activate", { id }),
   setBounds: (rect, id) => ipcRenderer.invoke("tab:bounds", rect, id),
   setSplit: (ids) => ipcRenderer.invoke("tab:split", ids),
+  // 5.3: guia arrastada para o tiling (o main esconde as páginas enquanto dura).
+  setTileDrag: (active) => ipcRenderer.invoke("tab:tile-drag", active === true),
   sidePanelShow: (app, url) => ipcRenderer.invoke("sidepanel:show", { app, url }),
   sidePanelHide: () => ipcRenderer.invoke("sidepanel:hide"),
   sidePanelBounds: (rect) => ipcRenderer.invoke("sidepanel:bounds", rect),

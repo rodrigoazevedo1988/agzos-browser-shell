@@ -49,6 +49,13 @@ import {
   type TabGroup,
   type Workspace,
 } from "../types";
+import {
+  parseTileLayout,
+  removeTile,
+  serializeTileLayout,
+  tileIds,
+  type TileNode,
+} from "../tiling";
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -237,12 +244,19 @@ export function parseWorkspaces(value: unknown): Workspace[] {
   return workspaces;
 }
 
+/**
+ * Tela dividida / tiling da sessão. Lê a árvore do 5.3 e migra o par do 2.0
+ * (`{ ids: [a, b], ratio }`) para uma divisão lado a lado.
+ */
 export function parseSplit(value: unknown): SplitView | null {
-  if (!isObject(value) || !Array.isArray(value["ids"]) || value["ids"].length !== 2) return null;
-  const [a, b] = value["ids"];
-  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a === b) return null;
-  const ratio = typeof value["ratio"] === "number" ? value["ratio"] : 0.5;
-  return { ids: [a as number, b as number], ratio: Math.min(0.8, Math.max(0.2, ratio)) };
+  return parseTileLayout(value);
+}
+
+/** Layout só com as guias gravadas; com menos de duas, nada. */
+function savedTile(split: SplitView, saved: Set<number>): SplitView | null {
+  let root: TileNode | null = split.root;
+  for (const id of tileIds(split.root)) if (!saved.has(id) && root) root = removeTile(root, id);
+  return root ? serializeTileLayout({ root }) : null;
 }
 
 export function parseLinks(value: unknown): QuickLink[] | null {
@@ -521,10 +535,8 @@ export function snapshotOf(state: PersistedSlice): Snapshot {
       activeId: tabs.some((tab) => tab.id === state.activeId) ? state.activeId : null,
       groups: state.groups ?? [],
       workspaces: state.workspaces ?? [],
-      split:
-        state.split && state.split.ids.every((id) => tabs.some((tab) => tab.id === id))
-          ? state.split
-          : null,
+      // 5.3: panes de guias que não são gravadas (anônimas) saem do layout salvo.
+      split: state.split ? savedTile(state.split, new Set(tabs.map((tab) => tab.id))) : null,
     },
     links: state.links,
     dial: state.dial ?? null,

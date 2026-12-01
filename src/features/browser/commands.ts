@@ -2,7 +2,7 @@ import type { Dispatch } from "react";
 
 import type { DesktopBridge } from "./desktop";
 import type { BrowserAction } from "./store/reducer";
-import { activeTabOf, entryOf, splitShown } from "./store/selectors";
+import { activeTabOf, entryOf, splitShown, splitShownIds } from "./store/selectors";
 import {
   BOOKMARKS_URL,
   DIAL_URL,
@@ -110,6 +110,15 @@ export type CommandId =
   | "split.with-tab"
   | "split.close"
   | "split.swap"
+  | "tile.vertical"
+  | "tile.horizontal"
+  | "tile.grid"
+  | "tile.undo"
+  | "tile.close-pane"
+  | "tile.focus-left"
+  | "tile.focus-right"
+  | "tile.focus-up"
+  | "tile.focus-down"
   | "workspaces.open"
   | "workspace.new"
   | "workspace.next"
@@ -215,6 +224,8 @@ export type CommandContext = {
     openKey: (section: "logins" | "card" | "address" | "document") => void;
     /** 5.3.0: Configurações › Preenchimento automático. */
     openAutofillSettings: () => void;
+    /** 5.3: flag tab_tiling (sem ela, a tela dividida volta a ter só 2 panes). */
+    tilingEnabled?: () => boolean;
   };
 };
 
@@ -248,6 +259,8 @@ export function reopenClosed(
   }
   ctx.dispatch({ type: "tab/reopen-closed", index: at });
 }
+/** 5.3: tiling com mais de 2 panes (flag tab_tiling; na web, sempre). */
+const tilingOn = (ctx: CommandContext) => ctx.ui.tilingEnabled?.() ?? true;
 
 const tabById = (ctx: CommandContext, tabId: number) =>
   ctx.state.tabs.find((tab) => tab.id === tabId);
@@ -694,19 +707,67 @@ export const commands: Command[] = [
     visible: (ctx, tabId) => tabById(ctx, tabId)?.groupId !== undefined,
     run: ({ dispatch }, tabId) => dispatch({ type: "group/leave", id: tabId }),
   },
-  // --- Tela dividida (2.0) ---
+  // --- Tela dividida (2.0) e tiling (5.3) ---
   {
     id: "split.new",
     label: "Dividir tela (nova guia ao lado)",
     shortcuts: [{ key: "s", shift: true, alt: true }],
-    run: ({ dispatch }) => dispatch({ type: "split/open" }),
+    // Com tiling, a guia nova vira mais um pane; sem, um par novo (2.0).
+    run: (ctx) => ctx.dispatch({ type: "split/open", add: tilingOn(ctx) }),
   },
   {
     id: "split.with-tab",
     label: "Abrir em tela dividida com a guia atual",
     visible: ({ state }, tabId) => tabId !== state.activeId,
-    run: ({ dispatch }, tabId) => dispatch({ type: "split/open", id: tabId }),
+    run: (ctx, tabId) => ctx.dispatch({ type: "split/open", id: tabId, add: tilingOn(ctx) }),
   },
+  ...(
+    [
+      ["tile.vertical", "Tile vertical (lado a lado)", "vertical"],
+      ["tile.horizontal", "Tile horizontal (empilhadas)", "horizontal"],
+      ["tile.grid", "Tile em grade", "grid"],
+    ] as const
+  ).map(([id, label, preset]): Command => ({
+    id,
+    label,
+    visible: tilingOn,
+    enabled: tilingOn,
+    run: ({ dispatch }) => dispatch({ type: "tile/preset", preset }),
+  })),
+  {
+    id: "tile.undo",
+    label: "Desfazer tile",
+    visible: (ctx) => tilingOn(ctx) && splitShown(ctx.state) !== null,
+    enabled: ({ state }) => splitShown(state) !== null,
+    run: ({ dispatch }) => dispatch({ type: "split/close" }),
+  },
+  {
+    id: "tile.close-pane",
+    label: "Fechar pane",
+    visible: (ctx, tabId) => tilingOn(ctx) && splitShownIds(ctx.state).includes(tabId),
+    enabled: ({ state }) => splitShown(state) !== null,
+    // Pelo menu da guia: o pane dela; pela paleta/atalho: o pane ativo.
+    run: ({ state, dispatch }, tabId) =>
+      dispatch({
+        type: "tile/remove",
+        id: splitShownIds(state).includes(tabId) ? tabId : state.activeId,
+      }),
+  },
+  ...(
+    [
+      ["tile.focus-left", "Foco no pane à esquerda", "arrowleft", "left"],
+      ["tile.focus-right", "Foco no pane à direita", "arrowright", "right"],
+      ["tile.focus-up", "Foco no pane acima", "arrowup", "up"],
+      ["tile.focus-down", "Foco no pane abaixo", "arrowdown", "down"],
+    ] as const
+  ).map(([id, label, key, direction]): Command => ({
+    id,
+    label,
+    shortcuts: [{ key, shift: true, alt: true }],
+    visible: (ctx) => tilingOn(ctx) && splitShown(ctx.state) !== null,
+    enabled: ({ state }) => splitShown(state) !== null,
+    run: ({ dispatch }) => dispatch({ type: "tile/focus", direction }),
+  })),
   {
     id: "split.swap",
     label: "Trocar os lados da tela dividida",

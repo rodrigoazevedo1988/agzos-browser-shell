@@ -2,7 +2,7 @@ import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
 
 import type { DesktopBridge, DesktopPermissionRequest } from "./desktop";
 import type { BrowserAction } from "./store/reducer";
-import { hostOf, splitShown } from "./store/selectors";
+import { hostOf, splitShownIds } from "./store/selectors";
 import type { BrowserState } from "./store/state";
 import {
   editorTitleOf,
@@ -162,7 +162,7 @@ export function useDesktopSync({
             return;
         }
       }),
-      desktop.onOpenRequest(({ url, from }) =>
+      desktop.onOpenRequest(({ url, from, tile }) =>
         // 5.1: arquivo de vídeo/áudio abre nas páginas da biblioteca (casca), não numa guia.
         // 5.0.3: texto aberto de fora vai para o editor (uma guia por arquivo).
         isEditorUrl(url)
@@ -189,6 +189,7 @@ export function useDesktopSync({
                   ? { title: "Agzos Imagem", url, kind: "internal" }
                   : { title: hostOf(url) ?? url, url, kind: "page" },
                 from,
+                ...(tile ? { tile: true } : {}),
               }),
       ),
       desktop.onFullscreen(({ active }) => dispatch({ type: "fullscreen/set", active })),
@@ -250,13 +251,11 @@ export function useDesktopSync({
     if (desktop) void desktop.activateTab(state.activeId);
   }, [desktop, state.activeId]);
 
-  // Tela dividida à vista (2.0): o main mostra as duas guias.
-  const split = splitShown(state);
-  const splitKey = split ? split.ids.join(",") : "";
+  // Tela dividida / tiling à vista (2.0, 5.3): o main mostra as guias de todos os panes.
+  const splitKey = splitShownIds(state).join(",");
   useEffect(() => {
     if (!desktop) return;
-    const ids = splitKey ? (splitKey.split(",").map(Number) as [number, number]) : null;
-    void desktop.setSplit(ids);
+    void desktop.setSplit(splitKey ? splitKey.split(",").map(Number) : null);
   }, [desktop, splitKey]);
 
   useEffect(() => {

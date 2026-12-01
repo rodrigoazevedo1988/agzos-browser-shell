@@ -206,6 +206,7 @@ describe("4.8 Fase 0: flags por bloco", () => {
       cast: true,
       default_browser: true,
       command_chains: true,
+      tab_tiling: true,
     });
   });
 
