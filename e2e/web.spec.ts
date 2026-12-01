@@ -966,3 +966,77 @@ test("4.0: terminal fica fora da web (sem node-pty) e sem entrada no menu", asyn
   await expect(page.getByRole("menuitem", { name: /Agzos AI/ })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /^Terminal/ })).toHaveCount(0);
 });
+
+test("5.3.0: ⋯ › Histórico e Senhas abrem submenus ao pausar o mouse e pelo teclado", async ({
+  page,
+}) => {
+  await go(page, "github.com");
+  await page.keyboard.press("Control+t");
+  await go(page, "linear.app/team");
+  await page.keyboard.press("Control+t");
+  await go(page, "figma.com");
+  await page.keyboard.press("Control+w");
+  await page.keyboard.press("Control+w");
+  await expect(tabs(page)).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Menu do Agzos" }).click();
+  const menu = page.getByRole("menu", { name: "Menu do Agzos" });
+  // Pausar o mouse em "Histórico" abre o submenu; o menu pai segue aberto.
+  await menu.getByRole("menuitem", { name: "Histórico" }).hover();
+  const history = page.getByRole("menu", { name: "Histórico", exact: true });
+  await expect(history).toBeVisible();
+  await expect(menu).toBeVisible();
+  await expect(history.getByRole("menuitem", { name: /Abrir página de histórico/ })).toBeVisible();
+  const closed = history.getByRole("group", { name: "Guias fechadas recentemente" });
+  // Cada guia com o próprio título (nada de "1 guia" repetido), a mais nova primeiro.
+  await expect(closed.getByRole("menuitem")).toHaveCount(2);
+  // Fechou figma.com e depois linear.app: a mais nova (linear.app) vem primeiro.
+  await expect(closed.getByRole("menuitem").first()).toContainText("linear.app");
+  await expect(closed.getByRole("menuitem").nth(1)).toContainText("figma.com");
+  await expect(closed.getByText("1 guia")).toHaveCount(0);
+  await expect(
+    history.getByRole("group", { name: "Hoje" }).getByRole("menuitem", { name: /github\.com/ }),
+  ).toBeVisible();
+  // Reabrir a guia escolhida (não só a última).
+  await closed.getByRole("menuitem").nth(1).click();
+  await expect(menu).toHaveCount(0);
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(omnibox(page)).toHaveValue(/figma\.com/);
+
+  // Teclado: → abre o submenu de Senhas, ← volta, Esc no submenu não fecha o menu.
+  await page.getByRole("button", { name: "Menu do Agzos" }).click();
+  const parent = menu.getByRole("menuitem", { name: "Senhas e preenchimento automático" });
+  await parent.focus();
+  await page.keyboard.press("ArrowRight");
+  const keyMenu = page.getByRole("menu", { name: "Senhas e preenchimento automático" });
+  await expect(keyMenu.getByRole("menuitem", { name: "Agzos Key" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(keyMenu).toHaveCount(0);
+  await expect(parent).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await expect(keyMenu).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(keyMenu.getByRole("menuitem", { name: "Métodos de pagamento" })).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  // Agzos Key em Métodos de pagamento: cartão salvo mascarado, sem campo de CVV.
+  const panel = page.locator(".key-panel");
+  await expect(panel.getByRole("tab", { name: "Cartões" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await panel.getByRole("button", { name: "Novo cartão" }).click();
+  await expect(panel.getByLabel(/CVV|Código de segurança/)).toHaveCount(0);
+  await panel.getByLabel("Nome no cartão").fill("Maria Silva");
+  await panel.getByLabel("Número do cartão").fill("4111 1111 1111 1111");
+  await panel.getByLabel("Validade (MM/AA)").fill("1/29");
+  await panel.getByRole("button", { name: "Salvar" }).click();
+  await expect(panel.getByText("•••• 1111 · 01/29 · Maria Silva")).toBeVisible();
+  await expect(panel.getByText("4111111111111111")).toHaveCount(0);
+  // Nunca em texto puro no armazenamento da prévia.
+  const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }));
+  expect(stored).not.toContain("4111111111111111");
+});

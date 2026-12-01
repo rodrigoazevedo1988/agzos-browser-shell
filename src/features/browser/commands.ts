@@ -123,7 +123,13 @@ export type CommandId =
   | "dial.open"
   | "history.open"
   | "bookmarks.manager"
-  | "bookmarks.toggle-bar";
+  | "bookmarks.toggle-bar"
+  // 5.3.0: ⋯ › Senhas e preenchimento automático (seções do Agzos Key).
+  | "key.manager"
+  | "key.cards"
+  | "key.addresses"
+  | "key.documents"
+  | "autofill.settings";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -205,6 +211,10 @@ export type CommandContext = {
     devtoolsEnabled: () => boolean;
     /** 4.8: lado do DevTools no workspace (move o da guia ativa, se aberto). */
     devtoolsSide: (side: "right" | "bottom" | "window") => void;
+    /** 5.3.0: Agzos Key na seção pedida (senhas, cartões, endereços, documentos). */
+    openKey: (section: "logins" | "card" | "address" | "document") => void;
+    /** 5.3.0: Configurações › Preenchimento automático. */
+    openAutofillSettings: () => void;
   };
 };
 
@@ -216,6 +226,28 @@ export type Command = {
   visible?: (ctx: CommandContext, tabId: number) => boolean;
   run: (ctx: CommandContext, tabId: number, source: CommandSource) => void;
 };
+
+/**
+ * Reabre uma entrada de "fechadas recentemente" (sem `index`: a última). Janela fechada no
+ * app volta numa janela nova, com as guias dela; na web (uma janela só), nesta janela.
+ */
+export function reopenClosed(
+  ctx: Pick<CommandContext, "state" | "dispatch" | "desktop">,
+  index?: number,
+) {
+  const at = index ?? ctx.state.closedTabs.length - 1;
+  const entry = ctx.state.closedTabs[at];
+  if (!entry) return;
+  if (entry.tabs?.length && ctx.desktop) {
+    void ctx.desktop.newWindow({
+      pages: entry.tabs.map(({ title, url }) => ({ title, url })),
+      activeUrl: entry.url,
+    });
+    ctx.dispatch({ type: "closed/forget", index: at });
+    return;
+  }
+  ctx.dispatch({ type: "tab/reopen-closed", index: at });
+}
 
 const tabById = (ctx: CommandContext, tabId: number) =>
   ctx.state.tabs.find((tab) => tab.id === tabId);
@@ -319,7 +351,7 @@ export const commands: Command[] = [
     label: "Reabrir guia fechada",
     shortcuts: [{ key: "t", shift: true }],
     enabled: ({ state }) => state.closedTabs.length > 0,
-    run: ({ dispatch }) => dispatch({ type: "tab/reopen-closed" }),
+    run: (ctx) => reopenClosed(ctx),
   },
   {
     id: "tab.duplicate",
@@ -496,6 +528,31 @@ export const commands: Command[] = [
         type: "nav/open-internal",
         entry: { title: "Histórico", url: HISTORY_URL, kind: "internal" },
       }),
+  },
+  {
+    id: "key.manager",
+    label: "Agzos Key (senhas)",
+    run: ({ ui }) => ui.openKey("logins"),
+  },
+  {
+    id: "key.cards",
+    label: "Métodos de pagamento",
+    run: ({ ui }) => ui.openKey("card"),
+  },
+  {
+    id: "key.addresses",
+    label: "Endereços e contatos",
+    run: ({ ui }) => ui.openKey("address"),
+  },
+  {
+    id: "key.documents",
+    label: "Documentos de identificação",
+    run: ({ ui }) => ui.openKey("document"),
+  },
+  {
+    id: "autofill.settings",
+    label: "Configurações de preenchimento",
+    run: ({ ui }) => ui.openAutofillSettings(),
   },
   {
     id: "bookmarks.manager",

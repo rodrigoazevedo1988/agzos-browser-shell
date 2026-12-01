@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, KeyResult } from "../desktop";
 import type { KeyState, VaultEntry } from "../types";
 import { defaultCredentials, defaultVaultEntries } from "./use-credentials";
+import { walletKindOf } from "@/features/key/wallet";
 
 const WEB_KEY = "agzos-credentials";
 const WEB_ENTRIES_KEY = "agzos-vault-entries";
@@ -65,8 +66,13 @@ function readWebEntries(): VaultEntry[] {
   }
 }
 
-function writeWebEntries(entries: VaultEntry[]) {
-  // Guarda o VaultEntry completo e mantém a chave legada para retrocompatibilidade.
+/** Cartões, endereços e documentos (5.3.0): na prévia web ficam só em memória. */
+const isWalletEntry = (entry: VaultEntry) => walletKindOf(entry) !== null;
+
+function writeWebEntries(all: VaultEntry[]) {
+  // Guarda o VaultEntry completo e mantém a chave legada para retrocompatibilidade. A
+  // prévia web não tem cofre cifrado: cartão, endereço e documento nunca vão ao disco.
+  const entries = all.filter((entry) => !isWalletEntry(entry));
   window.localStorage.setItem(WEB_ENTRIES_KEY, JSON.stringify(entries));
   const legacy = entries.map((entry) => ({
     domain: entry.title || entry.url || "",
@@ -127,10 +133,10 @@ export function useVault(desktop: DesktopBridge | null): VaultController {
 
   const refresh = useCallback(async () => {
     if (!desktop) {
-      const web = readWebEntries();
+      const web = readWebEntries().filter((entry) => !isWalletEntry(entry));
       // Mantém a chave agzos-credentials no localStorage (como a versão anterior).
       writeWebEntries(web);
-      setEntries(web);
+      setEntries([...web, ...entriesRef.current.filter(isWalletEntry)]);
       return;
     }
     const st = await desktop.agzosKeyState();

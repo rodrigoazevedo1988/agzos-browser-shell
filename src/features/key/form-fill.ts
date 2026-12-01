@@ -81,6 +81,12 @@ export type DesktopFormFill = {
     id: number,
     profileId: string,
   ): Promise<{ ok: boolean; filled?: boolean; count?: number; error?: string }>;
+  /** 5.3.0: endereço/documento (tipos do perfil) ou cartão (`card`: cc-*, nunca CVV). */
+  fillValues(
+    id: number,
+    values: Record<string, string>,
+    card?: boolean,
+  ): Promise<{ ok: boolean; filled?: boolean; count?: number; error?: string }>;
   autofillState(): Promise<AutofillState>;
   autofillSettings(partial: Partial<AutofillSettings>): Promise<AutofillResult>;
   autofillSaveProfile(profile: AutofillProfile): Promise<AutofillResult>;

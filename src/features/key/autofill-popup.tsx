@@ -54,6 +54,8 @@ export function AutofillPopup({
   onClose,
   form = null,
   onFillProfile,
+  onFillVault,
+  onOpenKey,
   onNeverSite,
   onOpenSettings,
 }: {
@@ -84,6 +86,9 @@ export function AutofillPopup({
   /** Campo de formulário de dados clicado: o popup vira "Preencher formulário" (perfis). */
   form?: FormFillInfo | null;
   onFillProfile?: ((id: string) => void) | undefined;
+  /** 5.3.0: endereço, documento ou cartão do Agzos Key (pelo id da entrada). */
+  onFillVault?: ((id: string) => void) | undefined;
+  onOpenKey?: (() => void) | undefined;
   onNeverSite?: (() => void) | undefined;
   onOpenSettings?: (() => void) | undefined;
 }) {
@@ -124,6 +129,8 @@ export function AutofillPopup({
         host={host}
         form={form}
         onFillProfile={onFillProfile}
+        onFillVault={onFillVault}
+        onOpenKey={onOpenKey}
         onNeverSite={onNeverSite}
         onOpenSettings={onOpenSettings}
         onClose={onClose}

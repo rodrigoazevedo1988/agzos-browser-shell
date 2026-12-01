@@ -1,6 +1,7 @@
 import { parseFeaturePrefs } from "../feature-prefs";
 import { emptyColorLibrary, parseColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { parseBookmarks } from "../bookmarks";
+import { parseClosedEntry } from "../closed-tabs";
 import { parseLimits } from "../control/limits";
 import {
   clampPanelWidth,
@@ -272,12 +273,10 @@ export function parseDial(value: unknown): QuickLink[] | null {
 
 export function parseClosedTabs(value: unknown): ClosedTab[] {
   if (!Array.isArray(value)) return [];
+  // 5.3.0: ícone da guia e janelas fechadas (`tabs`); entradas antigas seguem valendo.
   return value
-    .filter(
-      (item): item is ClosedTab =>
-        isObject(item) && isString(item["title"]) && isString(item["url"]),
-    )
-    .map((item) => ({ title: item.title, url: item.url }))
+    .map(parseClosedEntry)
+    .filter((item): item is ClosedTab => item !== null)
     .slice(-CLOSED_TABS_LIMIT);
 }
 

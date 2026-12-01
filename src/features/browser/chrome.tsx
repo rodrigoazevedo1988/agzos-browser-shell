@@ -28,13 +28,20 @@ import { categoriesOf } from "@/features/dial/dial";
 import { LinkDialog } from "@/features/dial/link-dialog";
 import { DialPage } from "@/features/dial/page";
 import { HistoryPage } from "@/features/history/page";
-import { KeyPanel } from "@/features/key/panel";
+import { KeyPanel, type KeySection } from "@/features/key/panel";
 import { AutofillPopup, type AutofillStatus, type QuickLogin } from "@/features/key/autofill-popup";
 import { KeyBar } from "@/features/key/key-bar";
 import { SavePrompt, type SaveCandidate } from "@/features/key/save-prompt";
 import { LearnPrompt } from "@/features/key/learn-prompt";
 import { profileSummary } from "@/features/key/form-fill";
 import { useFormFill } from "@/features/key/use-form-fill";
+import {
+  walletCandidates,
+  walletKindOf,
+  walletKindsFor,
+  walletSummary,
+  walletValues,
+} from "@/features/key/wallet";
 import { PrivacyPanel } from "@/features/privacy/panel";
 import { type AppMenuAction } from "@/features/settings/menu";
 import { SitePanel } from "@/features/site/panel";
@@ -47,6 +54,7 @@ import {
   commandForKey,
   commands,
   isEnabled,
+  reopenClosed,
   runCommand,
   shortcutCombo,
   shortcutKey,
@@ -111,6 +119,12 @@ import { STRIP_MENU, TAB_MENU, buildMenu } from "./menus";
 import { resolveInput } from "./omnibox-input";
 import { reloadOptionsOf, type ReloadMode } from "./reload";
 import { defaultHistoryStore } from "./persistence/history-store";
+import { recentlyClosedItems } from "./closed-tabs";
+import {
+  groupHistoryByPeriod,
+  loadRecentVisits,
+  type HistoryPeriod,
+} from "@/features/history/periods";
 import { useVault } from "./persistence/use-vault";
 import { usePersistence } from "./persistence/use-persistence";
 import { browserReducer } from "./store/reducer";
@@ -290,6 +304,11 @@ export function AgzosBrowser() {
   const desktop = useMemo(() => desktopBridge(), []);
   const isMac = useMemo(isMacPlatform, []);
   const [panel, setPanel] = useState<Panel | null>(null);
+  // 5.3.0: seção do Agzos Key aberta pelo ⋯ › Senhas e preenchimento automático; o botão
+  // da barra volta a abrir nas senhas.
+  const [keySection, setKeySection] = useState<KeySection>("logins");
+  // 5.3.0: sites mais visitados por período, lidos quando o ⋯ abre.
+  const [historyPeriods, setHistoryPeriods] = useState<HistoryPeriod[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState<number | null>(null);
@@ -325,6 +344,22 @@ export function AgzosBrowser() {
   const omniboxRef = useRef<HTMLInputElement | null>(null);
   const tabMenu = useContextMenu();
   const historyStore = useMemo(() => defaultHistoryStore(), []);
+  // Só quando o submenu "Histórico" abre: o ⋯ abre sem esperar o histórico (a camada não
+  // recebe dados novos no meio da abertura).
+  const [historyWanted, setHistoryWanted] = useState(false);
+  useEffect(() => {
+    if (panel !== "menu") setHistoryWanted(false);
+  }, [panel]);
+  useEffect(() => {
+    if (panel !== "menu" || !historyWanted || !historyStore) return;
+    let cancelled = false;
+    void loadRecentVisits(historyStore).then((visits) => {
+      if (!cancelled) setHistoryPeriods(groupHistoryByPeriod(visits, Date.now()));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [panel, historyWanted, historyStore]);
   const [omniboxOpen, setOmniboxOpen] = useState(false);
   // Favorito em edição (popover da estrela, "Editar…" da barra).
   const [editing, setEditing] = useState<{ id: string; added: boolean } | null>(null);
@@ -920,9 +955,13 @@ export function AgzosBrowser() {
     missed: fillMiss,
     onSave: saveQuickLogin,
     // Desbloquear: o painel do Key; fechado ele, o popup volta já com os logins.
-    onUnlock: () => setPanel("key"),
+    onUnlock: () => {
+      setKeySection("logins");
+      setPanel("key");
+    },
     onOpenVault: () => {
       setAutofillOpen(false);
+      setKeySection("logins");
       setPanel("key");
     },
     onClose: () => {
@@ -1765,6 +1804,11 @@ export function AgzosBrowser() {
       devtools: (tabId, action) => void v48.run(tabId, action),
       devtoolsEnabled: () => v48.devtoolsEnabled,
       devtoolsSide: (side) => v48.setSide(side),
+      openKey: (section) => {
+        setKeySection(section);
+        setPanel("key");
+      },
+      openAutofillSettings: () => openSettingsAt("preenchimento"),
       bookmarkPage,
       bookmarkAllTabs,
       pictureInPicture,
@@ -2300,6 +2344,20 @@ export function AgzosBrowser() {
     ) : null;
 
   const openSettings = () => openInternal(SETTINGS_URL, "Configurações");
+  // 5.3.0: endereços, documentos e cartões do Agzos Key para o campo clicado (só os que
+  // servem para o endereço da página; os valores só saem no clique em "Preencher").
+  const walletOffer = formFill.offer
+    ? walletCandidates(
+        vault.entries,
+        formFill.offer.url,
+        walletKindsFor(formFill.offer.kind, formFill.offer.field),
+      )
+    : [];
+  const fillWallet = (id: string) => {
+    const entry = walletOffer.find((item) => item.id === id);
+    if (!entry) return;
+    formFill.fillValues(walletValues(entry), walletKindOf(entry) === "card");
+  };
   // Campo de formulário de dados clicado: o popup do Key oferece os perfis (na camada).
   const formFillSpec: PanelSpec | null =
     desktop && panel === null && !canAutofill && formFill.offer && current.kind === "page"
@@ -2319,8 +2377,24 @@ export function AgzosBrowser() {
               })),
               missed: formFill.missed,
               available: formFill.state.available,
+              vault: walletOffer.map((entry) => ({
+                id: entry.id,
+                kind: walletKindOf(entry) ?? "address",
+                name: entry.title,
+                summary: walletSummary(entry),
+              })),
+              vaultLocked: !vault.state.unlocked,
             },
             onFillProfile: formFill.fill,
+            onFillVault: fillWallet,
+            onOpenKey: () => {
+              formFill.dismiss();
+              setKeySection(
+                walletKindsFor(formFill.offer?.kind ?? null, formFill.offer?.field ?? null)[0] ??
+                  "logins",
+              );
+              setPanel("key");
+            },
             onNeverSite: formFill.never,
             onOpenSettings: () => {
               formFill.dismiss();
@@ -2453,7 +2527,14 @@ export function AgzosBrowser() {
                 canZoom: desktop !== null && current.kind === "page",
                 canFind: desktop !== null && current.kind === "page",
                 dark: prefs.dark,
+                closed: recentlyClosedItems(state.closedTabs),
+                historyPeriods,
                 onAction: runMenuAction,
+                onSubmenu: (id) => {
+                  if (id === "history") setHistoryWanted(true);
+                },
+                onReopenClosed: (index) => reopenClosed(ctx, index),
+                onOpenUrl: (url) => openUrl(url, true),
                 onZoom: (direction) => void desktop?.zoom(activeTab.id, direction),
                 onFullscreen: () => void desktop?.toggleFullscreen(),
                 onToggleDark: () => setPrefs({ dark: !prefs.dark }),
@@ -2567,7 +2648,9 @@ export function AgzosBrowser() {
                     : panel === "key"
                       ? {
                           kind: "key",
+                          key: `key:${keySection}`,
                           props: {
+                            section: keySection,
                             state: vault.state,
                             entries: vault.entries,
                             loading: vault.loading,
@@ -2879,7 +2962,10 @@ export function AgzosBrowser() {
           onTogglePrivacy={() => togglePanel("privacy")}
           onResetZoom={() => void desktop?.zoom(activeTab.id, 0)}
           onToggleDownloads={() => togglePanel("downloads")}
-          onToggleKey={() => togglePanel("key")}
+          onToggleKey={() => {
+            setKeySection("logins");
+            togglePanel("key");
+          }}
           onToggleDark={() => setPrefs({ dark: !prefs.dark })}
           onToggleAi={() => setPrefs({ aiOpen: !prefs.aiOpen })}
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}

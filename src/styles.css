@@ -4999,6 +4999,77 @@ button.download-name:hover {
   color: var(--primary);
   font-weight: 600;
 }
+/* 5.3.0: submenus do ⋯ (Histórico, Senhas e preenchimento automático). */
+.app-menu-chevron {
+  margin-left: auto;
+}
+.app-menu-parent.open {
+  background: var(--muted);
+}
+.app-submenu {
+  width: 320px;
+  z-index: 97;
+  animation: none;
+}
+.app-submenu .app-menu-group.first {
+  border-top: 0;
+}
+.app-submenu .app-menu-item span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-submenu .bookmark-favicon,
+.app-submenu .bookmark-letter {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.app-menu-label {
+  padding: 6px 10px 2px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+.app-menu-empty {
+  padding: 4px 10px 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.key-sections {
+  padding: 8px 12px;
+}
+.wallet-hint {
+  padding: 0 14px 6px;
+}
+.wallet-editor {
+  max-height: 420px;
+  overflow-y: auto;
+}
+.autofill-kind {
+  display: inline;
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+.autofill-unlock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--primary);
+  font-size: 12px;
+  text-align: left;
+}
+.autofill-unlock:hover {
+  background: var(--muted);
+}
+.autofill-unlock svg {
+  width: 14px;
+  height: 14px;
+}
 .app-menu-row {
   display: flex;
   align-items: center;

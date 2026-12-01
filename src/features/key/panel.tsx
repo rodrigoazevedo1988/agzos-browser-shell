@@ -30,6 +30,23 @@ import { categoryOf, groupByCategory, knownCategories } from "@/features/browser
 
 import { generatePassword } from "./password";
 import { TotpCode } from "./totp-code";
+import { walletKindOf, type WalletKind } from "./wallet";
+import { WalletSection } from "./wallet-panel";
+
+/** 5.3.0: seções do Agzos Key (o ⋯ › Senhas e preenchimento automático abre cada uma). */
+export type KeySection = "logins" | WalletKind;
+const SECTIONS: { id: KeySection; label: string }[] = [
+  { id: "logins", label: "Senhas" },
+  { id: "card", label: "Cartões" },
+  { id: "address", label: "Endereços" },
+  { id: "document", label: "Documentos" },
+];
+const SECTION_SUBTITLES: Record<KeySection, string> = {
+  logins: "Senhas",
+  card: "Métodos de pagamento",
+  address: "Endereços e contatos",
+  document: "Documentos de identificação",
+};
 
 /** Rótulo do item (título, ou domínio da URL, ou usuário). */
 function labelOf(entry: VaultEntry): string {
@@ -54,6 +71,8 @@ export type KeyPanelProps = {
   onRemove: (id: string) => void;
   onClose: () => void;
   onClearError: () => void;
+  /** Seção aberta primeiro (padrão: senhas). */
+  section?: KeySection;
 };
 
 function PanelFrame({
@@ -114,10 +133,57 @@ export function KeyPanel(props: KeyPanelProps) {
     );
   }
 
-  // 3) Desbloqueado: lista das credenciais agrupadas por categoria.
+  // 3) Desbloqueado: senhas por categoria, cartões, endereços e documentos.
+  return <UnlockedPanel {...props} entries={entries} copied={copied} />;
+}
+
+function UnlockedPanel(props: KeyPanelProps) {
+  const [section, setSection] = useState<KeySection>(props.section ?? "logins");
+  const logins = useMemo(
+    () => props.entries.filter((entry) => walletKindOf(entry) === null),
+    [props.entries],
+  );
   return (
-    <PanelFrame onClose={props.onClose} subtitle={state.accountEmail ?? "Cofre sincronizado"}>
-      <Vault {...props} entries={entries} copied={copied} />
+    <PanelFrame
+      onClose={props.onClose}
+      subtitle={
+        section === "logins"
+          ? (props.state.accountEmail ?? "Cofre sincronizado")
+          : SECTION_SUBTITLES[section]
+      }
+    >
+      <div className="key-filters key-sections" role="tablist" aria-label="Seções do Agzos Key">
+        {SECTIONS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={section === item.id}
+            className={`key-chip ${section === item.id ? "active" : ""}`}
+            onClick={() => setSection(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {section === "logins" ? (
+        <Vault {...props} entries={logins} />
+      ) : (
+        <>
+          <WalletSection
+            kind={section}
+            entries={props.entries}
+            copied={props.copied}
+            onSave={props.onAdd}
+            onRemove={props.onRemove}
+            onCopy={props.onCopy}
+          />
+          <div className="key-footer">
+            <ShieldCheck />
+            <span>Guardado só no cofre cifrado do Agzos Key</span>
+          </div>
+        </>
+      )}
     </PanelFrame>
   );
 }

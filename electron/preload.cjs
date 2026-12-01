@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   loginFields: (id) => ipcRenderer.invoke("tab:login-fields", { id }),
   // Perfis de preenchimento de formulários (os valores ficam cifrados no main).
   fillProfile: (id, profileId) => ipcRenderer.invoke("tab:fill-profile", { id, profileId }),
+  fillValues: (id, values, card) =>
+    ipcRenderer.invoke("tab:fill-values", { id, values, card: card === true }),
   autofillState: () => ipcRenderer.invoke("autofill:state"),
   autofillSettings: (partial) => ipcRenderer.invoke("autofill:settings", partial),
   autofillSaveProfile: (profile) => ipcRenderer.invoke("autofill:save-profile", profile),

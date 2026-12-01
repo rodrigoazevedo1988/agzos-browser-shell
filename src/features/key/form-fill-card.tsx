@@ -1,4 +1,14 @@
-import { Ban, ClipboardList, Settings2, Wand2, X } from "lucide-react";
+import {
+  Ban,
+  ClipboardList,
+  CreditCard,
+  IdCard,
+  Lock,
+  MapPin,
+  Settings2,
+  Wand2,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -15,7 +25,17 @@ export type FormFillInfo = {
   missed: boolean;
   /** Sem chaveiro no sistema: perfis não podem ser gravados. */
   available: boolean;
+  /**
+   * 5.3.0: endereços, documentos e cartões do Agzos Key que servem para esta página. Só o
+   * nome e um resumo (o cartão, mascarado); os valores ficam na casca até o clique.
+   */
+  vault?: { id: string; kind: "card" | "address" | "document"; name: string; summary: string }[];
+  /** O cofre está bloqueado: o cartão oferece desbloquear. */
+  vaultLocked?: boolean;
 };
+
+const VAULT_ICONS = { card: CreditCard, address: MapPin, document: IdCard } as const;
+const VAULT_LABELS = { card: "cartão", address: "endereço", document: "documento" } as const;
 
 /**
  * Cartão "Preencher formulário" do popup do Agzos Key: aparece quando o usuário clica num
@@ -25,6 +45,8 @@ export function FormFillCard({
   host,
   form,
   onFillProfile,
+  onFillVault,
+  onOpenKey,
   onNeverSite,
   onOpenSettings,
   onClose,
@@ -32,10 +54,17 @@ export function FormFillCard({
   host: string;
   form: FormFillInfo;
   onFillProfile?: ((id: string) => void) | undefined;
+  onFillVault?: ((id: string) => void) | undefined;
+  onOpenKey?: (() => void) | undefined;
   onNeverSite?: (() => void) | undefined;
   onOpenSettings?: (() => void) | undefined;
   onClose: () => void;
 }) {
+  const payment = form.kind === "payment";
+  const vault = form.vault ?? [];
+  const title = payment
+    ? "Preencher pagamento"
+    : `Preencher ${formKindLabel(form.kind).toLowerCase()}`;
   return (
     <aside className="autofill-popup form-fill" data-mode="form" aria-label="Preencher formulário">
       <div className="autofill-head">
@@ -43,7 +72,7 @@ export function FormFillCard({
           <ClipboardList aria-hidden="true" />
         </span>
         <div className="autofill-title">
-          <strong>Preencher {formKindLabel(form.kind).toLowerCase()}</strong>
+          <strong>{title}</strong>
           <small>
             {host}
             {form.field ? ` · ${typeLabel(form.field)}` : ""}
@@ -55,12 +84,53 @@ export function FormFillCard({
         </Button>
       </div>
       <div className="autofill-list">
-        {form.profiles.length === 0 ? (
-          <p className="autofill-empty">
-            {form.available
-              ? "Nenhum perfil de preenchimento ainda. Crie um em Configurações (Pessoal, Trabalho…)."
-              : "O sistema não tem um chaveiro disponível: os perfis não podem ser guardados com segurança."}
-          </p>
+        {vault.map((item) => {
+          const Icon = VAULT_ICONS[item.kind];
+          return (
+            <div className="autofill-item" key={`vault:${item.id}`} data-wallet={item.kind}>
+              <div className="autofill-info">
+                <strong>
+                  <Icon aria-hidden="true" className="autofill-kind" /> {item.name}
+                </strong>
+                {item.summary && <small>{item.summary}</small>}
+              </div>
+              <div className="autofill-actions">
+                <Button
+                  size="sm"
+                  className="autofill-fill"
+                  onClick={() => onFillVault?.(item.id)}
+                  aria-label={`Preencher com o ${VAULT_LABELS[item.kind]} ${item.name}`}
+                >
+                  <Wand2 /> Preencher
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+        {form.vaultLocked && (
+          <button type="button" className="autofill-unlock" onClick={() => onOpenKey?.()}>
+            <Lock aria-hidden="true" />
+            {payment
+              ? "Desbloqueie o Agzos Key para usar seus cartões"
+              : "Desbloqueie o Agzos Key para usar endereços e documentos"}
+          </button>
+        )}
+        {payment ? (
+          vault.length === 0 &&
+          !form.vaultLocked && (
+            <p className="autofill-empty">
+              Nenhum cartão salvo para este site. Adicione um em Agzos Key › Métodos de pagamento (o
+              código de segurança nunca é guardado).
+            </p>
+          )
+        ) : form.profiles.length === 0 ? (
+          vault.length > 0 ? null : (
+            <p className="autofill-empty">
+              {form.available
+                ? "Nenhum perfil de preenchimento ainda. Crie um em Configurações (Pessoal, Trabalho…)."
+                : "O sistema não tem um chaveiro disponível: os perfis não podem ser guardados com segurança."}
+            </p>
+          )
         ) : (
           form.profiles.map((profile) => (
             <div className="autofill-item" key={profile.id}>

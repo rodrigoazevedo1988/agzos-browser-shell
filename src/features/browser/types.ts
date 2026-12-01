@@ -89,7 +89,13 @@ export type TabGroup = {
 export type Workspace = { id: number; name: string; icon: string };
 /** Tela dividida: duas guias lado a lado; `ratio` é a largura da primeira (0–1). */
 export type SplitView = { ids: [number, number]; ratio: number };
-export type ClosedTab = { title: string; url: string };
+/** Página de uma guia fechada (título, endereço e o ícone que ela mostrava). */
+export type ClosedPage = { title: string; url: string; favicon?: string | undefined };
+/**
+ * Guia fechada recentemente. Com `tabs`, é uma janela fechada (5.3.0): o menu mostra
+ * "N guias" e reabrir traz todas; `title`/`url` são os da guia ativa dela.
+ */
+export type ClosedTab = ClosedPage & { tabs?: ClosedPage[] | undefined };
 export type TabOrientation = "horizontal" | "vertical";
 export type Credential = { domain: string; user: string; password: string };
 
@@ -111,9 +117,25 @@ export type VaultEntry = {
   tags?: string[];
   favorite?: boolean;
   passwordUpdatedAt?: number;
+  /** Nota segura (texto livre do Agzos Key; endereços e documentos se descrevem aqui). */
+  secureNote?: string;
+  /** Cartão (como no Agzos Key). O CVV nunca chega à casca nem é gravado pelo navegador. */
+  cardholderName?: string;
+  cardNumber?: string;
+  /** "MM/AA". */
+  cardExpiry?: string;
+  /**
+   * 5.3.0: dados de preenchimento automático de uma nota segura (endereço/contato ou
+   * documento). Fica dentro da entrada cifrada do cofre, nunca na BrowserStore.
+   */
+  autofill?: WalletAutofill;
   updatedAt: number;
   deletedAt?: number | null;
 };
+
+export type WalletAutofill =
+  | { kind: "address"; fields: Record<string, string> }
+  | { kind: "document"; docType: string; fields: Record<string, string> };
 
 /** Estado do pareamento/desbloqueio do Agzos Key (sem segredos). */
 export type KeyState = {

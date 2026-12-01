@@ -65,6 +65,7 @@ const passkeyGuard = require("./passkey-guard.cjs");
 const { createKeyBiometrics, powershellArgs } = require("./key-biometrics.cjs");
 const defaultBrowserRules = require("./default-browser.cjs");
 const formIntel = require("./form-intel.cjs");
+const closedWindows = require("./closed-windows.cjs");
 const { createAutofillStore } = require("./autofill-store.cjs");
 const { createUpdater, compareVersions, DEFAULT_FEED, MAC_CERT_SHA1 } = require("./updater.cjs");
 const {
@@ -779,6 +780,24 @@ function send(ctx, channel, payload) {
 /** Para todas as janelas (downloads, estatística do escudo, atualização). */
 function broadcast(channel, payload, except = null) {
   for (const ctx of contexts.values()) if (ctx !== except) send(ctx, channel, payload);
+}
+
+/**
+ * 5.3.0: a janela que fecha entre várias entra nas fechadas recentemente (seção
+ * compartilhada `closedTabs`) e as outras janelas passam a vê-la. Perfis Google e janelas
+ * sem site ficam de fora.
+ */
+function rememberClosedWindow(ctx) {
+  if (!database || ctx.profile || ctx.closedRemembered) return;
+  ctx.closedRemembered = true;
+  const entry = closedWindows.closedWindowEntry(ctx.session);
+  if (!entry) return;
+  try {
+    const closedTabs = closedWindows.withClosedEntry(database.loadState().closedTabs, entry);
+    if (database.saveState({ closedTabs })) broadcast("agzos:state-sync", { closedTabs }, ctx);
+  } catch {
+    // Sem gravar: a janela só não aparece em "fechadas recentemente".
+  }
 }
 
 function ctxOfEvent(event) {
@@ -3036,7 +3055,11 @@ function createWindow({
     rememberBounds(ctx);
     // Fechar uma janela entre várias descarta as guias dela (como no Chrome). A última
     // janela, ou todas ao sair do app, ficam salvas para o próximo início.
-    if (!quitting && contexts.size > 1) windowStore?.remove(ctx.key);
+    if (!quitting && contexts.size > 1) {
+      windowStore?.remove(ctx.key);
+      // 5.3.0: e ela entra em "Guias fechadas recentemente" ("N guias") das outras.
+      rememberClosedWindow(ctx);
+    }
   });
   window.on("blur", () => {
     hidePreview(ctx);
@@ -5270,6 +5293,46 @@ function registerIpc() {
     return { ok: true, filled, count: Number(asked.result?.count) || 0 };
   });
 
+  // 5.3.0: endereço, documento ou cartão do Agzos Key no formulário em foco. Os valores vêm
+  // da casca (que já tem o cofre aberto), só depois de o usuário escolher a entrada no
+  // popup; aqui só passam os tipos conhecidos, nunca CVV, e só para http(s).
+  ipcMain.handle("tab:fill-values", async (event, { id, values, card } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = tabContents(ctx, id);
+    if (!contents || contents.isDestroyed()) return { ok: false };
+    const url = contents.getURL();
+    if (!/^https?:/i.test(url)) return { ok: false, error: "url" };
+    const store = autofillStore();
+    if (!store.settings().forms || store.isNever(url)) return { ok: false, error: "off" };
+    const allowed = card === true ? formIntel.CARD_FILLABLE : formIntel.FILLABLE;
+    const clean = {};
+    if (values && typeof values === "object") {
+      for (const [type, value] of Object.entries(values)) {
+        if (!allowed.has(type) || typeof value !== "string" || !value.trim()) continue;
+        clean[type] = value.trim().slice(0, 200);
+      }
+    }
+    if (!Object.keys(clean).length) return { ok: false, error: "empty" };
+    const asked = await askLoginFrames(
+      contents,
+      card === true
+        ? { mode: "profile", values: clean, mappings: {}, learn: false, card: true }
+        : {
+            mode: "profile",
+            values: formIntel.profileValues(clean),
+            mappings: store.mappingsFor(url),
+            learn: false,
+          },
+      (r) => r.filled,
+    );
+    const filled = Boolean(asked.result?.filled);
+    if (filled && !contents.isDestroyed()) {
+      if (ctx?.overlay?.model) ctx.overlay.returnFocus = contents;
+      else contents.focus();
+    }
+    return { ok: true, filled, count: Number(asked.result?.count) || 0 };
+  });
+
   // Perfis, mapeamentos por site e preferências do autofill de formulários.
   ipcMain.handle("autofill:state", () => autofillStore().state());
   ipcMain.handle("autofill:settings", (_event, partial) =>
@@ -6022,6 +6085,28 @@ function registerIpc() {
 
   ipcMain.handle("window:new", (event, options) => {
     const near = ctxOfEvent(event);
+    // 5.3.0: janela fechada reaberta pelo ⋯ › Histórico (as guias dela, só sites).
+    if (Array.isArray(options?.pages)) {
+      const tabs = options.pages
+        .filter((page) => typeof page?.url === "string" && isWebUrl(page.url))
+        .slice(0, 50)
+        .map((page, index) => ({
+          id: index + 1,
+          history: [
+            {
+              title: typeof page.title === "string" ? page.title.slice(0, 500) : page.url,
+              url: page.url,
+              kind: "page",
+            },
+          ],
+          index: 0,
+        }));
+      if (tabs.length) {
+        const active = tabs.find((tab) => tab.history[0].url === options.activeUrl) ?? tabs[0];
+        createWindow({ near, session: { tabs, activeId: active.id } });
+        return;
+      }
+    }
     const url = typeof options?.url === "string" && isWebUrl(options.url) ? options.url : null;
     createWindow({
       near,
@@ -7470,6 +7555,8 @@ function registerIpc() {
           windowStore?.update(ctx.key, { session: ctx.session });
         }
       }
+      // Janela fechando: a cópia dela das fechadas é velha (falta a própria janela).
+      if (ctx?.closedRemembered) delete shared.closedTabs;
       if (!Object.keys(shared).length) return { ok: true };
       const ok = database.saveState(shared);
       // As outras janelas passam a ver a mudança (tema, favoritos…).
@@ -9997,6 +10084,21 @@ function macMenuTemplate() {
         command("Avançar", "nav.forward", "Cmd+]"),
         { type: "separator" },
         command("Mostrar todo o histórico", "history.open", "Cmd+Y"),
+        command("Reabrir guia fechada", "tab.reopen-closed"),
+        { type: "separator" },
+        // 5.3.0: os mesmos itens do ⋯ › Senhas e preenchimento automático.
+        {
+          label: "Senhas e preenchimento automático",
+          submenu: [
+            command("Agzos Key", "key.manager"),
+            { type: "separator" },
+            command("Métodos de pagamento", "key.cards"),
+            command("Endereços e contatos", "key.addresses"),
+            command("Documentos de identificação", "key.documents"),
+            { type: "separator" },
+            command("Configurações de preenchimento", "autofill.settings"),
+          ],
+        },
       ],
     },
     {
