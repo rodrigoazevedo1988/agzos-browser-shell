@@ -76,12 +76,18 @@ export const CATEGORIES: SettingsCategory[] = [
       "arquivo",
       "pasta",
       "idioma",
+      "+navegador padrao",
     ],
     groups: [
       {
         id: "inicializacao",
         label: "Inicialização",
         keywords: ["inicial", "iniciar", "ao abrir", "sessao", "restaurar", "reset"],
+      },
+      {
+        id: "navegador-padrao",
+        label: "Navegador padrão",
+        keywords: ["navegador padrao", "default browser", "apps padrao"],
       },
       {
         id: "pesquisa",

@@ -59,6 +59,7 @@ import { FormAutofillSettings } from "./autofill-rows";
 import { KeyBiometricSetting, PasskeysSetting } from "./v51-rows";
 import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
+import { DefaultBrowserSetting } from "./default-browser-row";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -949,6 +950,14 @@ export function buildSettingsRows(
   );
 
   if (desktop) {
+    rows.unshift({
+      id: "navegador-padrao",
+      category: "geral",
+      group: "navegador-padrao",
+      label: "Navegador padrão",
+      keywords: "navegador padrão default links http https",
+      node: <DefaultBrowserSetting desktop={desktopBridge()} />,
+    });
     rows.push({
       id: "pasta",
       category: "geral",

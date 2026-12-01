@@ -27,12 +27,23 @@ RequestExecutionLevel user
 !define CAPS_KEY "${CLIENT_KEY}\Capabilities"
 !define APPLICATIONS_KEY "Software\Classes\Applications\${APP_EXE}"
 !define VERB_KEY "Software\Classes\*\shell\AgzosOpen"
+; AppUserModelID do app (electron/win-install.cjs, APP_USER_MODEL_ID).
+!define AUMID "br.agzos.browser"
 
 ; Tipos que o app aceita no "Abrir com" (cada um vira OpenWithProgids e SupportedTypes).
 !macro REG_FILE_TYPE EXT
   WriteRegNone HKCU "Software\Classes\${EXT}\OpenWithProgids" "${HANDLER_PROGID}" ""
   WriteRegStr HKCU "${APPLICATIONS_KEY}\SupportedTypes" "${EXT}" ""
   WriteRegStr HKCU "${CAPS_KEY}\FileAssociations" "${EXT}" "${HANDLER_PROGID}"
+!macroend
+
+; Subchave Application de um ProgID (nome, ícone, empresa e AppUserModelID do app).
+!macro REG_PROGID_APP PROGID
+  WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationName" "${APP_NAME}"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationIcon" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationCompany" "Agzos"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "ApplicationDescription" "Navegador da Agzos"
+  WriteRegStr HKCU "Software\Classes\${PROGID}\Application" "AppUserModelId" "${AUMID}"
 !macroend
 
 !macro UNREG_FILE_TYPE EXT
@@ -106,12 +117,24 @@ Section "Agzos Browser" SecMain
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 
   ; "Abrir com" (5.0.1): o app aparece nos arquivos listados e em Programas padrão.
-  WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}" "" "Agzos Browser"
+  ; 5.3: ProgIDs no formato do Chrome/Firefox por usuário (FriendlyTypeName, "URL Protocol"
+  ; e a subchave Application com nome, ícone e AppUserModelID). Sem isso o Windows 11 não
+  ; listava o Agzos em "Selecione um aplicativo para abrir este link 'https'".
+  ; Mesmos valores de electron/default-browser.cjs (windowsRegistration).
+  WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}" "" "${APP_NAME} HTML Document"
+  WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}" "FriendlyTypeName" "${APP_NAME} HTML Document"
+  WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}" "AppUserModelId" "${AUMID}"
   WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\${HANDLER_PROGID}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
-  WriteRegStr HKCU "Software\Classes\${URL_PROGID}" "" "Agzos Browser"
+  !insertmacro REG_PROGID_APP "${HANDLER_PROGID}"
+  WriteRegStr HKCU "Software\Classes\${URL_PROGID}" "" "${APP_NAME} URL"
+  WriteRegStr HKCU "Software\Classes\${URL_PROGID}" "FriendlyTypeName" "${APP_NAME} URL"
+  WriteRegStr HKCU "Software\Classes\${URL_PROGID}" "URL Protocol" ""
+  WriteRegDWORD HKCU "Software\Classes\${URL_PROGID}" "EditFlags" 2
+  WriteRegStr HKCU "Software\Classes\${URL_PROGID}" "AppUserModelId" "${AUMID}"
   WriteRegStr HKCU "Software\Classes\${URL_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
   WriteRegStr HKCU "Software\Classes\${URL_PROGID}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+  !insertmacro REG_PROGID_APP "${URL_PROGID}"
   WriteRegStr HKCU "${APPLICATIONS_KEY}" "FriendlyAppName" "${APP_NAME}"
   WriteRegStr HKCU "${APPLICATIONS_KEY}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
   WriteRegStr HKCU "${APPLICATIONS_KEY}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
@@ -128,12 +151,15 @@ Section "Agzos Browser" SecMain
   !insertmacro REG_FILE_TYPE ".json"
   WriteRegStr HKCU "${CAPS_KEY}" "ApplicationName" "${APP_NAME}"
   WriteRegStr HKCU "${CAPS_KEY}" "ApplicationDescription" "Navegador da Agzos"
+  WriteRegStr HKCU "${CAPS_KEY}" "ApplicationIcon" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegStr HKCU "${CAPS_KEY}\Startmenu" "StartMenuInternet" "AgzosBrowser"
   WriteRegStr HKCU "${CAPS_KEY}\URLAssociations" "http" "${URL_PROGID}"
   WriteRegStr HKCU "${CAPS_KEY}\URLAssociations" "https" "${URL_PROGID}"
   WriteRegStr HKCU "Software\RegisteredApplications" "${APP_NAME}" "${CAPS_KEY}"
   WriteRegStr HKCU "${CLIENT_KEY}" "" "${APP_NAME}"
   WriteRegStr HKCU "${CLIENT_KEY}\shell\open\command" "" '"$INSTDIR\${APP_EXE}"'
   WriteRegStr HKCU "${CLIENT_KEY}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegDWORD HKCU "${CLIENT_KEY}\InstallInfo" "IconsVisible" 1
   ; Verbo do clique direito em qualquer arquivo (sem submenu).
   WriteRegStr HKCU "${VERB_KEY}" "" "Abrir com ${APP_NAME}"
   WriteRegStr HKCU "${VERB_KEY}" "Icon" '"$INSTDIR\${APP_EXE}",0'

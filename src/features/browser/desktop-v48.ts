@@ -3,7 +3,14 @@
  * (electron/feature-flags.cjs, electron/capabilities.cjs).
  */
 export type FeatureFlagName =
-  "devtools" | "print_shield" | "scroll_stitch" | "copilot" | "rewind" | "kiosk" | "pwa_mac_apps";
+  | "devtools"
+  | "print_shield"
+  | "scroll_stitch"
+  | "copilot"
+  | "rewind"
+  | "kiosk"
+  | "pwa_mac_apps"
+  | "default_browser";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 
@@ -45,6 +52,25 @@ export type DevtoolsResult = {
   reason?: "tab" | "disabled" | "action";
 };
 
+export type DefaultBrowserState =
+  | { enabled: false }
+  | {
+      enabled: true;
+      platform: string;
+      /** Dá para pedir (app empacotado e, no Linux, xdg-settings presente). */
+      supported: boolean;
+      /** null quando não dá para saber. */
+      isDefault: boolean | null;
+      /** Windows: o app está em RegisteredApplications. */
+      registered: boolean;
+      current: string | null;
+      /** Mostrar o aviso único "Tornar padrão?". */
+      offer: boolean;
+    };
+
+export type DefaultBrowserResult =
+  { ok: true; action: "settings" | "system" | "done" } | { ok: false; error: string };
+
 type Rect = { x: number; y: number; width: number; height: number };
 
 export type DesktopV48 = {
@@ -53,6 +79,12 @@ export type DesktopV48 = {
   setFeatureFlag(name: FeatureFlagName, value: boolean | null): Promise<FeatureFlags>;
   /** Medidas na primeira vez (alguns segundos); null se a sonda falhou. */
   runtimeCapabilities(): Promise<RuntimeCapabilities | null>;
+  /** 5.3: navegador padrão (electron/default-browser.cjs). null fora da casca. */
+  defaultBrowserState(): Promise<DefaultBrowserState | null>;
+  /** Windows abre Apps padrão; macOS mostra o diálogo do sistema; Linux usa xdg-settings. */
+  makeDefaultBrowser(): Promise<DefaultBrowserResult>;
+  /** Nunca mais mostrar o aviso "Tornar padrão?". */
+  dismissDefaultBrowser(): Promise<boolean>;
   onFeatureFlags(callback: (flags: FeatureFlags) => void): () => void;
   devtools(
     id: number,
