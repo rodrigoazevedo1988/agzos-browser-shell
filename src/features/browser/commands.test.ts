@@ -65,6 +65,13 @@ function context(state: BrowserState = initialState, desktop = false) {
     sendToFlix: vi.fn(),
     flixConfigured: () => true,
     openEditor: vi.fn(),
+    sessionsEnabled: () => true,
+    focusEnabled: () => true,
+    openSavedSessions: vi.fn(),
+    saveSession: vi.fn(),
+    toggleFocus: vi.fn(),
+    toggleFocusTimer: vi.fn(),
+    togglePauseMode: vi.fn(),
   };
   const ctx: CommandContext = {
     state,

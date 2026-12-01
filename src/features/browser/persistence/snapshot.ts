@@ -112,9 +112,21 @@ export const SNAPSHOT_SECTIONS = [
   "notes",
   "colors",
   "media",
+  // 5.3: sessões salvas e Foco (Pomodoro e tarefas). Como "media", têm leitura e gravação
+  // próprias (features/sessions/store.ts, features/focus/store.ts).
+  "savedSessions",
+  "focus",
 ] as const;
 
-const INTERNAL_URLS = new Set([HISTORY_URL, BOOKMARKS_URL, SETTINGS_URL, DIAL_URL, SCRATCHPAD_URL]);
+const INTERNAL_URLS = new Set([
+  HISTORY_URL,
+  BOOKMARKS_URL,
+  SETTINGS_URL,
+  DIAL_URL,
+  SCRATCHPAD_URL,
+  // 5.3: Sessões salvas (inline para não importar features/sessions, que importa daqui).
+  "agzos://sessoes",
+]);
 /** agzos://musica aceita ?file=… (arquivo aberto de fora); o resto é igual ao das outras. */
 // 5.1: agzos://videos (com ?file=… quando abre um arquivo de fora). Inline para não importar
 // video/model.ts, que já importa deste arquivo.

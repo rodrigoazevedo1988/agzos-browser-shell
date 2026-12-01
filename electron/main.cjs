@@ -17,6 +17,7 @@ const {
   desktopCapturer,
   nativeImage,
   nativeTheme,
+  Notification,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -71,6 +72,7 @@ const {
   fitBounds,
   cascadeBounds,
   safeSession,
+  validSession,
   STABLE_AFTER_MS,
 } = require("./windows.cjs");
 const { HOVER_CARD_HTML, cardBounds, metricRows } = require("./hover-card.cjs");
@@ -106,6 +108,7 @@ const { createSecrets } = require("./terminal-secrets.cjs");
 const { generateKey, keygenBinary, listKeys } = require("./ssh-keys.cjs");
 const { applyGpuFlags, watchGpuCrashes, setGpuEnabled, gpuStatus } = require("./gpu-flags.cjs");
 const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-tabs.cjs");
+const focusTools = require("./focus.cjs");
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
@@ -1961,6 +1964,8 @@ const FORWARDED_SHORTCUTS = new Set([
   "mod+alt+r",
   // 5.0.3: Agzos Imagem.
   "mod+alt+i",
+  // 5.3: Modo pausa (Foco).
+  "mod+alt+shift+p",
   "mod+shift+m",
   "mod+tab",
   "mod+shift+tab",
@@ -6022,10 +6027,49 @@ function registerIpc() {
   ipcMain.handle("window:new", (event, options) => {
     const near = ctxOfEvent(event);
     const url = typeof options?.url === "string" && isWebUrl(options.url) ? options.url : null;
+    // 5.3: "Abrir numa nova janela" das Sessões salvas (a casca nova valida as guias, como
+    // ao restaurar; só a ativa carrega).
+    const saved = options?.session ? validSession(options.session) : null;
+    if (saved && JSON.stringify(saved).length > MAX_SESSION_BYTES) return { ok: false };
     createWindow({
       near,
-      session: url ? tabSession({ history: [{ title: url, url, kind: "page" }], index: 0 }) : null,
+      session: saved?.tabs.length
+        ? saved
+        : url
+          ? tabSession({ history: [{ title: url, url, kind: "page" }], index: 0 })
+          : null,
     });
+    return { ok: true };
+  });
+
+  // 5.3 Sessões salvas → "Todas as janelas": as sessões das outras janelas do mesmo perfil
+  // (a desta janela a casca tem ao vivo).
+  ipcMain.handle("sessions:windows", (event) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx) return [];
+    return [...contexts.values()]
+      .filter((other) => other !== ctx && other.profile === ctx.profile && other.session)
+      .map((other) => other.session);
+  });
+
+  // 5.3 Foco: aviso do fim de fase (um por fase, venha de quantas janelas vier) e o modo
+  // pausa (pausa a mídia de todas as guias de todas as janelas).
+  const notifyFocus = focusTools.createFocusNotifier({
+    show: ({ title, body }) => {
+      if (!Notification.isSupported()) return;
+      new Notification({ title, body, silent: true }).show();
+    },
+  });
+  ipcMain.handle("focus:notify", (event, payload) => {
+    if (!ctxOfEvent(event)) return { first: false };
+    return notifyFocus(payload);
+  });
+  ipcMain.handle("focus:pause-media", async (event) => {
+    if (!ctxOfEvent(event)) return { paused: 0 };
+    const pages = [...contexts.values()].flatMap((ctx) =>
+      [...ctx.views.values()].map((entry) => entry.view.webContents),
+    );
+    return { paused: await focusTools.pauseMediaIn(pages) };
   });
 
   // "Mover para nova janela": o WebContentsView muda de janela sem recarregar a página.
@@ -10636,7 +10680,14 @@ app.whenReady().then(() => {
   if (database) {
     windowStore = createWindowStore({ database });
     const previous = windowStore.beginRun();
-    removeOrphanSessionPartitions(windowStore.load());
+    // 5.3: as Session Tabs guardadas em "Sessões salvas" também ficam.
+    let savedSessions = [];
+    try {
+      savedSessions = focusTools.savedSessionRecords(database.loadState().savedSessions);
+    } catch {
+      savedSessions = [];
+    }
+    removeOrphanSessionPartitions([...windowStore.load(), ...savedSessions]);
     startup = { ...previous, restoredWindows: 0 };
     // Passado um minuto aberto, um crash não é mais "logo ao abrir".
     setTimeout(

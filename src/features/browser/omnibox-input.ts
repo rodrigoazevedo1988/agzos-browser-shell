@@ -41,6 +41,7 @@ export const INTERNAL_PAGES: Record<string, string> = {
   "agzos://ajuda/pdf-tools": "Ajuda do PDF Tools",
   "agzos://imagem": "Agzos Imagem",
   "agzos://conta": "Conta Agzos",
+  "agzos://sessoes": "Sessões salvas",
 };
 
 /** Outros nomes que levam às mesmas páginas (como o chrome://settings). */
@@ -55,6 +56,7 @@ const INTERNAL_ALIASES: Record<string, string> = {
   "agzos://help/pdf-tools": "agzos://ajuda/pdf-tools",
   "agzos://account": "agzos://conta",
   "agzos://perfis": "agzos://conta",
+  "agzos://sessions": "agzos://sessoes",
 };
 
 export function resolveInput(raw: string, engine: EngineId): Entry | null {

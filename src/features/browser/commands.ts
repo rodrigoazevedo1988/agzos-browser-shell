@@ -62,6 +62,11 @@ export type CommandId =
   | "flix.sendLink"
   | "flix.sendMedia"
   | "notes.toggle"
+  | "sessions.open"
+  | "sessions.save"
+  | "focus.toggle"
+  | "focus.timer"
+  | "focus.pause"
   | "ports.open"
   | "scratchpad.open"
   | "scratchpad.capture"
@@ -205,6 +210,16 @@ export type CommandContext = {
     devtoolsEnabled: () => boolean;
     /** 4.8: lado do DevTools no workspace (move o da guia ativa, se aberto). */
     devtoolsSide: (side: "right" | "bottom" | "window") => void;
+    /** 5.3: flags named_sessions e focus_tools (Configurações → Recursos). */
+    sessionsEnabled: () => boolean;
+    focusEnabled: () => boolean;
+    /** 5.3: agzos://sessoes e "salvar esta janela" direto, com o nome padrão. */
+    openSavedSessions: () => void;
+    saveSession: () => void;
+    /** 5.3 Foco: painel, iniciar/pausar o Pomodoro e o modo pausa (entra ou sai). */
+    toggleFocus: () => void;
+    toggleFocusTimer: () => void;
+    togglePauseMode: () => void;
   };
 };
 
@@ -897,6 +912,43 @@ export const commands: Command[] = [
     label: "Notas desta página",
     shortcuts: [{ key: "m", shift: true }],
     run: ({ ui }) => ui.toggleNotes(),
+  },
+  {
+    id: "sessions.open",
+    label: "Sessões salvas",
+    visible: ({ ui }) => ui.sessionsEnabled(),
+    enabled: ({ ui }) => ui.sessionsEnabled(),
+    run: ({ ui }) => ui.openSavedSessions(),
+  },
+  {
+    id: "sessions.save",
+    label: "Salvar as guias desta janela como sessão",
+    visible: ({ ui }) => ui.sessionsEnabled(),
+    enabled: ({ ui, state }) => ui.sessionsEnabled() && state.tabs.some((tab) => !tab.private),
+    run: ({ ui }) => ui.saveSession(),
+  },
+  {
+    id: "focus.toggle",
+    label: "Foco (Pomodoro e tarefas)",
+    visible: ({ ui }) => ui.focusEnabled(),
+    enabled: ({ ui }) => ui.focusEnabled(),
+    run: ({ ui }) => ui.toggleFocus(),
+  },
+  {
+    id: "focus.timer",
+    label: "Iniciar ou pausar o Pomodoro",
+    visible: ({ ui }) => ui.focusEnabled(),
+    enabled: ({ ui }) => ui.focusEnabled(),
+    run: ({ ui }) => ui.toggleFocusTimer(),
+  },
+  {
+    id: "focus.pause",
+    label: "Modo pausa",
+    // Pausa a mídia de todas as guias e cobre a janela; o mesmo atalho (ou Esc) volta.
+    shortcuts: [{ key: "p", alt: true, shift: true }],
+    visible: ({ ui }) => ui.focusEnabled(),
+    enabled: ({ ui }) => ui.focusEnabled(),
+    run: ({ ui }) => ui.togglePauseMode(),
   },
   {
     id: "control.open",

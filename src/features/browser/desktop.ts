@@ -8,6 +8,7 @@ import type { DesktopEditor } from "@/features/editor/bridge";
 import type { DesktopFormFill, FormFillTabEvent } from "@/features/key/form-fill";
 import type { GestureConfig, GestureId } from "@/features/gestures/gestures";
 import type { OverlayPayload } from "./overlay/bridge";
+import type { SavedWindow } from "@/features/sessions/model";
 import type { PanelKind } from "./overlay/panels";
 import type { TabCard } from "./tab-preview";
 import type { Credential, HistoryUrl, HistoryVisit, KeyState, Tab, VaultEntry } from "./types";
@@ -642,8 +643,28 @@ export type DesktopBridge = DesktopExtras & {
   suggest(engine: string, text: string): Promise<string[]>;
   /** Menu nativo; devolve o id escolhido ou null. */
   showMenu(items: NativeMenuItem[]): Promise<string | null>;
-  /** Janela nova (vazia, ou com `url` numa guia). */
-  newWindow(options?: { url?: string }): Promise<void>;
+  /**
+   * Janela nova (vazia, ou com `url` numa guia). 5.3: com `session`, abre as guias de uma
+   * sessão salva (só a ativa carrega).
+   */
+  newWindow(options?: {
+    url?: string;
+    session?: SavedWindow;
+  }): Promise<{ ok: boolean } | undefined>;
+  /** 5.3: sessões (guias) das outras janelas do mesmo perfil, para "Todas as janelas". */
+  sessionWindows(): Promise<unknown[]>;
+  /**
+   * 5.3 Foco: fim de uma fase. Só a primeira janela a pedir recebe `first: true` (toca o
+   * som); o aviso do sistema sai uma vez, quando `show`.
+   */
+  focusNotify(payload: {
+    key: string;
+    title: string;
+    body: string;
+    show: boolean;
+  }): Promise<{ first: boolean }>;
+  /** 5.3 Modo pausa: pausa vídeo e áudio de todas as guias abertas. */
+  focusPauseMedia(): Promise<{ paused: number }>;
   /** Leva a guia (e a página viva) para uma janela nova. */
   moveTabToWindow(id: number, tab: Tab): Promise<{ ok: boolean }>;
   /** Guias que a casca conhece: o main fecha as outras (casca recarregada). */

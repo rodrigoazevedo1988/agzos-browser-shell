@@ -259,6 +259,7 @@ module.exports = {
   safeSession,
   tabCount,
   parseRecords,
+  validSession,
   STABLE_AFTER_MS,
   MAX_WINDOWS,
 };

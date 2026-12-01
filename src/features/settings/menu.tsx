@@ -18,6 +18,8 @@ import {
   AppWindow,
   Sparkles,
   SquareTerminal,
+  Layers,
+  Timer,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
@@ -37,6 +39,8 @@ export type AppMenuAction =
   | "page.capture"
   | "ai.toggle"
   | "terminal.toggle"
+  | "sessions.open"
+  | "focus.toggle"
   | "settings.open"
   | "account.open"
   | "whats-new"
@@ -66,6 +70,8 @@ export function AppMenu({
   canZoom,
   canFind,
   dark,
+  sessions = false,
+  focus = false,
   onAction,
   onZoom,
   onFullscreen,
@@ -81,6 +87,9 @@ export function AppMenu({
   canZoom: boolean;
   canFind: boolean;
   dark: boolean;
+  /** 5.3: Sessões salvas e Foco (flags named_sessions e focus_tools). */
+  sessions?: boolean;
+  focus?: boolean;
   onAction: (action: AppMenuAction) => void;
   onZoom: (direction: -1 | 0 | 1) => void;
   onFullscreen: () => void;
@@ -159,6 +168,13 @@ export function AppMenu({
         icon: SquareTerminal,
         shortcut: isMac ? "⌘⌥T" : "Ctrl+Alt+T",
         hidden: !desktop,
+      },
+      { action: "sessions.open", label: "Sessões salvas", icon: Layers, hidden: !sessions },
+      {
+        action: "focus.toggle",
+        label: "Foco (Pomodoro e tarefas)",
+        icon: Timer,
+        hidden: !focus,
       },
     ],
   ];

@@ -23,6 +23,7 @@ import {
   NOTES_LIMIT,
   NOTE_TEXT_LIMIT,
 } from "../types";
+import { restoreWindow, type SavedWindow } from "@/features/sessions/model";
 import { entryOf, orderTabs, workspaceOf, workspaceTabs } from "./selectors";
 import {
   CLOSED_TABS_LIMIT,
@@ -190,7 +191,12 @@ export type BrowserAction =
   | { type: "notes/set"; key: string; url: string; title: string; text: string; now: number }
   | { type: "notes/delete"; key: string }
   /** 4.7: ColorTools (histórico e paletas inteiros, a casca calcula). */
-  | { type: "colors/set"; library: ColorLibrary };
+  | { type: "colors/set"; library: ColorLibrary }
+  /**
+   * 5.3 Sessões salvas: abre as guias de uma janela salva no lugar das desta janela
+   * ("replace") ou junto delas ("append", versão web). Só a guia ativa carrega.
+   */
+  | { type: "session/open"; window: SavedWindow; mode: "replace" | "append" };
 
 function homeTab(id: number, isPrivate?: boolean, session?: TabSession): Tab {
   if (isPrivate) return { id, history: [homeEntry], index: 0, private: true };
@@ -684,6 +690,87 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         },
         tab,
       );
+    }
+
+    case "session/open": {
+      if (!action.window.tabs.length) return state;
+      const restored = restoreWindow(action.window, state.nextId);
+      if (action.mode === "append") {
+        // Na janela atual: as guias entram no workspace à vista, sem grupos nem divisão.
+        const tabs = restored.tabs.map((tab) =>
+          inWorkspace(withoutGroup(tab), state.activeWorkspaceId),
+        );
+        const active = tabs.find((tab) => tab.id === restored.activeId) ?? tabs[0]!;
+        return activate(
+          {
+            ...state,
+            tabs: [...state.tabs, ...tabs],
+            nextId: restored.nextId,
+            hibernated: [
+              ...state.hibernated,
+              ...tabs
+                .filter((tab) => tab.id !== active.id && entryOf(tab).kind === "page")
+                .map((tab) => tab.id),
+            ],
+          },
+          active,
+        );
+      }
+      const workspaces = restored.workspaces.some((item) => item.id === DEFAULT_WORKSPACE_ID)
+        ? restored.workspaces
+        : [...defaultWorkspaces, ...restored.workspaces];
+      const workspaceIds = new Set(workspaces.map((item) => item.id));
+      const groupIds = new Set(restored.groups.map((group) => group.id));
+      const tabs = restored.tabs.map((tab) => {
+        let next = tab;
+        if (next.workspaceId !== undefined && !workspaceIds.has(next.workspaceId)) {
+          next = inWorkspace(next, DEFAULT_WORKSPACE_ID);
+        }
+        if (next.groupId !== undefined && (!groupIds.has(next.groupId) || next.pinned)) {
+          next = withoutGroup(next);
+        }
+        return next;
+      });
+      const active = tabs.find((tab) => tab.id === restored.activeId) ?? tabs[0]!;
+      const pruned = pruneOrphans({
+        ...state,
+        tabs,
+        groups: restored.groups,
+        split: restored.split,
+      });
+      return {
+        ...state,
+        tabs,
+        groups: pruned.groups,
+        split: pruned.split,
+        workspaces,
+        activeWorkspaceId: workspaceOf(active),
+        workspaceActive: { [workspaceOf(active)]: active.id },
+        activeId: active.id,
+        nextId: restored.nextId,
+        address: entryOf(active).url,
+        addressEdited: false,
+        viewNav: null,
+        crashed: [],
+        crashReasons: {},
+        failed: {},
+        // Como ao abrir o app: só a guia ativa carrega; as outras esperam ser abertas.
+        hibernated: tabs
+          .filter((tab) => tab.id !== active.id && entryOf(tab).kind === "page")
+          .map((tab) => tab.id),
+        unresponsive: [],
+        pip: [],
+        videoWindow: [],
+        audioPlaying: [],
+        loginRejected: {},
+        requestedUrl: null,
+        blocked: {},
+        zoom: {},
+        find: null,
+        recent: [active.id],
+        switcher: null,
+        thumbnails: {},
+      };
     }
 
     case "tabs/reset": {

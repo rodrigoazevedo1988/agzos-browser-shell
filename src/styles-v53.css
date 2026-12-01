@@ -1,0 +1,422 @@
+/* 5.3: Sessões salvas (agzos://sessoes) e Foco (Pomodoro, modo pausa e tarefas). */
+
+.sessions-save {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13px;
+}
+.sessions-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+}
+.sessions-name input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 400;
+}
+.sessions-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sessions-scope legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.sessions-scope label,
+.sessions-pick label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.sessions-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  list-style: none;
+}
+.sessions-pick span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessions-pick small {
+  color: var(--muted-foreground);
+}
+.sessions-save-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  color: var(--muted-foreground);
+}
+.sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sessions-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.sessions-info {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sessions-info strong {
+  font-size: 14px;
+}
+.sessions-info small,
+.sessions-tabs {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.sessions-tabs {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessions-info input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.sessions-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Foco: painel à direita (mesma moldura das Notas). */
+.focus-panel {
+  display: flex;
+  flex: 0 0 320px;
+  flex-direction: column;
+  width: 320px;
+  min-width: 0;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+}
+.focus-timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+}
+.focus-phase {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  font-weight: 600;
+}
+.focus-phase span {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.focus-clock {
+  font-size: 44px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+}
+.focus-clock[data-status="paused"] {
+  opacity: 0.6;
+}
+.focus-progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
+}
+.focus-progress span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.25s linear;
+}
+.phase-short .focus-progress span,
+.phase-long .focus-progress span {
+  background: oklch(0.7 0.13 160);
+}
+.focus-controls {
+  display: flex;
+  gap: 6px;
+}
+.focus-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 12px;
+  text-decoration: underline;
+}
+.focus-settings {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 6px;
+  padding-top: 4px;
+}
+.focus-field {
+  display: grid;
+  grid-template-columns: 1fr 64px auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.focus-field input,
+.focus-add input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.focus-field input:focus,
+.focus-add input:focus {
+  border-color: var(--primary);
+}
+.focus-field small {
+  color: var(--muted-foreground);
+}
+.focus-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.focus-check.disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.focus-break {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.focus-break small {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.focus-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.focus-tasks h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.focus-tasks h3 small {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.focus-add {
+  display: flex;
+  gap: 6px;
+}
+.focus-add input {
+  flex: 1;
+  min-width: 0;
+}
+.focus-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.focus-task-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 4px 4px 4px 8px;
+  border-radius: 8px;
+  background: var(--background);
+}
+.focus-task-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.focus-task-list label span {
+  overflow-wrap: anywhere;
+}
+.focus-task-list li.done label span {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.focus-task-url {
+  display: inline-flex;
+  grid-column: 1;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 0 0 24px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 11.5px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-task-url svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.focus-task-actions {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1;
+}
+.focus-task-actions button {
+  width: 26px;
+  height: 26px;
+}
+.focus-task-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Indicador na barra: só aparece com o Pomodoro rodando ou pausado. */
+.focus-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.focus-indicator svg {
+  width: 13px;
+  height: 13px;
+  color: var(--primary);
+}
+.focus-indicator.phase-short svg,
+.focus-indicator.phase-long svg {
+  color: oklch(0.7 0.13 160);
+}
+.focus-indicator.paused {
+  opacity: 0.7;
+}
+
+/* Modo pausa: cobre a janela toda até o usuário voltar. */
+.pause-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: center;
+  animation: fade-in var(--dur-enter, 0.2s) var(--ease-out);
+}
+.pause-screen > svg {
+  width: 48px;
+  height: 48px;
+  color: var(--primary);
+}
+.pause-screen h2 {
+  margin: 0;
+  font-family: Georgia, serif;
+  font-size: 40px;
+  font-weight: 500;
+}
+.pause-screen p {
+  max-width: 420px;
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.pause-screen .pause-elapsed {
+  color: var(--foreground);
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.pause-screen small {
+  color: var(--muted-foreground);
+}
+@media (max-width: 900px) {
+  .focus-panel {
+    flex-basis: 260px;
+    width: 260px;
+  }
+}

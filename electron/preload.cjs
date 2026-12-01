@@ -106,6 +106,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   updateCheck: () => ipcRenderer.invoke("update:check"),
   updateInstall: () => ipcRenderer.invoke("update:install"),
   newWindow: (options) => ipcRenderer.invoke("window:new", options ?? {}),
+  // 5.3: Sessões salvas (guias das outras janelas) e Foco (aviso do fim de fase, modo pausa).
+  sessionWindows: () => ipcRenderer.invoke("sessions:windows"),
+  focusNotify: (payload) => ipcRenderer.invoke("focus:notify", payload),
+  focusPauseMedia: () => ipcRenderer.invoke("focus:pause-media"),
   moveTabToWindow: (id, tab) => ipcRenderer.invoke("tab:move-to-window", { id, tab }),
   syncTabs: (ids) => ipcRenderer.invoke("tabs:known", { ids }),
   pictureInPicture: (id, mode) => ipcRenderer.invoke("tab:pip", { id, mode }),

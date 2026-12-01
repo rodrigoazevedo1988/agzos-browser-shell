@@ -19,6 +19,10 @@ const FLAG_DEFAULTS = Object.freeze({
   editor: true,
   // 6.0: transmissão para Chromecast / Android TV pela ponte window.agzosCast.
   cast: true,
+  // 5.3: Sessões salvas (conjuntos de guias com nome) no menu ⋯ e na busca de comandos.
+  named_sessions: true,
+  // 5.3: Foco (Pomodoro, modo pausa e tarefas).
+  focus_tools: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
