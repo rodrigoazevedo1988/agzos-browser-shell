@@ -198,6 +198,7 @@ describe("migração da 1.3", () => {
         readerFontSize: 19,
         pipMode: "agzos",
         orientation: "vertical",
+        stackMode: "two-level",
         railCollapsed: true,
         pausedHosts: ["x.com"],
         castOrigins: ["https://flix.rsolutionsbr.com"],

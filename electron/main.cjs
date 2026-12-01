@@ -91,10 +91,12 @@ const {
   CHECK_INTERVAL_MS,
   hibernateConfigOf,
   canHibernate,
+  manualHibernateBlock,
   restorableHistory,
   EDITED_FORM_SOURCE,
 } = require("./hibernate.cjs");
 const { createGxControl, runSpeedTest } = require("./gx-control.cjs");
+const tabMoves = require("./tab-moves.cjs");
 const { createAi, AGENT_PLAN_SYSTEM, parseAgentPlan } = require("./ai.cjs");
 const { createAgzosSync } = require("./agzos-sync.cjs");
 const { createTerminals, cwdReader, terminalKeepsBrowserKey } = require("./terminal.cjs");
@@ -1487,8 +1489,48 @@ function buildTabContextMenu(ctx, context) {
       ),
     });
   }
+  const stack =
+    context.stacks && context.stack && Number.isSafeInteger(context.stack.id)
+      ? context.stack
+      : null;
   if (Number.isSafeInteger(context.groupId)) {
-    items.push(action("group.leave", "Remover do grupo"));
+    items.push(action("group.leave", stack ? "Tirar da pilha" : "Remover do grupo"));
+  }
+  // 5.3: pilhas de guias.
+  if (context.stacks) {
+    items.push(
+      { type: "separator" },
+      action("stack.create", "Empilhar guias selecionadas", {
+        enabled: Number(context.stackCount) > 1,
+      }),
+    );
+  }
+  if (stack) {
+    const stackWorkspaces = workspaces.filter((item) => item?.id !== context.workspaceId);
+    items.push({
+      label: `Pilha "${menuText(stack.title, "Pilha")}"`,
+      submenu: [
+        action("stack.rename", "Renomear pilha…"),
+        action("stack.hibernate", "Hibernar pilha"),
+        action("stack.move-to-window", "Mover pilha para nova janela"),
+        ...(stackWorkspaces.length
+          ? [
+              {
+                label: "Mover pilha para workspace",
+                submenu: stackWorkspaces.map((item) =>
+                  action(
+                    `stack.workspace:${Number(item.id)}`,
+                    `${menuText(item.icon, "").slice(0, 4)} ${menuText(item.name, "Workspace")}`.trim(),
+                  ),
+                ),
+              },
+            ]
+          : []),
+        { type: "separator" },
+        action("stack.ungroup", "Desfazer pilha"),
+        action("stack.close", "Fechar pilha"),
+      ],
+    });
   }
   items.push({ type: "separator" });
   if (context.inSplit) {
@@ -1519,6 +1561,9 @@ function buildTabContextMenu(ctx, context) {
     { type: "separator" },
     action("tab.toggle-pin", pinned ? "Desfixar" : "Fixar"),
     action("tab.hibernate", "Hibernar guia", { enabled: Boolean(loaded && !active) }),
+    action("tabs.hibernate-others", "Hibernar outras guias", {
+      enabled: [...ctx.views.keys()].some((id) => id !== tabId && id !== ctx.activeTabId),
+    }),
   );
   if (audio || muted) {
     items.push(action("tab.toggle-mute", muted ? "Ativar som do site" : "Desativar som do site"));
@@ -2135,6 +2180,9 @@ function forwardAppShortcut(ctx, input, event, { page = false, contents = null }
   send(ctx, "agzos:hotkey", {
     // A casca desenha o seletor na camada (a página continua à vista e com o foco).
     layer,
+    // 5.3: tecla vinda da página. A casca só troca Ctrl+N por "conversa nova" quando o
+    // foco está mesmo no Agzos AI; com o foco na página, o foco da casca que volta não conta.
+    fromPage: Boolean(page),
     key: shortcutKey(input),
     shift: Boolean(input.shift),
     alt: Boolean(input.alt),
@@ -2934,6 +2982,84 @@ function rememberBounds(ctx) {
   });
 }
 
+/**
+ * 5.3: tira as páginas das guias `ids` desta janela (sem fechar) para outra adotar. A
+ * janela de vídeo e o DevTools encaixado voltam/fecham antes (são da janela antiga).
+ * Devolve, na mesma ordem, { id (1…n na janela nova), view, history }.
+ */
+function detachTabViews(ctx, ids) {
+  closePanelLayer(ctx, { notify: true });
+  const moved = ids.map((id, index) => {
+    // A janela de vídeo devolve a página para esta janela antes (4.9).
+    if (videoWindow && videoWindow.view === ctx.views.get(id)?.view) closeVideoWindow();
+    const entry = ctx.views.get(id);
+    // 4.8: o dock do DevTools é filho da janela antiga; fecha antes de mudar.
+    if (entry) devtoolsDocks.close(entry.view.webContents);
+    if (entry) {
+      ctx.window.contentView.removeChildView(entry.view);
+      ctx.views.delete(id);
+      tabOfContents.delete(entry.view.webContents.id);
+    }
+    ctx.crashed.delete(id);
+    ctx.rejected.delete(id);
+    ctx.failed.delete(id);
+    ctx.unresponsive.delete(id);
+    ctx.covered.delete(id);
+    const history = ctx.hibernated.get(id) ?? null;
+    ctx.hibernated.delete(id);
+    if (ctx.activeTabId === id) ctx.activeTabId = null;
+    return { id: index + 1, view: entry?.view ?? null, history };
+  });
+  applyLayout(ctx);
+  return moved;
+}
+
+/** Outra janela do navegador (mesmo perfil, visível) sob o ponto da tela, a mais recente primeiro. */
+function windowAtPoint(point, source) {
+  const candidates = [lastFocused, ...contexts.values()].filter(
+    (ctx, index, list) =>
+      ctx &&
+      list.indexOf(ctx) === index &&
+      ctx !== source &&
+      !ctx.window.isDestroyed() &&
+      ctx.window.isVisible() &&
+      !ctx.window.isMinimized() &&
+      // A partição das guias é a do perfil: guia não muda de perfil.
+      (ctx.profile ?? null) === (source.profile ?? null),
+  );
+  return candidates.find((ctx) => tabMoves.pointInBounds(point, ctx.window.getBounds())) ?? null;
+}
+
+// Guias soltas numa janela, esperando a casca dela dar os ids (token → pedido).
+const pendingAdoptions = new Map();
+const ADOPTION_TIMEOUT_MS = 10_000;
+
+function offerAdoption(target, request, moved) {
+  const token = require("node:crypto").randomBytes(12).toString("hex");
+  const content = target.window.getContentBounds();
+  const timer = setTimeout(() => {
+    // A casca não respondeu: as guias abrem numa janela nova (nada se perde).
+    if (!pendingAdoptions.delete(token)) return;
+    createWindow({ near: target, session: tabMoves.movedSession(request), adopt: moved });
+  }, ADOPTION_TIMEOUT_MS);
+  pendingAdoptions.set(token, { target, moved, timer });
+  send(target, "agzos:adopt-tabs", {
+    token,
+    tabs: request.tabs,
+    live: moved.map((item) => Boolean(item.view)),
+    stack: request.stack,
+    point: request.point
+      ? { x: request.point.x - content.x, y: request.point.y - content.y }
+      : null,
+  });
+  if (!target.window.isDestroyed()) target.window.focus();
+}
+
+/** A janela ficou sem guias (todas foram para outra): fecha, como no Chrome. */
+function closeEmptiedWindow(ctx) {
+  if (!ctx.window.isDestroyed() && contexts.size > 1) ctx.window.close();
+}
+
 /** Guia que já existe (movida de outra janela) entra nesta janela com o id `id`. */
 function adoptView(ctx, id, moved) {
   if (moved.history) ctx.hibernated.set(id, moved.history);
@@ -2955,11 +3081,13 @@ function createWindow({
   session: initial = null,
   adopt = null,
   profile: chosenProfile,
+  bounds: forcedBounds = null,
 } = {}) {
   // Perfil da conta Google (guias na partição dele): o escolhido ou o da janela de origem
   // (nova janela, link em nova janela, guia movida).
   const profile = chosenProfile !== undefined ? chosenProfile : (near?.profile ?? null);
-  let bounds = fitBounds(record?.bounds, workAreas());
+  // 5.3: guia destacada abre a janela onde foi solta.
+  let bounds = fitBounds(forcedBounds ?? record?.bounds, workAreas());
   if (!bounds && near && !near.window.isDestroyed()) {
     let area = null;
     try {
@@ -3044,7 +3172,10 @@ function createWindow({
   const shellId = window.webContents.id;
   contexts.set(shellId, ctx);
   lastFocused = ctx;
-  if (adopt) adoptView(ctx, adopt.id, adopt);
+  // Guias movidas de outra janela (uma ou a pilha inteira).
+  for (const moved of Array.isArray(adopt) ? adopt : adopt ? [adopt] : []) {
+    adoptView(ctx, moved.id, moved);
+  }
 
   window.once("ready-to-show", () => {
     if (record?.maximized) window.maximize();
@@ -3289,6 +3420,42 @@ async function hibernateTab(ctx, id, { force = false } = {}) {
   return true;
 }
 
+/** O que as regras de hibernação (hibernate.cjs) precisam saber da guia. */
+function hibernationCandidate(ctx, id, entry) {
+  const contents = entry.view.webContents;
+  return {
+    visible: paneIds(ctx).includes(id),
+    hiddenSince: entry.hiddenSince,
+    audible: contents.isCurrentlyAudible(),
+    loading: contents.isLoading(),
+    // O estado de PiP chega por evento (pipContents), sem sondar a página: um
+    // round-trip por frame a cada minuto segurava o processo principal. A janela de
+    // vídeo (4.9) conta como PiP.
+    capturing:
+      capturingContents.has(contents) ||
+      pipContents.has(contents) ||
+      Boolean(videoWindow && videoWindow.view === entry.view),
+    pendingPermission: hasPendingPermission(contents),
+    fullscreen: ctx.fullscreenActive && id === ctx.activeTabId,
+    devtools: contents.isDevToolsOpened() || devtoolsDocks.isOpen(contents),
+  };
+}
+
+/**
+ * 5.3: hibernação pedida pelo usuário. Sem esperar o tempo sem uso, mas com as mesmas
+ * regras da automática; devolve o motivo quando não pode (a casca avisa).
+ */
+async function hibernateOnRequest(ctx, id) {
+  const entry = ctx.views.get(id);
+  if (!entry || entry.view.webContents.isDestroyed()) return { ok: false, reason: "unloaded" };
+  const blocked = manualHibernateBlock(hibernationCandidate(ctx, id, entry));
+  if (blocked) return { ok: false, reason: blocked };
+  if (await hasEditedForm(entry.view.webContents)) return { ok: false, reason: "edited" };
+  // Já conferiu o formulário: não pergunta de novo à página.
+  const ok = await hibernateTab(ctx, id, { force: true });
+  return ok ? { ok: true } : { ok: false, reason: ctx.views.has(id) ? "visible" : "unloaded" };
+}
+
 let hibernationRunning = false;
 
 async function checkHibernation() {
@@ -3300,18 +3467,7 @@ async function checkHibernation() {
       for (const [id, entry] of [...ctx.views]) {
         const contents = entry.view.webContents;
         if (contents.isDestroyed()) continue;
-        const candidate = {
-          visible: paneIds(ctx).includes(id),
-          hiddenSince: entry.hiddenSince,
-          audible: contents.isCurrentlyAudible(),
-          loading: contents.isLoading(),
-          // O estado de PiP chega por evento (pipContents), sem sondar a página: um
-          // round-trip por frame a cada minuto segurava o processo principal.
-          capturing: capturingContents.has(contents) || pipContents.has(contents),
-          pendingPermission: hasPendingPermission(contents),
-          fullscreen: ctx.fullscreenActive && id === ctx.activeTabId,
-          devtools: contents.isDevToolsOpened() || devtoolsDocks.isOpen(contents),
-        };
+        const candidate = hibernationCandidate(ctx, id, entry);
         if (canHibernate(candidate, { now, afterMs: hibernateConfig.afterMs })) {
           await hibernateTab(ctx, id);
         }
@@ -6235,30 +6391,52 @@ function registerIpc() {
   });
 
   // "Mover para nova janela": o WebContentsView muda de janela sem recarregar a página.
-  ipcMain.handle("tab:move-to-window", (event, { id, tab }) => {
+  ipcMain.handle("tab:move-to-window", (event, { id, tab } = {}) => {
     const ctx = ctxOfEvent(event);
-    if (!ctx || typeof tab !== "object" || tab === null || !Array.isArray(tab.history)) {
+    if (!ctx || !Number.isSafeInteger(id)) return { ok: false };
+    const request = tabMoves.validMoveRequest({ ids: [id], tabs: [tab] }, MAX_SESSION_BYTES);
+    if (!request) return { ok: false };
+    const moved = detachTabViews(ctx, request.ids);
+    createWindow({ near: ctx, session: tabMoves.movedSession(request), adopt: moved });
+    return { ok: true, target: "new" };
+  });
+
+  // 5.3: destacar guia (ou pilha) arrastando para fora da barra. Solta sobre outra janela
+  // do navegador (mesmo perfil), entra nela; senão abre uma janela nova onde foi solta.
+  ipcMain.handle("tabs:move-to-window", (event, payload = {}) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || ctx.window.isDestroyed()) return { ok: false };
+    const request = tabMoves.validMoveRequest(payload, MAX_SESSION_BYTES);
+    if (!request) return { ok: false };
+    const target = request.point ? windowAtPoint(request.point, ctx) : null;
+    if (target) {
+      const moved = detachTabViews(ctx, request.ids);
+      offerAdoption(target, request, moved);
+      if (request.all) setTimeout(() => closeEmptiedWindow(ctx), 0);
+      return { ok: true, target: "existing" };
+    }
+    // Sozinha na janela e solta no vazio: não há o que destacar.
+    if (request.all && request.point) return { ok: false };
+    const moved = detachTabViews(ctx, request.ids);
+    const bounds = request.point
+      ? tabMoves.boundsAtPoint(ctx.window.getNormalBounds(), request.point)
+      : null;
+    createWindow({ near: ctx, session: tabMoves.movedSession(request), adopt: moved, bounds });
+    return { ok: true, target: "new" };
+  });
+
+  // A casca da janela de destino deu ids às guias recebidas: as páginas entram nela.
+  ipcMain.handle("tabs:claim-adopted", (event, { token, ids } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const pending = typeof token === "string" ? pendingAdoptions.get(token) : null;
+    if (!ctx || !pending || pending.target !== ctx || !Array.isArray(ids)) return { ok: false };
+    if (ids.length !== pending.moved.length || !ids.every(Number.isSafeInteger)) {
       return { ok: false };
     }
-    if (JSON.stringify(tab).length > MAX_SESSION_BYTES) return { ok: false };
-    closePanelLayer(ctx, { notify: true });
-    if (videoWindow && videoWindow.view === ctx.views.get(id)?.view) closeVideoWindow();
-    const entry = ctx.views.get(id);
-    const moved = { id: 1, view: entry?.view ?? null, history: ctx.hibernated.get(id) ?? null };
-    // 4.8: o dock do DevTools é filho da janela antiga; fecha antes de mudar.
-    if (entry) devtoolsDocks.close(entry.view.webContents);
-    if (entry) {
-      ctx.window.contentView.removeChildView(entry.view);
-      ctx.views.delete(id);
-      ctx.crashed.delete(id);
-      ctx.rejected.delete(id);
-      ctx.failed.delete(id);
-      ctx.unresponsive.delete(id);
-    }
-    ctx.hibernated.delete(id);
-    if (ctx.activeTabId === id) ctx.activeTabId = null;
+    pendingAdoptions.delete(token);
+    clearTimeout(pending.timer);
+    pending.moved.forEach((moved, index) => adoptView(ctx, ids[index], moved));
     applyLayout(ctx);
-    createWindow({ near: ctx, session: tabSession(tab), adopt: moved });
     return { ok: true };
   });
 
@@ -6275,9 +6453,10 @@ function registerIpc() {
     togglePictureInPicture(tabContents(ctxOfEvent(event), id), mode),
   );
 
-  ipcMain.handle("tab:hibernate", async (event, { id }) => {
+  ipcMain.handle("tab:hibernate", async (event, { id } = {}) => {
     const ctx = ctxOfEvent(event);
-    return { ok: ctx ? await hibernateTab(ctx, id, { force: true }) : false };
+    if (!ctx || !Number.isSafeInteger(id)) return { ok: false, reason: "unloaded" };
+    return hibernateOnRequest(ctx, id);
   });
 
   // GX Control: retrato de uso (totais do app, guias desta janela), teste de velocidade e

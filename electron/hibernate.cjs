@@ -34,6 +34,28 @@ function canHibernate(tab, { now, afterMs }) {
   );
 }
 
+/**
+ * 5.3: hibernação pedida pelo usuário ("Hibernar guia", "Hibernar outras", "Hibernar
+ * pilha"). Não espera o tempo sem uso, mas respeita as mesmas regras de `canHibernate`;
+ * devolve o primeiro motivo que impede (a casca mostra o aviso) ou null.
+ */
+function manualHibernateBlock(tab) {
+  if (!tab) return "unloaded";
+  for (const reason of [
+    "visible",
+    "audible",
+    "capturing",
+    "pendingPermission",
+    "fullscreen",
+    "devtools",
+    "loading",
+    "edited",
+  ]) {
+    if (tab[reason]) return reason;
+  }
+  return null;
+}
+
 // Roda num mundo isolado da página: algum campo com texto diferente do inicial?
 const EDITED_FORM_SOURCE = `(() => {
   const fields = document.querySelectorAll("input, textarea, select");
@@ -82,6 +104,7 @@ module.exports = {
   CHECK_INTERVAL_MS,
   hibernateConfigOf,
   canHibernate,
+  manualHibernateBlock,
   restorableHistory,
   EDITED_FORM_SOURCE,
 };

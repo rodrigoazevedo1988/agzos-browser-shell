@@ -29,6 +29,8 @@ const FLAG_DEFAULTS = Object.freeze({
   named_sessions: true,
   // 5.3: Foco (Pomodoro, modo pausa e tarefas).
   focus_tools: true,
+  // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
+  tab_stacks: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

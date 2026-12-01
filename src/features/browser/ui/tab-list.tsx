@@ -1,4 +1,11 @@
-import { Layers, PanelLeftClose, PanelLeftOpen, Plus, VenetianMask } from "lucide-react";
+import {
+  ChevronDown,
+  Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  VenetianMask,
+} from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -13,7 +20,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import type { Tab, TabGroup } from "../types";
+import symbolUrl from "@/assets/agzos-symbol-red.svg";
+
+import { entryOf } from "../store/selectors";
+import type { StackMode } from "../store/state";
+import { isStack, type Tab, type TabGroup } from "../types";
 import { GROUP_COLORS } from "./group-colors";
 import { TabItem, type TabHandlers } from "./tab-item";
 
@@ -30,10 +41,8 @@ type ListProps = {
   /** 4.5: Session Tab (login separado); só no app. */
   onNewSessionTab?: (() => void) | undefined;
   onStripMenu: (event: MouseEvent) => void;
-  /** Guia arrastada para `index` da ordem exibida (contada sem ela). */
-  onMoveTab: (id: number, index: number) => void;
-  /** 5.3: guia arrastada para fora da barra, sobre os panes do tiling. */
-  tileDrag?: TileDragHandlers | undefined;
+  /** Guia arrastada para antes de `before` (null: fim), na ordem do workspace. */
+  onMoveTab: (id: number, before: number | null) => void;
   /** Grupos de guias (2.0): o chip do grupo aparece antes das guias dele. */
   groups?: TabGroup[];
   /** Guias da tela dividida (marcadas na barra). */
@@ -42,15 +51,39 @@ type ListProps = {
   onGroupMenu?: (event: MouseEvent, group: TabGroup) => void;
   /** Botão do workspace, no começo da barra. */
   leading?: ReactNode;
+  // --- 5.3: pilhas, seleção múltipla e destacar ---
+  /** Flag tab_stacks: soltar uma guia parada sobre outra empilha. */
+  stacksEnabled?: boolean;
+  stackMode?: StackMode;
+  /** Guia que representa a pilha (a ativa ou a usada por último). */
+  stackLeadOf?: (groupId: number) => Tab | undefined;
+  selected?: readonly number[];
+  onStackDrop?: (id: number, onto: number) => void;
+  onMoveStack?: (groupId: number, before: number | null) => void;
+  /** Clique no chip da pilha (duas barras: vai para a guia dela; acordeão: abre/fecha). */
+  onStackClick?: (group: TabGroup) => void;
+  onStackMenu?: (event: MouseEvent, group: TabGroup) => void;
+  /** Arrastou para fora da barra/janela e soltou: `point` em coordenadas da tela. */
+  onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
+  /** 5.3: guia arrastada para fora da barra, sobre os panes do tiling. */
+  tileDrag?: TileDragHandlers | undefined;
 };
 
+export type DragTarget = { kind: "tab"; id: number } | { kind: "stack"; groupId: number };
+
 const DRAG_THRESHOLD = 6;
+/** Parado em cima de outra guia por este tempo, soltar empilha (5.3). */
+const STACK_DWELL_MS = 450;
+/** Distância além da barra (px) a partir da qual a guia é destacada. */
+const DETACH_DISTANCE = 48;
+
 /** Distância além da barra a partir da qual o arraste passa a mirar os panes (5.3). */
 const TILE_DRAG_MARGIN = 16;
 
 /**
  * 5.3: arrastar uma guia para fora da barra mira o tiling. `move` diz se há um pane sob
  * o ponteiro, `end` solta (true quando a guia foi para o tiling) e `leave` volta à barra.
+ * Fora da barra e longe de qualquer pane, soltar destaca a guia para outra janela.
  */
 export type TileDragHandlers = {
   move: (id: number, point: { x: number; y: number }) => boolean;
@@ -60,22 +93,43 @@ export type TileDragHandlers = {
 
 type Drop = { id: number; index: number; before: number | null };
 
+type DragOptions = {
+  vertical: boolean;
+  onMove: (id: number, before: number | null) => void;
+  onMoveStack?: ((groupId: number, before: number | null) => void) | undefined;
+  onStackDrop?: ((id: number, onto: number) => void) | undefined;
+  onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
+  tileDrag?: TileDragHandlers | undefined;
+};
+
 /**
  * Arrastar para reordenar (ponteiro, não o drag-and-drop do HTML: sem imagem fantasma e
  * igual no Electron). A guia segue o mouse e uma linha mostra onde ela vai cair; soltar
  * move, Esc cancela. O clique que termina o arraste não ativa a guia.
+ * 5.3: parada sobre outra guia, soltar empilha; arrastada para fora da barra (ou da
+ * janela), soltar destaca a guia (ou a pilha) para outra janela.
  */
-function useTabDrag(
-  vertical: boolean,
-  onMove: (id: number, index: number) => void,
-  tileDrag?: TileDragHandlers,
-) {
+function useTabDrag({
+  vertical,
+  onMove,
+  onMoveStack,
+  onStackDrop,
+  onDetach,
+  tileDrag,
+}: DragOptions) {
   const [drop, setDrop] = useState<Drop | null>(null);
+  const [onto, setOnto] = useState<number | null>(null);
+  const [detaching, setDetaching] = useState(false);
   const suppressClick = useRef(false);
-  const onMoveRef = useRef(onMove);
-  onMoveRef.current = onMove;
-  const tileDragRef = useRef(tileDrag);
-  tileDragRef.current = tileDrag;
+  const options = useRef<DragOptions>({
+    vertical,
+    onMove,
+    onMoveStack,
+    onStackDrop,
+    onDetach,
+    tileDrag,
+  });
+  options.current = { vertical, onMove, onMoveStack, onStackDrop, onDetach, tileDrag };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -84,76 +138,175 @@ function useTabDrag(
     if (!element || (event.target as HTMLElement).closest("[data-no-drag], .tab-close, .tab-pin"))
       return;
     const list = event.currentTarget;
+    const stackId = element.dataset["stackId"] ? Number(element.dataset["stackId"]) : null;
     const id = Number(element.dataset["tabId"]);
+    const target: DragTarget =
+      stackId !== null ? { kind: "stack", groupId: stackId } : { kind: "tab", id };
+    const pointerId = event.pointerId;
     const start = vertical ? event.clientY : event.clientX;
     let dragging = false;
     let current: Drop | null = null;
-    // 5.3: ponteiro fora da barra (mirando os panes do tiling).
+    let hover: number | null = null;
+    let stackOnto: number | null = null;
     let outside = false;
+    // 5.3: fora da barra mirando o tiling; `overPane` quando há um pane sob o ponteiro.
+    let tileOut = false;
+    let overPane = false;
+    let dwellTimer: number | null = null;
+
+    // A pilha arrastada leva junto as guias dela que estiverem à vista (acordeão).
+    const isMine = (item: HTMLElement) =>
+      item === element || (stackId !== null && item.dataset["stackMember"] === String(stackId));
+    const others = () =>
+      [...list.querySelectorAll<HTMLElement>('[role="tab"]')].filter((item) => !isMine(item));
 
     const targetOf = (position: number): Drop => {
-      const others = [...list.querySelectorAll<HTMLElement>('[role="tab"]')].filter(
-        (item) => item !== element,
-      );
+      const items = others();
       let index = 0;
-      for (const item of others) {
+      for (const item of items) {
         const rect = item.getBoundingClientRect();
         const middle = vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2;
         if (position > middle) index += 1;
       }
-      const before = others[index] ? Number(others[index]!.dataset["tabId"]) : null;
+      const before = items[index] ? Number(items[index]!.dataset["tabId"]) : null;
       return { id, index, before };
     };
 
-    const finish = (commit: boolean) => {
+    /** Guia sob o ponteiro, no miolo dela: candidata a empilhar (pilha: a que a representa). */
+    const ontoAt = (x: number, y: number): number | null => {
+      if (target.kind !== "tab" || !options.current.onStackDrop) return null;
+      for (const item of others()) {
+        const rect = item.getBoundingClientRect();
+        const inside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+        if (!inside) continue;
+        const [from, size, at] = vertical ? [rect.top, rect.height, y] : [rect.left, rect.width, x];
+        if (at < from + size * 0.25 || at > from + size * 0.75) return null;
+        return Number(item.dataset["leadId"] ?? item.dataset["tabId"]);
+      }
+      return null;
+    };
+
+    const isOutside = (x: number, y: number) => {
+      if (!options.current.onDetach) return false;
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return true;
+      const rect = list.getBoundingClientRect();
+      return vertical
+        ? x > rect.right + DETACH_DISTANCE || x < rect.left - DETACH_DISTANCE
+        : y > rect.bottom + DETACH_DISTANCE || y < rect.top - DETACH_DISTANCE;
+    };
+
+    const clearDwell = () => {
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+      dwellTimer = null;
+    };
+
+    const finish = (commit: boolean, point?: { x: number; y: number }) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key, true);
+      clearDwell();
+      try {
+        if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+      } catch {
+        // Ponteiro já solto.
+      }
       element.style.transform = "";
-      element.classList.remove("dragging");
+      element.classList.remove("dragging", "detaching");
       if (dragging) {
         suppressClick.current = true;
         window.setTimeout(() => (suppressClick.current = false), 0);
-        if (outside && tileDragRef.current) tileDragRef.current.end(id, commit);
-        else if (commit && current) onMoveRef.current(current.id, current.index);
+        const opts = options.current;
+        const tiled = tileOut ? (opts.tileDrag?.end(id, commit && overPane) ?? false) : false;
+        if (tiled) {
+          // A guia foi para o tiling.
+        } else if (commit && outside && point) opts.onDetach?.(target, point);
+        else if (commit && stackOnto !== null && target.kind === "tab") {
+          opts.onStackDrop?.(target.id, stackOnto);
+        } else if (commit && current) {
+          if (target.kind === "stack") opts.onMoveStack?.(target.groupId, current.before);
+          else opts.onMove(target.id, current.before);
+        }
       }
       setDrop(null);
+      setOnto(null);
+      setDetaching(false);
     };
     const move = (moveEvent: PointerEvent) => {
       const position = vertical ? moveEvent.clientY : moveEvent.clientX;
       if (!dragging) {
-        if (Math.abs(position - start) < DRAG_THRESHOLD) return;
+        const cross = vertical
+          ? moveEvent.clientX - event.clientX
+          : moveEvent.clientY - event.clientY;
+        if (Math.abs(position - start) < DRAG_THRESHOLD && Math.abs(cross) < DRAG_THRESHOLD) return;
         dragging = true;
         element.classList.add("dragging");
+        // Fora da janela o ponteiro continua chegando aqui (destacar a guia).
+        try {
+          element.setPointerCapture?.(pointerId);
+        } catch {
+          // Sem captura: o arraste segue enquanto o ponteiro estiver na janela.
+        }
       }
       const offset = position - start;
       element.style.transform = vertical ? `translateY(${offset}px)` : `translateX(${offset}px)`;
+      const tiles = target.kind === "tab" ? options.current.tileDrag : undefined;
       const box = list.getBoundingClientRect();
       const away =
         moveEvent.clientX < box.left - TILE_DRAG_MARGIN ||
         moveEvent.clientX > box.right + TILE_DRAG_MARGIN ||
         moveEvent.clientY < box.top - TILE_DRAG_MARGIN ||
         moveEvent.clientY > box.bottom + TILE_DRAG_MARGIN;
-      if (away && tileDragRef.current) {
-        outside = true;
-        tileDragRef.current.move(id, { x: moveEvent.clientX, y: moveEvent.clientY });
+      if (away && tiles) {
+        tileOut = true;
+        overPane = tiles.move(id, { x: moveEvent.clientX, y: moveEvent.clientY });
+      } else if (tileOut) {
+        tileOut = false;
+        overPane = false;
+        options.current.tileDrag?.leave();
+      }
+      // Sobre um pane, soltar vai para o tiling; fora da barra e longe dos panes, destaca.
+      outside = !overPane && isOutside(moveEvent.clientX, moveEvent.clientY);
+      element.classList.toggle("detaching", outside);
+      setDetaching(outside);
+      if (outside || overPane) {
+        clearDwell();
+        hover = null;
+        stackOnto = null;
         current = null;
+        setOnto(null);
         setDrop(null);
         return;
       }
-      if (outside) {
-        outside = false;
-        tileDragRef.current?.leave();
+      // Parada sobre outra guia: depois de um instante, soltar empilha.
+      const candidate = ontoAt(moveEvent.clientX, moveEvent.clientY);
+      if (candidate === null) {
+        clearDwell();
+        hover = null;
+        if (stackOnto !== null) {
+          stackOnto = null;
+          setOnto(null);
+        }
+      } else if (hover !== candidate) {
+        clearDwell();
+        hover = candidate;
+        stackOnto = null;
+        setOnto(null);
+        dwellTimer = window.setTimeout(() => {
+          stackOnto = candidate;
+          setOnto(candidate);
+          setDrop(null);
+        }, STACK_DWELL_MS);
       }
       current = targetOf(position);
+      if (stackOnto !== null) return;
       setDrop((previous) =>
         previous?.index === current!.index && previous.before === current!.before
           ? previous
           : current,
       );
     };
-    const up = () => finish(true);
+    const up = (upEvent: PointerEvent) => finish(true, { x: upEvent.screenX, y: upEvent.screenY });
     const cancel = () => finish(false);
     const key = (keyEvent: globalThis.KeyboardEvent) => {
       if (keyEvent.key !== "Escape" || !dragging) return;
@@ -173,7 +326,7 @@ function useTabDrag(
     event.stopPropagation();
   };
 
-  return { drop, dragProps: { onPointerDown, onClickCapture } };
+  return { drop, onto, detaching, dragProps: { onPointerDown, onClickCapture } };
 }
 
 /**
@@ -196,6 +349,8 @@ function tabsKeyDown(
   else if (event.key === "Home") target = 0;
   else if (event.key === "End") target = items.length - 1;
   else if (event.key === "Delete") {
+    // A pilha não fecha pelo Delete (fechar a pilha fica no menu dela).
+    if (items[current]!.dataset["stackId"]) return;
     event.preventDefault();
     const id = Number(items[current]!.dataset["tabId"]);
     (items[current + 1] ?? items[current - 1])?.focus();
@@ -207,8 +362,16 @@ function tabsKeyDown(
   items[target]!.focus();
 }
 
-function renderTabs(
-  {
+type DragView = { drop: Drop | null; onto: number | null };
+
+function dropMarkOf(tabs: Tab[], tab: Tab, drop: Drop | null) {
+  if (!drop || drop.id === tab.id) return null;
+  if (drop.before === tab.id) return "before" as const;
+  return drop.before === null && tab === lastOther(tabs, drop.id) ? ("after" as const) : null;
+}
+
+function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
+  const {
     tabs,
     activeId,
     audioPlaying,
@@ -219,14 +382,61 @@ function renderTabs(
     splitIds = null,
     onGroupToggle,
     onGroupMenu,
-  }: ListProps,
-  drop: Drop | null,
-) {
+    stackMode = "two-level",
+    stackLeadOf,
+    selected = [],
+  } = props;
+  const { drop, onto } = view;
   const byId = new Map(groups.map((group) => [group.id, group]));
   const items: ReactNode[] = [];
   let previous: number | undefined;
+  const item = (tab: Tab, group: TabGroup | undefined, stackId: number | null) => (
+    <TabItem
+      key={tab.id}
+      tab={tab}
+      active={tab.id === activeId}
+      playing={audioPlaying.includes(tab.id)}
+      hibernated={hibernated.includes(tab.id)}
+      confirmingClose={confirmingClose === tab.id}
+      handlers={handlers}
+      groupColor={group ? GROUP_COLORS[group.color] : null}
+      inSplit={splitIds?.includes(tab.id) ?? false}
+      selected={selected.includes(tab.id)}
+      stackId={stackId}
+      dropOnto={onto === tab.id}
+      dropMark={dropMarkOf(tabs, tab, drop)}
+    />
+  );
   for (const tab of tabs) {
     const group = tab.groupId !== undefined ? byId.get(tab.groupId) : undefined;
+    if (group && isStack(group)) {
+      const members = tabs.filter((member) => member.groupId === group.id);
+      const activeInside = members.some((member) => member.id === activeId);
+      // Acordeão aberto (ou, na vertical, a pilha da guia ativa): as guias logo abaixo.
+      const expanded = stackMode === "accordion" ? !group.collapsed : vertical && activeInside;
+      if (group.id !== previous) {
+        const lead = stackLeadOf?.(group.id) ?? members[0]!;
+        items.push(
+          <StackChip
+            key={`stack-${group.id}`}
+            group={group}
+            lead={lead}
+            firstId={members[0]!.id}
+            count={members.length}
+            active={activeInside}
+            expanded={expanded}
+            accordion={stackMode === "accordion"}
+            dropOnto={onto === lead.id}
+            dropMark={dropMarkOf(tabs, members[0]!, drop)}
+            onClick={() => props.onStackClick?.(group)}
+            onMenu={(event) => props.onStackMenu?.(event, group)}
+          />,
+        );
+      }
+      previous = group.id;
+      if (expanded) items.push(item(tab, group, group.id));
+      continue;
+    }
     if (group && group.id !== previous) {
       items.push(
         <button
@@ -252,30 +462,184 @@ function renderTabs(
     previous = group?.id;
     // Grupo recolhido: só o chip (a guia ativa continua à vista).
     if (group?.collapsed && tab.id !== activeId) continue;
-    items.push(
-      <TabItem
-        key={tab.id}
-        tab={tab}
-        active={tab.id === activeId}
-        playing={audioPlaying.includes(tab.id)}
-        hibernated={hibernated.includes(tab.id)}
-        confirmingClose={confirmingClose === tab.id}
-        handlers={handlers}
-        groupColor={group ? GROUP_COLORS[group.color] : null}
-        inSplit={splitIds?.includes(tab.id) ?? false}
-        dropMark={
-          !drop || drop.id === tab.id
-            ? null
-            : drop.before === tab.id
-              ? "before"
-              : drop.before === null && tab === lastOther(tabs, drop.id)
-                ? "after"
-                : null
-        }
-      />,
-    );
+    items.push(item(tab, group, null));
   }
   return items;
+}
+
+/**
+ * 5.3: a pilha na barra, como uma guia só: ícone e título da guia que a representa, o
+ * nome da pilha e quantas guias tem. Arrastar leva a pilha inteira.
+ */
+function StackChip({
+  group,
+  lead,
+  firstId,
+  count,
+  active,
+  expanded,
+  accordion,
+  dropOnto,
+  dropMark,
+  onClick,
+  onMenu,
+}: {
+  group: TabGroup;
+  lead: Tab;
+  firstId: number;
+  count: number;
+  active: boolean;
+  expanded: boolean;
+  accordion: boolean;
+  dropOnto: boolean;
+  dropMark: "before" | "after" | null;
+  onClick: () => void;
+  onMenu: (event: MouseEvent) => void;
+}) {
+  const entry = entryOf(lead);
+  const name = group.title || "Pilha";
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      aria-expanded={accordion ? expanded : undefined}
+      aria-label={`Pilha ${name}, ${count} ${count === 1 ? "guia" : "guias"}${active ? `, ${entry.title}` : ""}`}
+      title={`${name} (${count}): ${entry.title}`}
+      data-tab-id={firstId}
+      data-stack-id={group.id}
+      // O balão de renomear (o mesmo do grupo) se ancora no chip por este atributo.
+      data-group-id={group.id}
+      data-lead-id={lead.id}
+      className={cn(
+        "browser-tab tab-stack",
+        active && "active",
+        expanded && "expanded",
+        dropOnto && "drop-onto",
+        dropMark && `drop-${dropMark}`,
+      )}
+      style={{ "--group-color": GROUP_COLORS[group.color] } as CSSProperties}
+      onClick={onClick}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onMenu(event);
+      }}
+    >
+      <span className="stack-icon" aria-hidden="true">
+        <img
+          src={lead.favicon && !lead.private ? lead.favicon : symbolUrl}
+          alt=""
+          onError={(event) => {
+            event.currentTarget.src = symbolUrl;
+          }}
+        />
+      </span>
+      <span className="tab-title">
+        <span className="stack-name">{name}</span>
+        <span className="stack-lead">{entry.title}</span>
+      </span>
+      <span className="stack-count" aria-hidden="true">
+        {count}
+      </span>
+      {accordion && (
+        <ChevronDown aria-hidden="true" className={cn("stack-chevron", expanded && "open")} />
+      )}
+    </button>
+  );
+}
+
+/**
+ * 5.3: segunda barra (modo duas barras, guias na horizontal): as guias da pilha da guia
+ * ativa, logo abaixo da barra principal. Arrastar reordena dentro da pilha; para fora,
+ * destaca a guia.
+ */
+export function StackBar({
+  group,
+  members,
+  activeId,
+  audioPlaying,
+  hibernated = [],
+  confirmingClose,
+  handlers,
+  selected = [],
+  onReorder,
+  onNewTab,
+  onMenu,
+  onDetach,
+}: {
+  group: TabGroup;
+  members: Tab[];
+  activeId: number;
+  audioPlaying: number[];
+  hibernated?: number[];
+  confirmingClose: number | null;
+  handlers: TabHandlers;
+  selected?: readonly number[];
+  onReorder: (id: number, before: number | null) => void;
+  onNewTab: () => void;
+  onMenu: (event: MouseEvent) => void;
+  onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
+}) {
+  const { drop, detaching, dragProps } = useTabDrag({
+    vertical: false,
+    onMove: onReorder,
+    onDetach,
+  });
+  const name = group.title || "Pilha";
+  return (
+    <div
+      className="stack-bar"
+      style={{ "--group-color": GROUP_COLORS[group.color] } as CSSProperties}
+    >
+      <button
+        type="button"
+        className="stack-bar-name"
+        title={`${name}: renomear, hibernar, mover ou desfazer`}
+        aria-label={`Ações da pilha ${name}`}
+        onClick={onMenu}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onMenu(event);
+        }}
+      >
+        <Layers aria-hidden="true" />
+        <span>{name}</span>
+      </button>
+      <div
+        {...dragProps}
+        className={cn("stack-bar-tabs", drop && "reordering", detaching && "detaching")}
+        role="tablist"
+        aria-label={`Guias da pilha ${name}`}
+        onKeyDown={(event) => tabsKeyDown(event, false, handlers.onClose)}
+      >
+        {members.map((tab) => (
+          <TabItem
+            key={tab.id}
+            tab={tab}
+            active={tab.id === activeId}
+            playing={audioPlaying.includes(tab.id)}
+            hibernated={hibernated.includes(tab.id)}
+            confirmingClose={confirmingClose === tab.id}
+            handlers={handlers}
+            selected={selected.includes(tab.id)}
+            stackId={group.id}
+            dropMark={dropMarkOf(members, tab, drop)}
+          />
+        ))}
+      </div>
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={onNewTab}
+        title="Nova guia nesta pilha"
+        aria-label="Nova guia nesta pilha"
+        className="new-tab"
+      >
+        <Plus />
+      </Button>
+    </div>
+  );
 }
 
 function lastOther(tabs: Tab[], id: number) {
@@ -283,8 +647,19 @@ function lastOther(tabs: Tab[], id: number) {
   return others[others.length - 1];
 }
 
+function dragOptions(props: ListProps, vertical: boolean): DragOptions {
+  return {
+    vertical,
+    onMove: props.onMoveTab,
+    onMoveStack: props.onMoveStack,
+    onStackDrop: props.stacksEnabled ? props.onStackDrop : undefined,
+    onDetach: props.onDetach,
+    tileDrag: props.tileDrag,
+  };
+}
+
 export function TabStrip(props: ListProps) {
-  const { drop, dragProps } = useTabDrag(false, props.onMoveTab, props.tileDrag);
+  const { drop, onto, detaching, dragProps } = useTabDrag(dragOptions(props, false));
   const scroller = useRef<HTMLDivElement | null>(null);
   // 5.0.1: com muitas abas a fileira rola por dentro (os botões de nova aba ficam à mão) e a
   // aba ativa volta à vista ao trocar. Não usa scrollIntoView: ele rolaria o pai também.
@@ -302,7 +677,7 @@ export function TabStrip(props: ListProps) {
   return (
     <div
       {...dragProps}
-      className={cn("tabs", drop && "reordering")}
+      className={cn("tabs", drop && "reordering", detaching && "detaching")}
       role="tablist"
       aria-label="Abas abertas"
       onContextMenu={props.onStripMenu}
@@ -327,7 +702,7 @@ export function TabStrip(props: ListProps) {
         }}
       >
         {props.leading}
-        {renderTabs(props, drop)}
+        {renderTabs(props, { drop, onto }, false)}
       </div>
       <Button
         variant="ghost"
@@ -387,7 +762,7 @@ export function TabRail({
     };
   }, [collapsed]);
   const expanded = !collapsed || peek;
-  const { drop, dragProps } = useTabDrag(true, props.onMoveTab, props.tileDrag);
+  const { drop, onto, detaching, dragProps } = useTabDrag(dragOptions(props, true));
 
   return (
     <aside
@@ -446,7 +821,7 @@ export function TabRail({
       </div>
       <div
         {...dragProps}
-        className={cn("rail-tabs", drop && "reordering")}
+        className={cn("rail-tabs", drop && "reordering", detaching && "detaching")}
         role="tablist"
         aria-label="Abas verticais"
         aria-orientation="vertical"
@@ -455,7 +830,7 @@ export function TabRail({
           if (event.target === event.currentTarget) props.onNewTab();
         }}
       >
-        {renderTabs(props, drop)}
+        {renderTabs(props, { drop, onto }, true)}
       </div>
     </aside>
   );

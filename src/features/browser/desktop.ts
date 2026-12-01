@@ -11,7 +11,16 @@ import type { OverlayPayload } from "./overlay/bridge";
 import type { SavedWindow } from "@/features/sessions/model";
 import type { PanelKind } from "./overlay/panels";
 import type { TabCard } from "./tab-preview";
-import type { Credential, HistoryUrl, HistoryVisit, KeyState, Tab, VaultEntry } from "./types";
+import type {
+  Credential,
+  HistoryUrl,
+  HistoryVisit,
+  KeyState,
+  Tab,
+  TabGroupColor,
+  VaultEntry,
+} from "./types";
+import type { HibernateResult } from "./hibernate-reasons";
 
 export type PermissionType =
   "camera" | "microphone" | "notifications" | "geolocation" | "clipboard-read" | "midi" | "cast";
@@ -175,6 +184,10 @@ export type DesktopTabMenuContext = {
   workspaces?: { id: number; name: string; icon: string }[];
   /** A guia está na tela dividida à vista. */
   inSplit?: boolean;
+  /** 5.3: flag tab_stacks, a pilha da guia e quantas guias "Empilhar" juntaria. */
+  stacks?: boolean;
+  stack?: { id: number; title: string } | null;
+  stackCount?: number;
 };
 
 export type DesktopPermissionRequest = {
@@ -677,7 +690,34 @@ export type DesktopBridge = DesktopExtras & {
   moveTabToWindow(id: number, tab: Tab): Promise<{ ok: boolean }>;
   /** Guias que a casca conhece: o main fecha as outras (casca recarregada). */
   syncTabs(ids: number[]): Promise<void>;
-  hibernateTab(id: number): Promise<{ ok: boolean }>;
+  /** 5.3: com o motivo quando as regras de hibernação não deixam (hibernate-reasons.ts). */
+  hibernateTab(id: number): Promise<HibernateResult>;
+  /**
+   * 5.3: leva guias (e as páginas vivas) para outra janela. `point` (coordenadas da tela):
+   * onde a guia foi solta ao destacar; sobre outra janela do navegador ela entra lá, senão
+   * abre uma janela nova ali. Sem `point`, sempre uma janela nova.
+   */
+  moveTabsToWindow(payload: {
+    ids: number[];
+    tabs: Tab[];
+    activeId?: number | null;
+    stack?: { title: string; color: TabGroupColor } | null;
+    point?: { x: number; y: number } | null;
+    /** Eram todas as guias da janela (ela fecha depois que a outra as recebe). */
+    all?: boolean;
+  }): Promise<{ ok: boolean; target?: "new" | "existing" }>;
+  /** 5.3: guias recebidas de outra janela ganharam ids aqui (o main liga as páginas). */
+  claimAdopted(token: string, ids: number[]): Promise<{ ok: boolean }>;
+  /** 5.3: o main entrega guias que outra janela soltou nesta (`point` na janela). */
+  onAdoptTabs(
+    callback: (payload: {
+      token: string;
+      tabs: unknown[];
+      live: boolean[];
+      stack: { title: string; color: string } | null;
+      point: { x: number; y: number } | null;
+    }) => void,
+  ): () => void;
   /** Liga/desliga o picture-in-picture do vídeo da guia (qualquer player). */
   pictureInPicture(
     id: number,
@@ -978,6 +1018,8 @@ export type DesktopBridge = DesktopExtras & {
       ctrl: boolean;
       /** Ctrl+Tab com o foco na página: o seletor vai para a camada acima dela. */
       layer?: boolean;
+      /** 5.3: a tecla veio de uma página (não da casca). */
+      fromPage?: boolean;
     }) => void,
   ): () => void;
   /** `action` é um CommandId (ver commands.ts). */

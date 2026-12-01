@@ -39,6 +39,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "recurso-downloads": "geral/downloads",
   tema: "aparencia/tema-layout",
   "guias-verticais": "aparencia/tema-layout",
+  "pilhas-guias": "aparencia/tema-layout",
   "barra-favoritos": "aparencia/tema-layout",
   sidebar: "aparencia/tema-layout",
   ai: "aparencia/tema-layout",

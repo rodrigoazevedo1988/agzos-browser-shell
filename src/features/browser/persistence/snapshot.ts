@@ -215,6 +215,20 @@ export function parseTabs(value: unknown): Tab[] {
   return tabs;
 }
 
+/**
+ * 5.3: guia que chega de outra janela (destacar/soltar). Mesma validação do disco, mas a
+ * anônima continua anônima (ela só existe em memória, nas duas janelas).
+ */
+export function parseMovedTab(value: unknown): Tab | null {
+  const tab = parseTab(value);
+  if (!tab) return null;
+  if (isObject(value) && value["private"] === true) {
+    const { session: _session, ...rest } = tab;
+    return { ...rest, private: true };
+  }
+  return tab;
+}
+
 export function parseGroups(value: unknown): TabGroup[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<number>();
@@ -232,6 +246,8 @@ export function parseGroups(value: unknown): TabGroup[] {
       title: isString(item["title"]) ? item["title"].slice(0, 60) : "",
       color,
       ...(item["collapsed"] === true ? { collapsed: true } : {}),
+      // 5.3: pilha de guias (o resto é igual ao grupo).
+      ...(item["kind"] === "stack" ? { kind: "stack" as const } : {}),
     });
   }
   return groups;
@@ -391,6 +407,7 @@ export function parsePrefs(value: unknown): Prefs {
     engine:
       raw["engine"] === "yandex" || raw["engine"] === "duckduckgo" ? raw["engine"] : "duckduckgo",
     orientation: raw["orientation"] === "vertical" ? "vertical" : "horizontal",
+    stackMode: raw["stackMode"] === "accordion" ? "accordion" : "two-level",
     pausedHosts: Array.isArray(raw["pausedHosts"])
       ? [...new Set(raw["pausedHosts"].filter(isString))]
       : [],

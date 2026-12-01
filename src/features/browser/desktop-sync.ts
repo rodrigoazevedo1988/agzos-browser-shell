@@ -2,7 +2,10 @@ import { useEffect, useRef, type Dispatch, type MutableRefObject } from "react";
 
 import type { DesktopBridge, DesktopPermissionRequest } from "./desktop";
 import type { BrowserAction } from "./store/reducer";
+import { parseMovedTab } from "./persistence/snapshot";
 import { hostOf, splitShownIds } from "./store/selectors";
+import { homeEntry } from "./store/state";
+import { TAB_GROUP_COLORS, type Tab, type TabGroupColor } from "./types";
 import type { BrowserState } from "./store/state";
 import {
   editorTitleOf,
@@ -30,6 +33,8 @@ type Options = {
       ctrl: boolean;
       /** Ctrl+Tab com o foco na página: o seletor vai para a camada acima dela. */
       layer?: boolean;
+      /** 5.3: a tecla veio de uma página (não da casca). */
+      fromPage?: boolean;
     }) => void
   >;
   onPermission: (request: DesktopPermissionRequest) => void;
@@ -195,6 +200,24 @@ export function useDesktopSync({
       desktop.onFullscreen(({ active }) => dispatch({ type: "fullscreen/set", active })),
       desktop.onHotkey((input) => runHotkeyRef.current(input)),
       desktop.onTabMenuAction(({ action, tabId }) => runCommandRef.current(action, tabId)),
+      // 5.3: guias soltas nesta janela vindas de outra (destacar/arrastar entre janelas).
+      desktop.onAdoptTabs(({ token, tabs, live, stack, point }) => {
+        // Inválida vira "Nova aba" no mesmo lugar: a ordem precisa bater com a do main.
+        const parsed: Tab[] = tabs.map(
+          (tab) => parseMovedTab(tab) ?? { id: 0, history: [homeEntry], index: 0 },
+        );
+        const color = (TAB_GROUP_COLORS as readonly string[]).includes(stack?.color ?? "")
+          ? (stack!.color as TabGroupColor)
+          : "grey";
+        dispatch({
+          type: "tabs/adopt",
+          token,
+          tabs: parsed,
+          live: parsed.map((_tab, index) => live[index] === true),
+          stack: stack ? { title: String(stack.title ?? ""), color } : null,
+          before: point ? tabBeforePoint(point) : null,
+        });
+      }),
       desktop.onRequestPermission((request) => permissionRef.current(request)),
       desktop.onDownload((record) => dispatch({ type: "downloads/upsert", record })),
       desktop.onModifierUp(() => dispatch({ type: "switcher/commit" })),
@@ -205,6 +228,14 @@ export function useDesktopSync({
     void desktop.adblockStats().then((stats) => dispatch({ type: "adblock/stats", stats }));
     return () => offs.forEach((off) => off());
   }, [desktop, dispatch, runCommandRef, runHotkeyRef]);
+
+  // 5.3: guias recebidas já têm id aqui: o main liga as páginas a eles.
+  const adopted = state.adopted;
+  useEffect(() => {
+    if (!desktop || !adopted) return;
+    void desktop.claimAdopted(adopted.token, adopted.ids);
+    dispatch({ type: "tabs/adopted-clear", token: adopted.token });
+  }, [desktop, adopted, dispatch]);
 
   // Seletor do Ctrl+Tab abriu: miniatura fresca da aba atual antes de a esconder.
   const switcherOpen = state.switcher !== null;
@@ -261,4 +292,26 @@ export function useDesktopSync({
   useEffect(() => {
     if (desktop) void desktop.setPanelOpen(panelOpen);
   }, [desktop, panelOpen]);
+}
+
+/**
+ * 5.3: onde a guia solta de outra janela entra: antes da guia sob o ponteiro (ou da
+ * seguinte, na metade final dela). Fora da barra, no fim.
+ */
+function tabBeforePoint(point: { x: number; y: number }): number | null {
+  if (typeof document === "undefined") return null;
+  const element = document
+    .elementFromPoint(point.x, point.y)
+    ?.closest<HTMLElement>('[role="tab"][data-tab-id]');
+  if (!element) return null;
+  const list = element.closest('[role="tablist"]');
+  const vertical = list?.getAttribute("aria-orientation") === "vertical";
+  const rect = element.getBoundingClientRect();
+  const after = vertical
+    ? point.y > rect.top + rect.height / 2
+    : point.x > rect.left + rect.width / 2;
+  if (!after) return Number(element.dataset["tabId"]);
+  const items = list ? [...list.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]')] : [];
+  const next = items[items.indexOf(element) + 1];
+  return next ? Number(next.dataset["tabId"]) : null;
 }

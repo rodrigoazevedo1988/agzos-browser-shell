@@ -209,6 +209,7 @@ describe("4.8 Fase 0: flags por bloco", () => {
       tab_tiling: true,
       named_sessions: true,
       focus_tools: true,
+      tab_stacks: true,
     });
   });
 

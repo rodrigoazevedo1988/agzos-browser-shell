@@ -74,6 +74,8 @@ function context(state: BrowserState = initialState, desktop = false) {
     toggleFocus: vi.fn(),
     toggleFocusTimer: vi.fn(),
     togglePauseMode: vi.fn(),
+    notice: vi.fn(),
+    stacksEnabled: () => true,
   };
   const ctx: CommandContext = {
     state,

@@ -86,7 +86,17 @@ export type TabGroup = {
   title: string;
   color: TabGroupColor;
   collapsed?: boolean | undefined;
+  /**
+   * 5.3: pilha de guias. Mesmo modelo do grupo (as guias apontam para ele por `groupId`),
+   * mas a barra mostra a pilha como uma guia só; as guias dela aparecem numa segunda barra
+   * ou abrem inline (acordeão), conforme `prefs.stackMode`.
+   */
+  kind?: "stack" | undefined;
 };
+/** Nome padrão de uma pilha nova. */
+export const STACK_DEFAULT_TITLE = "Pilha";
+export const isStack = (group: Pick<TabGroup, "kind"> | undefined | null) =>
+  group?.kind === "stack";
 /** Workspace (como no Opera/Vivaldi): um conjunto de guias com nome e ícone. */
 export type Workspace = { id: number; name: string; icon: string };
 /**

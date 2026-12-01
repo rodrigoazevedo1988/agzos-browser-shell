@@ -16,7 +16,9 @@ export type FeatureFlagName =
   | "tab_tiling"
   // 5.3: Sessões salvas e Foco.
   | "named_sessions"
-  | "focus_tools";
+  | "focus_tools"
+  // 5.3: pilhas de guias.
+  | "tab_stacks";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 
