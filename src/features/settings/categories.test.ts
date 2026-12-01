@@ -30,6 +30,7 @@ function props(desktop: boolean): SettingsPageProps {
 
 /** Onde cada linha de hoje tem que ficar: categoria/grupo. */
 const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
+  "navegador-padrao": "geral/navegador-padrao",
   abrir: "geral/inicializacao",
   restaurar: "geral/inicializacao",
   motor: "geral/pesquisa",
@@ -129,7 +130,14 @@ describe("Configurações: categorias", () => {
     expect(categories.has("terminal")).toBe(false);
     expect(categories.has("apps")).toBe(false);
     const ids = new Set(webRows.map((row) => row.id));
-    for (const id of ["gpu", "pasta", "widevine", "permissoes", "atualizacoes"]) {
+    for (const id of [
+      "gpu",
+      "pasta",
+      "widevine",
+      "permissoes",
+      "atualizacoes",
+      "navegador-padrao",
+    ]) {
       expect(ids.has(id), id).toBe(false);
     }
     expect(ids.has("recurso-downloads")).toBe(true);

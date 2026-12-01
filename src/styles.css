@@ -5041,19 +5041,22 @@ button.download-name:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* 5.3: a página ocupa a altura da área da guia e só a coluna da direita rola. Antes a
+   navegação era sticky com height: 100% da linha da grade (a altura do conteúdo), então
+   "Sobre o Agzos", no rodapé dela, só aparecia rolando até o fim. */
 .settings-page {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
-  min-height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 .settings-nav {
-  position: sticky;
-  top: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  height: 100%;
-  max-height: 100vh;
+  min-height: 0;
   overflow: auto;
   padding: 22px 12px;
   border-right: 1px solid var(--border);
@@ -5099,9 +5102,10 @@ button.download-name:hover {
   font-weight: 600;
 }
 .settings-main {
-  width: min(760px, 100%);
-  padding: 22px 36px 80px;
-  justify-self: center;
+  min-height: 0;
+  overflow: auto;
+  /* Conteúdo com até 688px no centro; a barra de rolagem fica na borda da página. */
+  padding: 22px max(36px, calc((100% - 688px) / 2)) 80px;
 }
 .settings-search {
   margin-bottom: 22px;
@@ -5239,12 +5243,14 @@ button.download-name:hover {
 @media (max-width: 760px) {
   .settings-page {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    height: auto;
+    overflow: visible;
   }
   .settings-nav {
-    position: static;
     flex-direction: row;
     flex-wrap: wrap;
-    max-height: none;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
@@ -5258,6 +5264,7 @@ button.download-name:hover {
     border-top: 0;
   }
   .settings-main {
+    overflow: visible;
     padding: 18px 16px 60px;
   }
 }

@@ -312,6 +312,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   featureFlags: () => ipcRenderer.invoke("flags:get"),
   setFeatureFlag: (name, value) => ipcRenderer.invoke("flags:set", { name, value }),
   runtimeCapabilities: () => ipcRenderer.invoke("capabilities:get"),
+  // 5.3: navegador padrão.
+  defaultBrowserState: () => ipcRenderer.invoke("defaultBrowser:state"),
+  makeDefaultBrowser: () => ipcRenderer.invoke("defaultBrowser:make"),
+  dismissDefaultBrowser: () => ipcRenderer.invoke("defaultBrowser:dismiss"),
   onFeatureFlags: subscribe("agzos:flags"),
   // 4.8 (Fase 1): DevTools encaixado.
   devtools: (id, action, options = {}) =>

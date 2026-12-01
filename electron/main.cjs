@@ -62,7 +62,8 @@ const {
 const { fetchSuggestions } = require("./suggest.cjs");
 const { createAgzosKey } = require("./agzos-key.cjs");
 const passkeyGuard = require("./passkey-guard.cjs");
-const { createKeyBiometrics } = require("./key-biometrics.cjs");
+const { createKeyBiometrics, powershellArgs } = require("./key-biometrics.cjs");
+const defaultBrowserRules = require("./default-browser.cjs");
 const formIntel = require("./form-intel.cjs");
 const { createAutofillStore } = require("./autofill-store.cjs");
 const { createUpdater, compareVersions, DEFAULT_FEED, MAC_CERT_SHA1 } = require("./updater.cjs");
@@ -6827,6 +6828,41 @@ function registerIpc() {
     return flags;
   });
   ipcMain.handle("capabilities:get", () => runtimeCapabilities());
+
+  // 5.3: navegador padrão (default-browser.cjs). Só a casca de uma janela pergunta e pede.
+  ipcMain.handle("defaultBrowser:state", async (event) => {
+    if (!ctxOfEvent(event)) return null;
+    const flags = featureFlags();
+    if (!flags.default_browser) return { enabled: false };
+    const current = await defaultBrowser().state();
+    const dismissed = database?.getMeta("defaultBrowserPrompt") === "dismissed";
+    return {
+      enabled: true,
+      ...current,
+      offer: defaultBrowserRules.shouldOfferDefault({ enabled: true, ...current, dismissed }),
+    };
+  });
+  ipcMain.handle("defaultBrowser:make", async (event) => {
+    if (!ctxOfEvent(event) || !featureFlags().default_browser) {
+      return { ok: false, error: "unsupported" };
+    }
+    const result = await defaultBrowser().makeDefault();
+    if (result.ok && process.platform === "win32") {
+      database?.setMeta(
+        "defaultBrowserRegistered",
+        defaultBrowserRules.registrationMark({
+          version: app.getVersion(),
+          execPath: process.execPath,
+        }),
+      );
+    }
+    return result;
+  });
+  ipcMain.handle("defaultBrowser:dismiss", (event) => {
+    if (!ctxOfEvent(event)) return false;
+    database?.setMeta("defaultBrowserPrompt", "dismissed");
+    return true;
+  });
   ipcMain.handle("pdf:ocr-download", (_event, { lang } = {}) =>
     pdfService().downloadLanguage(String(lang ?? "")),
   );
@@ -9115,7 +9151,7 @@ function syncWindowsInstall() {
  * empacotado: sem o desktop file do navegador, o tar não aparecia como opção.
  */
 function syncLinuxDesktopEntry() {
-  if (process.platform !== "linux" || !app.isPackaged) return;
+  if (process.platform !== "linux" || !canRegisterDefaultBrowser()) return false;
   const dataHome = process.env.XDG_DATA_HOME || path.join(integrationHome(), ".local", "share");
   const file = path.join(dataHome, "applications", "agzos-browser.desktop");
   const text = linuxBrowserDesktopEntry({
@@ -9123,12 +9159,62 @@ function syncLinuxDesktopEntry() {
     icon: path.join(__dirname, "icons", "icon.png"),
   });
   try {
-    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
+    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return true;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
+    return true;
   } catch (error) {
     console.error("Agzos: atalho do Linux não gravado.", error?.message);
+    return false;
   }
+}
+
+/**
+ * 5.3: pode gravar registro (Windows) ou .desktop (Linux): só o app empacotado (em dev o
+ * executável é o electron sem o app) ou o e2e (AGZOS_TEST_DEFAULT_BROWSER, nunca no pacote).
+ */
+function canRegisterDefaultBrowser() {
+  return app.isPackaged || process.env.AGZOS_TEST_DEFAULT_BROWSER === "1";
+}
+
+let defaultBrowserService = null;
+function defaultBrowser() {
+  defaultBrowserService ??= defaultBrowserRules.createDefaultBrowser({
+    platform: process.platform,
+    canRegister: canRegisterDefaultBrowser(),
+    execPath: process.execPath,
+    appUserModelId: winInstall.APP_USER_MODEL_ID,
+    execFile: require("node:child_process").execFile,
+    openExternal: (url) => shell.openExternal(url),
+    app,
+    ensureDesktopEntry: () => syncLinuxDesktopEntry(),
+    powershellArgs,
+  });
+  return defaultBrowserService;
+}
+
+/**
+ * 5.3: o registro completo de navegador (Capabilities, StartMenu, Application dos ProgIDs)
+ * é regravado uma vez por versão/caminho no app instalado (conserta instalações feitas
+ * pelo instalador antigo, que não tinham esses valores) e na cópia portátil que o usuário
+ * já registrou por "Tornar padrão" (acerta o caminho se a pasta mudou).
+ */
+function syncWindowsDefaultBrowser() {
+  if (process.platform !== "win32" || !app.isPackaged || !featureFlags().default_browser) return;
+  const saved = database?.getMeta("defaultBrowserRegistered");
+  const installed = winInstall.isInstalled(process.execPath, fs.existsSync);
+  if (!installed && !saved) return;
+  const mark = defaultBrowserRules.registrationMark({
+    version: app.getVersion(),
+    execPath: process.execPath,
+  });
+  if (saved === mark) return;
+  void defaultBrowser()
+    .registerWindows()
+    .then((ok) => {
+      if (ok) database?.setMeta("defaultBrowserRegistered", mark);
+      else console.error("Agzos: registro de navegador do Windows incompleto.");
+    });
 }
 
 // --- 4.8.3: PWA como app próprio no macOS (pwa-mac.cjs) ---
@@ -10690,6 +10776,8 @@ app.whenReady().then(() => {
   }
   // Windows instalado: versão em "Programas e Recursos" depois do OTA.
   setTimeout(() => syncWindowsInstall(), 5000).unref();
+  // 5.3: registro completo de navegador (lista "Selecione um aplicativo" e Apps padrão).
+  setTimeout(() => syncWindowsDefaultBrowser(), 7000).unref();
   // Linux instalado: "Abrir com" do gerenciador de arquivos (5.0.1).
   setTimeout(() => syncLinuxDesktopEntry(), 5000).unref();
   // Apps de PWA no Mac montados por outra versão: refeitos depois do início.
