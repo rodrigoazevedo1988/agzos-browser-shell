@@ -5292,6 +5292,46 @@ function registerIpc() {
     return { ok: true, filled, count: Number(asked.result?.count) || 0 };
   });
 
+  // 5.3.0: endereço, documento ou cartão do Agzos Key no formulário em foco. Os valores vêm
+  // da casca (que já tem o cofre aberto), só depois de o usuário escolher a entrada no
+  // popup; aqui só passam os tipos conhecidos, nunca CVV, e só para http(s).
+  ipcMain.handle("tab:fill-values", async (event, { id, values, card } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = tabContents(ctx, id);
+    if (!contents || contents.isDestroyed()) return { ok: false };
+    const url = contents.getURL();
+    if (!/^https?:/i.test(url)) return { ok: false, error: "url" };
+    const store = autofillStore();
+    if (!store.settings().forms || store.isNever(url)) return { ok: false, error: "off" };
+    const allowed = card === true ? formIntel.CARD_FILLABLE : formIntel.FILLABLE;
+    const clean = {};
+    if (values && typeof values === "object") {
+      for (const [type, value] of Object.entries(values)) {
+        if (!allowed.has(type) || typeof value !== "string" || !value.trim()) continue;
+        clean[type] = value.trim().slice(0, 200);
+      }
+    }
+    if (!Object.keys(clean).length) return { ok: false, error: "empty" };
+    const asked = await askLoginFrames(
+      contents,
+      card === true
+        ? { mode: "profile", values: clean, mappings: {}, learn: false, card: true }
+        : {
+            mode: "profile",
+            values: formIntel.profileValues(clean),
+            mappings: store.mappingsFor(url),
+            learn: false,
+          },
+      (r) => r.filled,
+    );
+    const filled = Boolean(asked.result?.filled);
+    if (filled && !contents.isDestroyed()) {
+      if (ctx?.overlay?.model) ctx.overlay.returnFocus = contents;
+      else contents.focus();
+    }
+    return { ok: true, filled, count: Number(asked.result?.count) || 0 };
+  });
+
   // Perfis, mapeamentos por site e preferências do autofill de formulários.
   ipcMain.handle("autofill:state", () => autofillStore().state());
   ipcMain.handle("autofill:settings", (_event, partial) =>
@@ -9958,6 +9998,21 @@ function macMenuTemplate() {
         command("Avançar", "nav.forward", "Cmd+]"),
         { type: "separator" },
         command("Mostrar todo o histórico", "history.open", "Cmd+Y"),
+        command("Reabrir guia fechada", "tab.reopen-closed"),
+        { type: "separator" },
+        // 5.3.0: os mesmos itens do ⋯ › Senhas e preenchimento automático.
+        {
+          label: "Senhas e preenchimento automático",
+          submenu: [
+            command("Agzos Key", "key.manager"),
+            { type: "separator" },
+            command("Métodos de pagamento", "key.cards"),
+            command("Endereços e contatos", "key.addresses"),
+            command("Documentos de identificação", "key.documents"),
+            { type: "separator" },
+            command("Configurações de preenchimento", "autofill.settings"),
+          ],
+        },
       ],
     },
     {

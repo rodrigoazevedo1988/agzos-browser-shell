@@ -123,7 +123,13 @@ export type CommandId =
   | "dial.open"
   | "history.open"
   | "bookmarks.manager"
-  | "bookmarks.toggle-bar";
+  | "bookmarks.toggle-bar"
+  // 5.3.0: ⋯ › Senhas e preenchimento automático (seções do Agzos Key).
+  | "key.manager"
+  | "key.cards"
+  | "key.addresses"
+  | "key.documents"
+  | "autofill.settings";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -205,6 +211,10 @@ export type CommandContext = {
     devtoolsEnabled: () => boolean;
     /** 4.8: lado do DevTools no workspace (move o da guia ativa, se aberto). */
     devtoolsSide: (side: "right" | "bottom" | "window") => void;
+    /** 5.3.0: Agzos Key na seção pedida (senhas, cartões, endereços, documentos). */
+    openKey: (section: "logins" | "card" | "address" | "document") => void;
+    /** 5.3.0: Configurações › Preenchimento automático. */
+    openAutofillSettings: () => void;
   };
 };
 
@@ -518,6 +528,31 @@ export const commands: Command[] = [
         type: "nav/open-internal",
         entry: { title: "Histórico", url: HISTORY_URL, kind: "internal" },
       }),
+  },
+  {
+    id: "key.manager",
+    label: "Agzos Key (senhas)",
+    run: ({ ui }) => ui.openKey("logins"),
+  },
+  {
+    id: "key.cards",
+    label: "Métodos de pagamento",
+    run: ({ ui }) => ui.openKey("card"),
+  },
+  {
+    id: "key.addresses",
+    label: "Endereços e contatos",
+    run: ({ ui }) => ui.openKey("address"),
+  },
+  {
+    id: "key.documents",
+    label: "Documentos de identificação",
+    run: ({ ui }) => ui.openKey("document"),
+  },
+  {
+    id: "autofill.settings",
+    label: "Configurações de preenchimento",
+    run: ({ ui }) => ui.openAutofillSettings(),
   },
   {
     id: "bookmarks.manager",

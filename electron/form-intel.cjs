@@ -94,6 +94,11 @@ function formIntelFactory() {
     "website",
   ]);
   const FILLABLE = new Set([...PROFILE_TYPES, ...DERIVED_TYPES]);
+  /**
+   * 5.3.0: cartão do Agzos Key, só quando o usuário escolhe um cartão no popup (pedido
+   * com `card: true`). O CVV (cc-csc) nunca é preenchido.
+   */
+  const CARD_FILLABLE = new Set(["cc-number", "cc-name", "cc-exp"]);
 
   // autocomplete (HTML) → tipo canônico.
   const AUTOCOMPLETE = {
@@ -1229,6 +1234,13 @@ function formIntelFactory() {
       ) {
         return { role: "username", type: role, kind: group.form.kind, group, index };
       }
+      // 5.3.0: campo de cartão (número, nome, validade) oferece os cartões do Agzos Key.
+      if (CARD_FILLABLE.has(role)) {
+        const cards = group.fields.filter(
+          (item, i) => !item.ignored && CARD_FILLABLE.has(group.form.roles[i]),
+        ).length;
+        return { role: "form", type: role, kind: "payment", group, index, fillable: cards };
+      }
       const fillable = group.fields.filter(
         (item, i) => !item.ignored && FILLABLE.has(group.form.roles[i]),
       ).length;
@@ -1355,8 +1367,63 @@ function formIntelFactory() {
    * `data`: { values: {tipo: valor}, mappings: {assinatura: tipo|"ignore"}, overwrite }.
    * Devolve { filled, fields: [{ signature, type, label }] } e os elementos preenchidos.
    */
+  /** Parte da validade que o campo quer: "month", "year" ou "both" (MM/AA). */
+  function expiryPart(signals) {
+    const auto = String(signals.autocomplete || "").toLowerCase();
+    if (/cc-exp-month/.test(auto)) return "month";
+    if (/cc-exp-year/.test(auto)) return "year";
+    if (/\bcc-exp\b/.test(auto)) return "both";
+    const text = norm(
+      [signals.name, signals.id, signals.label, signals.placeholder, signals.aria].join(" "),
+    );
+    const month = /\b(month|mes|mm)\b|exp(iry|iration)?_?month|expmonth|mesvalidade/.test(text);
+    const year = /\b(year|ano|yy|yyyy|aa|aaaa)\b|exp(iry|iration)?_?year|expyear|anovalidade/.test(
+      text,
+    );
+    // "MM/AAAA" cita os dois: é o campo inteiro.
+    if (month && !year) return "month";
+    if (year && !month) return "year";
+    return "both";
+  }
+
+  /**
+   * Valor de cartão para o campo (`value` da validade é "MM/AA"). Número: só dígitos, ou em
+   * blocos de 4 quando o campo pede (maxlength 19 ou placeholder com espaços).
+   */
+  function cardFieldValue(type, value, signals) {
+    if (type === "cc-name") return String(value || "").trim();
+    if (type === "cc-number") {
+      const d = digits(value);
+      const spaced =
+        signals.maxLength === 19 || /\d{4}[ -]\d{4}/.test(String(signals.placeholder || ""));
+      return spaced && d.length === 16 ? d.replace(/(\d{4})(?=\d)/g, "$1 ") : d;
+    }
+    const match = /^(\d{2})\/(\d{2})$/.exec(String(value || ""));
+    if (!match) return "";
+    const [, mm, yy] = match;
+    const part = expiryPart(signals);
+    const placeholder = String(signals.placeholder || "");
+    const longYear =
+      signals.maxLength === 4 || signals.maxLength >= 7 || /aaaa|yyyy|\d{4}$/i.test(placeholder);
+    if (part === "month") return mm;
+    if (part === "year") return signals.maxLength === 2 ? yy : `20${yy}`;
+    return longYear && signals.maxLength !== 5 ? `${mm}/20${yy}` : `${mm}/${yy}`;
+  }
+
+  /** Opção de um <select> de validade (mês ou ano) pelo número, aceita "01", "1", "2029". */
+  function matchCardOption(value, options) {
+    const target = Number(value);
+    return options.findIndex((option) => {
+      const fromValue = Number(digits(option.value));
+      const fromText = Number(digits(option.text));
+      const same = (n) => n === target || (target >= 2000 && n === target - 2000);
+      return (option.value && same(fromValue)) || (option.text && same(fromText));
+    });
+  }
+
   function fillProfile(doc, data) {
     const values = (data && data.values) || {};
+    const card = Boolean(data && data.card);
     const groups = analyze(doc, { mappings: (data && data.mappings) || {} });
     const active = activeIn(doc);
     const focused = groups.find((group) => group.fields.some((field) => field.el === active));
@@ -1367,7 +1434,9 @@ function formIntelFactory() {
       const radios = new Map();
       group.fields.forEach((field, index) => {
         const type = group.form.roles[index];
-        if (!type || field.ignored || !FILLABLE.has(type)) return;
+        if (!type || field.ignored) return;
+        const isCard = CARD_FILLABLE.has(type);
+        if (isCard ? !card : !FILLABLE.has(type)) return;
         // Usuário do login nunca recebe dado de perfil por aqui.
         if (index === group.form.username && group.form.kind === "login") return;
         const value = values[type];
@@ -1385,6 +1454,22 @@ function formIntelFactory() {
         const filledAlready =
           el.tagName === "SELECT" ? el.selectedIndex > 0 && Boolean(el.value) : Boolean(el.value);
         if (filledAlready && !(data && data.overwrite) && el !== active) return;
+        if (isCard) {
+          const formatted = cardFieldValue(type, value, field.signals);
+          if (!formatted) return;
+          if (el.tagName === "SELECT") {
+            const options = Array.from(el.options).map((option) => ({
+              value: option.value,
+              text: option.text,
+            }));
+            const index = matchCardOption(formatted, options);
+            if (index < 0) return;
+            setValue(el, index, { blur: true });
+          } else setValue(el, formatted, { blur: true });
+          done.push({ signature: field.signature, type, label: "" });
+          elements.push({ el, type, signature: field.signature, value: "" });
+          return;
+        }
         if (el.tagName === "SELECT") {
           const options = Array.from(el.options).map((option) => ({
             value: option.value,
@@ -1485,6 +1570,10 @@ function formIntelFactory() {
     fillLogin,
     readLogin,
     fillProfile,
+    // 5.3.0: cartão do Agzos Key.
+    CARD_FILLABLE,
+    cardFieldValue,
+    matchCardOption,
   };
 }
 

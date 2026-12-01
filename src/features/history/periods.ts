@@ -1,3 +1,4 @@
+import type { HistoryStore } from "@/features/browser/persistence/history-store";
 import type { HistoryVisit } from "@/features/browser/types";
 
 /**
@@ -105,4 +106,23 @@ export function groupHistoryByPeriod(
       .slice(0, limit);
     return [{ id, label: PERIOD_LABELS[id], sites: top }];
   });
+}
+
+/** Visitas recentes para o submenu (até `pages` páginas de 200, da mais nova para trás). */
+export async function loadRecentVisits(
+  store: Pick<HistoryStore, "list">,
+  pages = 5,
+  pageSize = 200,
+): Promise<HistoryVisit[]> {
+  const out: HistoryVisit[] = [];
+  let before: number | null = null;
+  for (let page = 0; page < pages; page++) {
+    const batch: HistoryVisit[] = await store
+      .list({ before, limit: pageSize })
+      .catch((): HistoryVisit[] => []);
+    out.push(...batch);
+    if (batch.length < pageSize) break;
+    before = batch[batch.length - 1]!.visitedAt;
+  }
+  return out;
 }

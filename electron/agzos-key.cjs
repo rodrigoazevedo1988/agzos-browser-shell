@@ -197,6 +197,26 @@ function encryptEntry(key, plainEntry, deviceId) {
   };
 }
 
+/**
+ * 5.3.0: a entrada que vai para a casca, sem o CVV (guardado à parte em `cvvs`, por id).
+ * O navegador nunca recebe nem grava CVV.
+ */
+function withoutCvv(entry, cvvs) {
+  if (!entry || typeof entry !== "object" || !("cardCvv" in entry)) return entry;
+  const { cardCvv, ...rest } = entry;
+  if (typeof cardCvv === "string" && cardCvv && typeof entry.id === "string") {
+    cvvs.set(entry.id, cardCvv);
+  }
+  return rest;
+}
+
+/** A entrada que vai ao cofre: CVV vindo da casca é descartado; o que já existia volta. */
+function withStoredCvv(entry, cvvs) {
+  const { cardCvv: _ignored, ...rest } = entry;
+  const stored = typeof rest.id === "string" ? cvvs.get(rest.id) : undefined;
+  return rest.type === "card" && stored ? { ...rest, cardCvv: stored } : rest;
+}
+
 // --- Estado persistido (device id, token cifrado, since) ----------------------
 
 function createStore({ userDataDir, safeStorage }) {
@@ -286,6 +306,10 @@ function createAgzosKey({ userDataDir, safeStorage }) {
   // Chave AES e authMeta só em memória; descartadas ao bloquear/sair.
   let aesKey = null;
   let authMeta = null;
+  // 5.3.0: CVV de cartões criados no Agzos Key. Não vai para a casca (o navegador nunca
+  // mostra, preenche nem grava CVV); ao salvar o cartão editado aqui, o do cofre volta.
+  // Só em memória, como a chave; some ao bloquear.
+  const cardCvvs = new Map();
 
   function locked() {
     return aesKey === null;
@@ -355,6 +379,7 @@ function createAgzosKey({ userDataDir, safeStorage }) {
 
   function lock() {
     aesKey = null;
+    cardCvvs.clear();
   }
 
   // Puxa TODO o cofre e devolve as entradas decifradas, filtrando apagadas.
@@ -382,7 +407,7 @@ function createAgzosKey({ userDataDir, safeStorage }) {
           if (typeof plain.name === "string" && plain.name.trim())
             folderNames.set(enc.id, plain.name.trim());
         } else {
-          entries.push(plain);
+          entries.push(withoutCvv(plain, cardCvvs));
         }
       } catch {
         // entrada ilegível (chave errada / corrompida): ignora sem derrubar a lista
@@ -401,7 +426,7 @@ function createAgzosKey({ userDataDir, safeStorage }) {
     const token = store.loadToken();
     if (!token) throw new Error("not_paired");
     const deviceId = store.deviceId();
-    const entry = { ...plainEntry, updatedAt: Date.now() };
+    const entry = withStoredCvv({ ...plainEntry, updatedAt: Date.now() }, cardCvvs);
     const payload = encryptEntry(aesKey, entry, deviceId);
     await api(
       "/api/integration/vault/sync",
@@ -463,6 +488,8 @@ module.exports = {
   createAgzosKey,
   // exportados para teste de compatibilidade de cripto
   _internals: {
+    withoutCvv,
+    withStoredCvv,
     pbkdf2Key,
     argon2idKey,
     argon2idKeyAsync,

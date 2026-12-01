@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { describe, expect, it } from "vitest";
 
 import type { VaultEntry } from "@/features/browser/types";
@@ -154,5 +156,94 @@ describe("5.3.0: carteira do Agzos Key (cartões, endereços, documentos)", () =
     expect(walletKindsFor("generic", "cc-exp")).toEqual(["card"]);
     expect(walletKindsFor("signup", "cpf")).toEqual(["document", "address"]);
     expect(walletKindsFor("address", "postal-code")).toEqual(["address", "document"]);
+  });
+});
+
+describe("5.3.0: cartão no motor de formulários (electron/form-intel.cjs)", () => {
+  type Signals = Record<string, unknown>;
+  const intel = createRequire(import.meta.url)("../../../electron/form-intel.cjs") as {
+    CARD_FILLABLE: Set<string>;
+    classifyField: (signals: Signals) => { type: string | null };
+    cardFieldValue: (type: string, value: string, signals: Signals) => string;
+    matchCardOption: (value: string, options: { value: string; text: string }[]) => number;
+  };
+  const sig = (extra: Signals): Signals => ({
+    tag: "input",
+    type: "text",
+    autocomplete: "",
+    name: "",
+    id: "",
+    label: "",
+    placeholder: "",
+    maxLength: 0,
+    ...extra,
+  });
+
+  it("reconhece os campos cc-* pelo autocomplete; o CVV nunca é preenchível", () => {
+    expect(intel.classifyField(sig({ autocomplete: "cc-number" })).type).toBe("cc-number");
+    expect(intel.classifyField(sig({ autocomplete: "cc-name" })).type).toBe("cc-name");
+    expect(intel.classifyField(sig({ autocomplete: "cc-exp-month" })).type).toBe("cc-exp");
+    expect(intel.classifyField(sig({ autocomplete: "cc-csc" })).type).toBe("cc-csc");
+    expect([...intel.CARD_FILLABLE].sort()).toEqual(["cc-exp", "cc-name", "cc-number"]);
+  });
+
+  it("formata número e validade como o campo pede", () => {
+    const n = "4111111111111111";
+    expect(intel.cardFieldValue("cc-number", n, sig({}))).toBe(n);
+    expect(intel.cardFieldValue("cc-number", n, sig({ maxLength: 19 }))).toBe(
+      "4111 1111 1111 1111",
+    );
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ autocomplete: "cc-exp" }))).toBe("01/29");
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ placeholder: "MM/AAAA" }))).toBe(
+      "01/2029",
+    );
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ autocomplete: "cc-exp-month" }))).toBe(
+      "01",
+    );
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ autocomplete: "cc-exp-year" }))).toBe(
+      "2029",
+    );
+    expect(
+      intel.cardFieldValue("cc-exp", "01/29", sig({ autocomplete: "cc-exp-year", maxLength: 2 })),
+    ).toBe("29");
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ name: "exp_month" }))).toBe("01");
+    expect(intel.cardFieldValue("cc-exp", "01/29", sig({ label: "Ano" }))).toBe("2029");
+    expect(intel.cardFieldValue("cc-exp", "lixo", sig({}))).toBe("");
+    const months = [
+      { value: "", text: "Mês" },
+      { value: "1", text: "Janeiro" },
+      { value: "2", text: "Fevereiro" },
+    ];
+    expect(intel.matchCardOption("01", months)).toBe(1);
+    const years = [
+      { value: "", text: "Ano" },
+      { value: "2028", text: "2028" },
+      { value: "2029", text: "2029" },
+    ];
+    expect(intel.matchCardOption("2029", years)).toBe(2);
+    expect(intel.matchCardOption("29", [{ value: "29", text: "29" }])).toBe(0);
+  });
+});
+
+describe("5.3.0: CVV no main (electron/agzos-key.cjs)", () => {
+  type Cvv = Map<string, string>;
+  const { _internals } = createRequire(import.meta.url)("../../../electron/agzos-key.cjs") as {
+    _internals: {
+      withoutCvv(entry: object, cvvs: Cvv): object;
+      withStoredCvv(entry: object, cvvs: Cvv): object;
+    };
+  };
+
+  it("a casca nunca recebe o CVV e o navegador nunca grava um novo", () => {
+    const cvvs: Cvv = new Map();
+    const card = { id: "c1", type: "card", title: "Visa", cardNumber: "4111", cardCvv: "123" };
+    expect(_internals.withoutCvv(card, cvvs)).not.toHaveProperty("cardCvv");
+    // Editado no navegador: o CVV do Agzos Key volta; o que a casca mandar é ignorado.
+    expect(_internals.withStoredCvv({ ...card, cardCvv: "999" }, cvvs)).toMatchObject({
+      cardCvv: "123",
+    });
+    expect(
+      _internals.withStoredCvv({ id: "c2", type: "card", cardCvv: "555" }, cvvs),
+    ).not.toHaveProperty("cardCvv");
   });
 });

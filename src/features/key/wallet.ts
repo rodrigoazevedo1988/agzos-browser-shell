@@ -149,13 +149,13 @@ export function cardExpired(expiry: string | undefined, now: number): boolean {
 export function buildCardEntry(
   input: {
     id: string;
-    title?: string;
+    title?: string | undefined;
     holder: string;
     number: string;
     expiry: string;
-    category?: string;
-    url?: string;
-    favorite?: boolean;
+    category?: string | undefined;
+    url?: string | undefined;
+    favorite?: boolean | undefined;
   },
   now: number,
 ): VaultEntry {
@@ -210,7 +210,12 @@ export function secureNoteText(autofill: WalletAutofill): string {
 }
 
 export function buildAddressEntry(
-  input: { id: string; title?: string; fields: Record<string, string>; category?: string },
+  input: {
+    id: string;
+    title?: string | undefined;
+    fields: Record<string, string>;
+    category?: string | undefined;
+  },
   now: number,
 ): VaultEntry {
   const fields = cleanFields(input.fields, ADDRESS_KEYS);
@@ -234,10 +239,10 @@ export function buildAddressEntry(
 export function buildDocumentEntry(
   input: {
     id: string;
-    title?: string;
+    title?: string | undefined;
     docType: string;
     fields: Record<string, string>;
-    category?: string;
+    category?: string | undefined;
   },
   now: number,
 ): VaultEntry {

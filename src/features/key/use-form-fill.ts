@@ -75,6 +75,23 @@ export function useFormFill({
     [desktop],
   );
 
+  // 5.3.0: entrada da carteira do Agzos Key escolhida no popup (só depois do clique).
+  const fillValues = useCallback(
+    (values: Record<string, string>, card: boolean) => {
+      if (!desktop || !Object.keys(values).length) return;
+      const tabId = activeRef.current;
+      filledAtRef.current = Date.now();
+      void desktop.fillValues(tabId, values, card).then((result) => {
+        filledAtRef.current = Date.now();
+        if (result.ok && result.filled) {
+          setOffer(null);
+          setMissed(false);
+        } else setMissed(true);
+      });
+    },
+    [desktop],
+  );
+
   const never = useCallback(() => {
     const site = siteKeyOf(offer?.url);
     setOffer(null);
@@ -94,6 +111,7 @@ export function useFormFill({
     missed,
     learn,
     fill,
+    fillValues,
     never,
     remember,
     dismiss: useCallback(() => setOffer(null), []),

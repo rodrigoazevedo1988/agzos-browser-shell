@@ -458,19 +458,22 @@ function fillRequest(request) {
     const values = request.values && typeof request.values === "object" ? request.values : {};
     const mappings =
       request.mappings && typeof request.mappings === "object" ? request.mappings : {};
+    // 5.3.0: cartão do Agzos Key (o main só manda com o cartão escolhido pelo usuário).
+    const card = request.card === true;
     for (const doc of docs) {
-      const result = intel.fillProfile(doc, { values, mappings });
+      const result = intel.fillProfile(doc, { values, mappings, card });
       if (result.filled > 0) {
-        filledByProfile = request.learn
-          ? {
-              values,
-              elements: result.elements.map((item, index) => ({
-                ...item,
-                label: (result.fields[index] && result.fields[index].label) || "",
-              })),
-              until: Date.now() + 180_000,
-            }
-          : null;
+        filledByProfile =
+          request.learn && !card
+            ? {
+                values,
+                elements: result.elements.map((item, index) => ({
+                  ...item,
+                  label: (result.fields[index] && result.fields[index].label) || "",
+                })),
+                until: Date.now() + 180_000,
+              }
+            : null;
         return { filled: true, count: result.filled, focused: doc.hasFocus() };
       }
     }
