@@ -7,6 +7,25 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.3.0",
+    date: "2026-12-01",
+    items: [
+      'Novo: "Navegador padrão" em Configurações › Geral. No Windows o Agzos agora aparece na lista "Selecione um aplicativo" (também na versão portátil) e o botão abre a tela do sistema para escolher; no Mac e no Linux o botão define direto.',
+      "Corrigido: o player do Globoplay (e do g1, ge e gshow) não abria com o bloqueador de anúncios ligado. Os anúncios continuam bloqueados.",
+      'Novo: no menu ⋯, "Senhas e preenchimento automático" com cartões, endereços e documentos guardados no Agzos Key. O número do cartão aparece sempre mascarado e o CVV nunca é preenchido.',
+      'Melhorado: "Histórico" no menu ⋯ abre ao pausar o mouse, com os sites de Hoje, Ontem, Últimos 7 dias e Mais antigo, e as guias e janelas fechadas com o título e o ícone de verdade.',
+      "Novo: arraste uma guia para fora da barra e ela vira uma janela nova; solte sobre outra janela e ela vai para lá. Ctrl+N volta a abrir uma janela nova mesmo com o Agzos AI aberto.",
+      "Novo: pilhas de guias. Pare uma guia sobre outra para empilhar; escolha em Configurações › Aparência entre duas barras ou acordeão. Dá para renomear, hibernar, mover ou desfazer a pilha.",
+      'Novo: até 9 guias lado a lado em grade. Arraste uma guia para a borda de outra, redimensione pelas divisórias ou use "Abrir link em tile" no menu do link.',
+      "Novo: cadeias de comandos. Junte vários comandos do navegador, com pausas entre eles, e dispare por atalho, gesto, botão na barra ou Ctrl+K (Configurações › Atalhos e gestos).",
+      "Novo: gestos rocker (segurar um botão do mouse e clicar o outro), botão direito + roda para trocar de guia e Alt + arrastar. Vêm desligados; ligue em Configurações › Atalhos e gestos.",
+      'Novo: "Hibernar outras guias" e "Hibernar pilha" no menu da guia; quando uma guia não pode hibernar, o aviso diz por quê.',
+      "Novo: Sessões salvas (agzos://sessoes). Guarde as guias de uma ou de todas as janelas com um nome e reabra depois; só a guia ativa carrega.",
+      "Novo: Foco, com Pomodoro, modo pausa (pausa os vídeos e cobre a tela) e lista de tarefas, no menu ⋯.",
+      'Melhorado: "Sobre o Agzos" fica sempre visível no rodapé das Configurações.',
+    ],
+  },
+  {
     version: "5.2.0",
     date: "2026-11-10",
     items: [
