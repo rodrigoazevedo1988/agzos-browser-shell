@@ -28,6 +28,11 @@ import { TERMINAL_HEIGHT } from "@/features/terminal/model";
 import { DEFAULT_TERMINAL, type TerminalSettings } from "@/features/terminal/config";
 import { defaultFeaturePrefs, type FeaturePrefs } from "../feature-prefs";
 import { emptyColorLibrary, type ColorLibrary } from "@/features/colors/color";
+import {
+  DEFAULT_DASHBOARD,
+  type DashboardLayout,
+  type HomeMode,
+} from "@/features/dashboard/layout";
 
 export const HOME_URL = "agzos://inicio";
 export const HISTORY_URL = "agzos://historico";
@@ -162,6 +167,10 @@ export type Prefs = {
   terminal: TerminalSettings;
   /** 4.7: Configurações > Recursos (downloads, tema da página, ColorTools, PDF Tools). */
   features: FeaturePrefs;
+  /** 5.4: página inicial com a discagem ou o Painel de widgets (flag dashboard). */
+  homeMode: HomeMode;
+  /** 5.4: widgets do Painel na ordem do usuário, com a largura (1 ou 2 colunas). */
+  dashboard: DashboardLayout;
 };
 
 /** Mesma lista de electron/hibernate.cjs (o primeiro é o padrão). */
@@ -219,6 +228,8 @@ export const defaultPrefs: Prefs = {
   terminalCwd: "",
   terminal: DEFAULT_TERMINAL,
   features: defaultFeaturePrefs,
+  homeMode: "dial",
+  dashboard: DEFAULT_DASHBOARD,
 };
 
 export type ViewNav = { canBack: boolean; canForward: boolean };

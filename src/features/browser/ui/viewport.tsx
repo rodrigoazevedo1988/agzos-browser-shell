@@ -12,6 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import type { HomeMode } from "@/features/dashboard/layout";
+
 import type { DesktopBridge } from "../desktop";
 import { engineOf } from "../engines";
 import { describeCrash } from "../load-errors";
@@ -60,6 +62,8 @@ export function Viewport({
   onRequestAddLink,
   onRemoveLink,
   onOpenDial,
+  homeDashboard,
+  onHomeMode,
   onRecover,
   errors,
   internal,
@@ -85,6 +89,9 @@ export function Viewport({
   onRequestAddLink: () => void;
   onRemoveLink: (url: string) => void;
   onOpenDial: () => void;
+  /** 5.4: Painel da página inicial (flag dashboard); sem ele, só a discagem. */
+  homeDashboard?: ReactNode;
+  onHomeMode?: ((mode: HomeMode) => void) | undefined;
   onRecover: (id: number) => void;
   /**
    * Tela dividida (2.0) / tiling (5.3): arrastar uma divisória, clicar num pane, fechar um
@@ -178,6 +185,8 @@ export function Viewport({
           onRequestAdd={onRequestAddLink}
           onRemove={onRemoveLink}
           onOpenDial={onOpenDial}
+          dashboard={homeDashboard}
+          onHomeMode={onHomeMode}
         />
       );
     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_DASHBOARD } from "@/features/dashboard/layout";
 
 import { DEFAULT_LIMITS } from "../control/limits";
 import { DEFAULT_SIDE_PANELS } from "../side-panels";
@@ -234,6 +235,8 @@ describe("migração da 1.3", () => {
         terminalCwd: "",
         terminal: DEFAULT_TERMINAL,
         features: defaultFeaturePrefs,
+        homeMode: "dial",
+        dashboard: DEFAULT_DASHBOARD,
       },
       session: {
         tabs: legacyTabs,
