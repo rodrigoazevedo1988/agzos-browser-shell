@@ -31,6 +31,8 @@ const FLAG_DEFAULTS = Object.freeze({
   focus_tools: true,
   // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
   tab_stacks: true,
+  // 5.4: temas compartilháveis (editor, exportar/importar .agzostheme e agendamento).
+  theme_share: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

@@ -19,6 +19,7 @@ export function useLiveOverlay(
   spec: PanelSpec | null,
   classes: string[],
   onDismiss: (payload: { kind?: PanelKind; click?: "shell" | "page" | false }) => void,
+  vars?: Record<string, string> | null,
 ): OverlayStatus {
   const handlers = useRef<Record<string, (...args: unknown[]) => unknown>>({});
   const dismissRef = useRef(onDismiss);
@@ -32,6 +33,7 @@ export function useLiveOverlay(
     const { data, fns } = splitProps(spec.props);
     handlers.current = fns;
     payload = { kind: spec.kind, key: spec.key ?? spec.kind, data, fns: Object.keys(fns), classes };
+    if (vars) payload.vars = vars;
   }
   const payloadJson = payload ? JSON.stringify(payload) : null;
   const payloadRef = useRef(payload);

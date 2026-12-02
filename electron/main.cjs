@@ -37,6 +37,8 @@ const { createPdfTools, safeFileName: safePdfName } = require("./pdf-tools.cjs")
 // 5.0.3: Agzos Imagem (electron/image-studio.cjs): grants de imagem e o menu da página.
 const imageStudio = require("./image-studio.cjs");
 let imageStudioService = null;
+// 5.4: exportar/importar temas (.agzostheme) pelos diálogos do main.
+const themeShare = require("./theme-share.cjs");
 const {
   defaultTypeFolders,
   exportDownloads,
@@ -6368,6 +6370,22 @@ function registerIpc() {
     return [...contexts.values()]
       .filter((other) => other !== ctx && other.profile === ctx.profile && other.session)
       .map((other) => other.session);
+  });
+
+  // 5.4 Temas: exportar/importar `.agzostheme` (só a casca da janela, flag theme_share).
+  themeShare.installThemeShare({
+    ipcMain,
+    dialog,
+    fs,
+    parentOf: (event) => ctxOfEvent(event)?.window ?? null,
+    enabled: () => featureFlags().theme_share !== false,
+    defaultDir: () => {
+      try {
+        return app.getPath("documents");
+      } catch {
+        return null;
+      }
+    },
   });
 
   // 5.3 Foco: aviso do fim de fase (um por fase, venha de quantas janelas vier) e o modo

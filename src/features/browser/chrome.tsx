@@ -79,6 +79,7 @@ import {
 import { useDesktopSync } from "./desktop-sync";
 import { PanelView, type PanelSpec } from "./overlay/panels";
 import { useLiveOverlay } from "./overlay/use-live-overlay";
+import { useThemeShell } from "@/features/themes/shell";
 import { WorkspaceButton } from "./ui/workspace-panel";
 import { SIDE_PANEL_APPS, type SidePanelApp, panelWidthOf, sidePanelApp } from "./side-panels";
 import {
@@ -413,6 +414,8 @@ export function AgzosBrowser() {
     const root = document.documentElement;
     root.classList.toggle("dark", prefs.dark);
     root.classList.toggle("ui-glass", prefs.uiBlur);
+    // 5.4: com um tema ativo, o --primary do <html> é o do tema (themes/shell.ts).
+    if (root.classList.contains("agz-themed")) return;
     if (prefs.accentColor && prefs.accentColor !== defaultPrefs.accentColor) {
       root.style.setProperty("--primary", prefs.accentColor);
     } else {
@@ -1542,6 +1545,14 @@ export function AgzosBrowser() {
   });
   // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
   const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
+  // 5.4: tema ativo (flag theme_share): variáveis CSS na casca e na camada.
+  const themeShell = useThemeShell({
+    desktop,
+    flags: v48.flags,
+    prefs,
+    hydrated: state.hydrated,
+    setPrefs,
+  });
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -2672,6 +2683,7 @@ export function AgzosBrowser() {
     prefs.accentColor !== defaultPrefs.accentColor &&
       /^#[0-9a-f]{6}$/i.test(prefs.accentColor) &&
       `accent-${prefs.accentColor.slice(1).toLowerCase()}`,
+    themeShell.vars && "agz-themed",
   ].filter((name): name is string => typeof name === "string");
   const bookmarkNode =
     panel === "bookmark" && editing
@@ -3047,7 +3059,13 @@ export function AgzosBrowser() {
                 }
               : basePanelSpec;
 
-  const overlayStatus = useLiveOverlay(desktop, panelSpec, stageClasses, onOverlayDismissed);
+  const overlayStatus = useLiveOverlay(
+    desktop,
+    panelSpec,
+    stageClasses,
+    onOverlayDismissed,
+    themeShell.vars,
+  );
   const panelInline = panelSpec !== null && overlayStatus === "inline";
 
   // O WebContentsView fica por cima da casca: com seletor, omnibox ou aviso aberto (ou um
@@ -3113,6 +3131,7 @@ export function AgzosBrowser() {
           ...(prefs.accentColor !== defaultPrefs.accentColor
             ? { "--primary": prefs.accentColor }
             : {}),
+          ...themeShell.vars,
         } as React.CSSProperties
       }
       data-ready={state.hydrated ? "true" : undefined}

@@ -1,0 +1,139 @@
+/* 5.4 (flag theme_share): tema ativo. A casca e a camada põem as variáveis base em linha
+   (--background, --foreground, --primary, --secondary, cantos: themeCssVars em
+   src/features/themes/theme.ts); as derivadas saem delas aqui. O seletor com o elemento
+   ganha do `.dark`/`:root` de styles.css, que vem depois deste arquivo. */
+html.agz-themed,
+.browser-stage.agz-themed {
+  --card: color-mix(in oklab, var(--background) 93%, var(--foreground));
+  --muted: color-mix(in oklab, var(--background) 89%, var(--foreground));
+  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+  --accent: color-mix(in oklab, var(--background) 84%, var(--foreground));
+  --border: color-mix(in oklab, var(--background) 78%, var(--foreground));
+}
+
+main.browser-stage.agz-themed {
+  background: color-mix(in oklab, var(--secondary) 82%, #000);
+}
+main.browser-stage.agz-themed.overlay-stage {
+  background: transparent;
+}
+
+/* Cantos das guias. */
+.browser-stage.agz-themed .browser-tab {
+  border-radius: var(--agz-tab-radius) var(--agz-tab-radius) 0 0;
+}
+.browser-stage.agz-themed.vertical-tabs .browser-tab {
+  border-radius: var(--agz-tab-radius);
+}
+
+/* Cantos dos painéis, menus e cartões. */
+.browser-stage.agz-themed .app-menu,
+.browser-stage.agz-themed .site-panel,
+.browser-stage.agz-themed .tab-preview,
+.browser-stage.agz-themed .settings-card,
+.browser-stage.agz-themed .command-palette,
+.browser-stage.agz-themed .side-apps-menu,
+.browser-stage.agz-themed .link-dialog,
+.browser-stage.agz-themed .whats-new,
+.browser-stage.agz-themed .dial-card,
+.browser-stage.agz-themed .start-search,
+.browser-stage.agz-themed .start-content.glass-panel {
+  border-radius: var(--agz-panel-radius);
+}
+
+/* Editor de temas (Configurações → Aparência). */
+.themes-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+.themes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.themes-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.themes-item[aria-pressed="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.themes-swatch {
+  display: flex;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+}
+.themes-swatch > i {
+  flex: 1;
+}
+.themes-item strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.themes-item small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.themes-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px 16px;
+}
+.themes-form label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.themes-form input[type="color"] {
+  width: 44px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+}
+.themes-form input[type="text"],
+.themes-form input[type="url"],
+.themes-form input[type="time"],
+.themes-form select {
+  min-width: 0;
+  flex: 1;
+  max-width: 220px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 13px;
+}
+.themes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.themes-error {
+  color: var(--primary);
+  font-size: 13px;
+}
+.themes-note {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

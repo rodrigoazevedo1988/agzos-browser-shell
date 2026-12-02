@@ -47,6 +47,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "cor-acento": "aparencia/personalizacao",
   "ui-blur": "aparencia/personalizacao",
   "papel-parede": "aparencia/personalizacao",
+  temas: "aparencia/personalizacao",
   "sons-geral": "aparencia/sons",
   "sons-hover": "aparencia/sons",
   "sons-teclado": "aparencia/sons",

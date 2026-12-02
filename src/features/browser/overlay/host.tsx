@@ -1,4 +1,4 @@
-import { useEffect, useState, type PointerEvent, type WheelEvent } from "react";
+import { useEffect, useState, type CSSProperties, type PointerEvent, type WheelEvent } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -62,9 +62,25 @@ export function OverlayHost({ bridge }: { bridge: OverlayBridge }) {
     root.classList.toggle("dark", list.includes("dark"));
     root.classList.toggle("ui-glass", list.includes("ui-glass"));
     const accent = list.find((name) => /^accent-[0-9a-f]{6}$/.test(name));
+    // Com tema ativo, o --primary é o do tema (efeito abaixo).
+    if (list.includes("agz-themed")) return;
     if (accent) root.style.setProperty("--primary", `#${accent.slice(7)}`);
     else root.style.removeProperty("--primary");
   }, [classes]);
+
+  // 5.4: variáveis do tema ativo (o main já filtrou) também no <html>, para os portais.
+  const varsJson = JSON.stringify(model?.vars ?? {});
+  useEffect(() => {
+    const root = document.documentElement;
+    const vars = JSON.parse(varsJson) as Record<string, string>;
+    const names = Object.keys(vars);
+    root.classList.toggle("agz-themed", names.length > 0);
+    for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    return () => {
+      for (const name of names) root.style.removeProperty(name);
+      root.classList.remove("agz-themed");
+    };
+  }, [varsJson]);
 
   if (!model) return null;
   const props = hydrateProps(
@@ -97,6 +113,7 @@ export function OverlayHost({ bridge }: { bridge: OverlayBridge }) {
   return (
     <main
       className={cn("browser-stage overlay-stage", ...model.classes)}
+      style={model.vars as CSSProperties | undefined}
       data-overlay-kind={model.kind}
       onPointerDown={onPointerDown}
       onContextMenu={(event) => event.preventDefault()}
