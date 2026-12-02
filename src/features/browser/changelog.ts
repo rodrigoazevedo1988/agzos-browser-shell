@@ -7,6 +7,23 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.4.0",
+    date: "2026-12-02",
+    items: [
+      "Corrigido: deslizar dois dedos para voltar/avançar e a pinça de zoom agora funcionam nos apps (PWAs) instalados, no trackpad do Mac e no touchpad de notebooks Windows.",
+      "Novo: navegação espacial. Shift+setas leva o foco ao link ou botão mais próximo naquela direção; Enter abre e Shift+Enter abre numa guia nova (Configurações › Atalhos).",
+      "Novo: ocultar avisos de cookies. Ligue em Configurações › Privacidade e o Agzos esconde ou responde os banners de consentimento; dá para liberar um site pelo cadeado.",
+      "Novo: estatísticas no histórico, com visitas por dia e por hora, sites mais visitados e tempo estimado de navegação.",
+      "Novo: barra de status opcional embaixo da janela, com zoom da guia, link sob o cursor, carregamento, número de guias e relógio (Configurações › Aparência).",
+      'Novo: "Ocultar a interface" (Ctrl+F11) esconde barras e abas; encoste o mouse numa borda para mostrá-las de novo.',
+      "Novo: personalize a barra de ferramentas. Clique com o botão direito na barra para arrastar, remover ou devolver botões, ou restaurar o padrão.",
+      "Novo: temas. Crie temas com cores, cantos e papel de parede, troque entre tema de dia e de noite e exporte/importe arquivos .agzostheme (Configurações › Aparência).",
+      "Novo: leitor de feeds (agzos://feeds). Assine RSS, Atom, canais do YouTube e podcasts pelo ícone na barra de endereço; importa e exporta OPML.",
+      "Novo: Agenda (agzos://agenda), um calendário local com visões de mês, semana e dia, eventos que se repetem, lembretes e importação/exportação .ics.",
+      "Novo: Painel na página inicial. Alterne entre Discagem e Painel e monte widgets de relógio, tarefas, notas, sites, Foco, feeds e agenda.",
+    ],
+  },
+  {
     version: "5.3.0",
     date: "2026-12-01",
     items: [

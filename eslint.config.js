@@ -14,6 +14,7 @@ export default tseslint.config(
       ".claude",
       "electron/adblocker.vendor.cjs",
       "electron/argon2.vendor.cjs",
+      "electron/anthropic.vendor.cjs",
     ],
   },
   {
