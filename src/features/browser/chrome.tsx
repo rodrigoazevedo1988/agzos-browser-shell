@@ -1,5 +1,10 @@
 import { MoreHorizontal } from "lucide-react";
 import {
+  cookieNoticeHostOf,
+  cookieNoticesHidden,
+  withCookieNoticeHost,
+} from "@/features/cookie-notices/rules";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -2900,6 +2905,34 @@ export function AgzosBrowser() {
                       void desktop.permissionsReset(origin).then(refreshPermissions);
                     },
                     onResetZoom: () => void desktop?.zoom(activeTab.id, 0),
+                    // 5.4.0: avisos de cookies por site (flag cookie_notices + opção global).
+                    cookieNotices:
+                      desktop &&
+                      (v48.flags?.cookie_notices ?? true) &&
+                      prefs.cookieNotices &&
+                      cookieNoticeHostOf(current.url)
+                        ? { hidden: cookieNoticesHidden(prefs, current.url) }
+                        : null,
+                    onCookieNotices: (hide) => {
+                      const host = cookieNoticeHostOf(current.url);
+                      if (!desktop || !host) return;
+                      const cookieNoticeHosts = withCookieNoticeHost(
+                        prefs.cookieNoticeHosts,
+                        host,
+                        hide,
+                      );
+                      dispatch({ type: "prefs/set", patch: { cookieNoticeHosts } });
+                      // Muda antes de recarregar (o prefs/set grava com atraso).
+                      const tabId = activeTab.id;
+                      void desktop
+                        .adblockConfig({
+                          shield: prefs.shield,
+                          pausedHosts: prefs.pausedHosts,
+                          cookieNotices: prefs.cookieNotices,
+                          cookieNoticeHosts,
+                        })
+                        .then(() => reload(tabId));
+                    },
                     onClose: closePanel,
                   },
                 }
@@ -3602,7 +3635,11 @@ export function AgzosBrowser() {
 
                   internal={(pageUrl) =>
                     pageUrl === HISTORY_URL ? (
-                      <HistoryPage store={historyStore} onOpen={openUrl} />
+                      <HistoryPage
+                        store={historyStore}
+                        onOpen={openUrl}
+                        stats={!desktop || (v48.flags?.history_stats ?? true)}
+                      />
                     ) : pageUrl === BOOKMARKS_URL ? (
                       <BookmarksManager
                         nodes={state.bookmarks}

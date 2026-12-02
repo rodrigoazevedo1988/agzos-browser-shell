@@ -31,7 +31,10 @@ export type FeatureFlagName =
   | "feeds"
   | "calendar"
   // 5.4: Painel na página inicial.
-  | "dashboard";
+  | "dashboard"
+  // 5.4.0: avisos de cookies e estatísticas do histórico.
+  | "cookie_notices"
+  | "history_stats";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

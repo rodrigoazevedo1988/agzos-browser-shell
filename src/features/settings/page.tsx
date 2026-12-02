@@ -66,6 +66,8 @@ import { TabStacksSettings } from "./v53-rows";
 import { SpatialNavSettings } from "./v54-spatial-rows";
 import { AutoHideSetting, StatusBarSetting, ToolbarEditorSetting } from "./v54-rows";
 import { ThemeSettings } from "@/features/themes/settings";
+import { CookieNoticesSettings } from "@/features/cookie-notices/settings";
+import { withCookieNoticeHost } from "@/features/cookie-notices/rules";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -698,6 +700,26 @@ export function buildSettingsRows(
             <small>O escudo está ativo em todos os sites.</small>
           )}
         </div>
+      ),
+    },
+    {
+      id: "avisos-cookies",
+      category: "privacidade",
+      group: "bloqueador",
+      label: "Ocultar avisos de cookies",
+      keywords: "cookies consentimento banner aviso lgpd gdpr vivaldi",
+      node: (
+        <CookieNoticesSettings
+          desktop={desktop ? desktopBridge() : null}
+          enabled={prefs.cookieNotices}
+          hosts={prefs.cookieNoticeHosts}
+          onEnabled={(cookieNotices) => setPrefs({ cookieNotices })}
+          onShowAgain={(host) =>
+            setPrefs({
+              cookieNoticeHosts: withCookieNoticeHost(prefs.cookieNoticeHosts, host, true),
+            })
+          }
+        />
       ),
     },
     ...(props.permissions

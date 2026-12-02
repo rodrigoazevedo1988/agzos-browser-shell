@@ -43,6 +43,8 @@ export function SitePanel({
   onChange,
   onReset,
   onResetZoom,
+  cookieNotices = null,
+  onCookieNotices,
   onClose,
 }: {
   url: string;
@@ -52,6 +54,9 @@ export function SitePanel({
   onChange: (type: PermissionType, value: PermissionValue | null) => void;
   onReset: () => void;
   onResetZoom: () => void;
+  /** 5.4.0: avisos de cookies neste site; null quando a opção global está desligada. */
+  cookieNotices?: { hidden: boolean } | null;
+  onCookieNotices?: (hide: boolean) => void;
   onClose: () => void;
 }) {
   const origin = originOf(url);
@@ -110,6 +115,22 @@ export function SitePanel({
           </li>
         ))}
       </ul>
+      {cookieNotices && (
+        <div className="site-zoom" data-testid="site-cookie-notices">
+          <span>
+            {cookieNotices.hidden
+              ? "Avisos de cookies ocultos neste site"
+              : "Avisos de cookies aparecem neste site"}
+          </span>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => onCookieNotices?.(!cookieNotices.hidden)}
+          >
+            {cookieNotices.hidden ? "Mostrar aqui" : "Ocultar aqui"}
+          </button>
+        </div>
+      )}
       {Math.abs(zoom - 1) > 0.001 && (
         <div className="site-zoom">
           <span>Zoom deste site: {Math.round(zoom * 100)}%</span>

@@ -44,6 +44,11 @@ const FLAG_DEFAULTS = Object.freeze({
   calendar: true,
   // 5.4: Painel (widgets) na página inicial, alternando com a discagem.
   dashboard: true,
+  // 5.4.0: "Ocultar avisos de cookies" (lista anti-aviso no adblock). A opção do usuário
+  // nasce desligada; a flag só mostra a opção e deixa o motor de cookies agir.
+  cookie_notices: true,
+  // 5.4.0: estatísticas visuais na página do histórico.
+  history_stats: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

@@ -101,6 +101,10 @@ export type Prefs = {
   stackMode: StackMode;
   railCollapsed: boolean;
   pausedHosts: string[];
+  /** 5.4.0: ocultar avisos de cookies (lista anti-aviso do adblock). Nasce desligado. */
+  cookieNotices: boolean;
+  /** 5.4.0: sites onde os avisos de cookies aparecem mesmo com a opção ligada. */
+  cookieNoticeHosts: string[];
   /** 6.0: sites https que podem usar a ponte de Chromecast (window.agzosCast). */
   castOrigins: string[];
   /** 5.1: passkeys/WebAuthn do sistema (Windows Hello, chave de segurança): bloquear, só com clique ou liberar. */
@@ -200,6 +204,8 @@ export const defaultPrefs: Prefs = {
   stackMode: "two-level",
   railCollapsed: false,
   pausedHosts: [],
+  cookieNotices: false,
+  cookieNoticeHosts: [],
   castOrigins: ["https://flix.rsolutionsbr.com"],
   passkeys: "click",
   bookmarksBar: true,

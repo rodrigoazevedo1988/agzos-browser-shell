@@ -419,6 +419,10 @@ export function parsePrefs(value: unknown): Prefs {
     pausedHosts: Array.isArray(raw["pausedHosts"])
       ? [...new Set(raw["pausedHosts"].filter(isString))]
       : [],
+    cookieNotices: bool("cookieNotices"),
+    cookieNoticeHosts: Array.isArray(raw["cookieNoticeHosts"])
+      ? [...new Set(raw["cookieNoticeHosts"].filter(isString))]
+      : [],
     castOrigins: parseCastOrigins(raw["castOrigins"]),
     passkeys:
       raw["passkeys"] === "block" || raw["passkeys"] === "allow" ? raw["passkeys"] : "click",
