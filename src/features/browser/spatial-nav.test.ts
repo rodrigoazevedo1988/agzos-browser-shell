@@ -138,7 +138,7 @@ describe("5.4.0 navegação espacial: config, pedidos e script", () => {
     const flags = require(path.join(root, "electron/feature-flags.cjs")) as {
       FLAG_DEFAULTS: Record<string, boolean>;
     };
-    expect(flags.FLAG_DEFAULTS.spatial_nav).toBe(true);
+    expect(flags.FLAG_DEFAULTS["spatial_nav"]).toBe(true);
   });
 
   it("o page-preload deixa Shift+setas com campos editáveis e só no quadro de cima", () => {

@@ -76,6 +76,6 @@ describe("5.4.0: gestos de trackpad nos PWAs", () => {
     const preload = read("electron/page-preload.cjs");
     expect(preload).toContain('const PWA = ARGV.includes("--agzos-surface=pwa");');
     expect(preload).toContain("const PANEL = PWA ||");
-    expect(preload).toMatch(/PWA_OFF = \{ draw: false, rockerLeft: false/);
+    expect(preload).toMatch(/PWA_OFF = \{\s*draw: false,\s*rockerLeft: false/);
   });
 });
