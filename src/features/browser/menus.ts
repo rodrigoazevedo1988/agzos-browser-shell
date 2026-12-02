@@ -40,6 +40,9 @@ export const STRIP_MENU: MenuLayout = [
   "separator",
   ["palette.open", "split.new", "workspaces.open", "workspace.new", "sidepanels.toggle"],
   "separator",
+  // 5.4: cada um some com a flag desligada (visible do comando).
+  ["ui.customize", "ui.statusbar", "ui.autohide"],
+  "separator",
   ["tabs.vertical", "tabs.horizontal"],
 ];
 

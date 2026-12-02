@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   snapshotTab: (id) => ipcRenderer.invoke("tab:snapshot", { id }),
   captureTab: (id) => ipcRenderer.invoke("tab:capture", { id }),
   zoom: (id, direction) => ipcRenderer.invoke("tab:zoom", { id, direction }),
+  // 5.4: slider da barra de status e o ponteiro com a interface oculta.
+  zoomTo: (id, factor) => ipcRenderer.invoke("tab:zoom-to", { id, factor }),
+  uiPointerWatch: (on) => ipcRenderer.invoke("ui:pointer-watch", on === true),
+  onUiPointer: subscribe("agzos:ui-pointer"),
   findStart: (id, text, options) =>
     ipcRenderer.invoke("find:start", {
       id,

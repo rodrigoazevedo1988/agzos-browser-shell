@@ -10,6 +10,11 @@ function nextZoom(current, direction) {
   return [...ZOOM_STEPS].reverse().find((step) => step < factor - 0.001) ?? ZOOM_STEPS[0];
 }
 
+/** 5.4: fator que é um dos degraus (o slider da barra de status só manda estes). */
+function isZoomStep(value) {
+  return typeof value === "number" && ZOOM_STEPS.some((step) => Math.abs(step - value) < 1e-9);
+}
+
 /** Zoom é por host, como no Chrome ("www." incluído no host). */
 function zoomHostOf(url) {
   try {
@@ -44,4 +49,11 @@ function createWheelZoomGate(now = Date.now) {
   };
 }
 
-module.exports = { ZOOM_STEPS, WHEEL_ZOOM_REPEAT_MS, createWheelZoomGate, nextZoom, zoomHostOf };
+module.exports = {
+  ZOOM_STEPS,
+  WHEEL_ZOOM_REPEAT_MS,
+  createWheelZoomGate,
+  isZoomStep,
+  nextZoom,
+  zoomHostOf,
+};

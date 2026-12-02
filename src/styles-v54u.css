@@ -1,0 +1,228 @@
+/* 5.4 (bloco U): barra de status, ocultar a interface e barras de ferramentas editáveis. */
+
+/* --- Barra de status: no fluxo da janela (a página encolhe, nada fica coberto). --- */
+.status-bar {
+  flex: 0 0 auto;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
+}
+.status-load {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-width: 86px;
+}
+.status-load svg {
+  width: 13px;
+  height: 13px;
+}
+.status-load.busy {
+  color: var(--foreground);
+}
+.status-link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+}
+.status-tabs {
+  flex: 0 0 auto;
+}
+.status-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.status-zoom.disabled {
+  opacity: 0.55;
+}
+.status-zoom button {
+  height: 20px;
+  min-width: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: inherit;
+}
+.status-zoom button:not(:disabled):hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.status-zoom button svg {
+  width: 12px;
+  height: 12px;
+}
+.status-zoom input[type="range"] {
+  width: 96px;
+  accent-color: var(--primary);
+}
+.status-zoom-value {
+  min-width: 42px !important;
+  font-variant-numeric: tabular-nums;
+}
+.status-clock {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+.browser-stage.fs .status-bar {
+  display: none;
+}
+
+/* --- Ocultar a interface: cada faixa volta quando o ponteiro encosta na borda dela. --- */
+.browser-stage.ui-hidden:not(.reveal-top) .titlebar,
+.browser-stage.ui-hidden:not(.reveal-top) .toolbar,
+.browser-stage.ui-hidden:not(.reveal-top) .bookmarks-bar,
+.browser-stage.ui-hidden:not(.reveal-top) .stack-bar,
+.browser-stage.ui-hidden:not(.reveal-top) .tb-editor-bar,
+.browser-stage.ui-hidden:not(.reveal-left) .side-bar,
+.browser-stage.ui-hidden:not(.reveal-left) .side-bar-resize,
+.browser-stage.ui-hidden:not(.reveal-left) .tabs-rail,
+.browser-stage.ui-hidden:not(.reveal-bottom) .status-bar {
+  display: none;
+}
+
+/* --- Personalizar barra --- */
+.tb-zone {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 3px;
+  border: 1px dashed color-mix(in oklab, var(--primary) 55%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+}
+.tb-zone.vertical {
+  flex-direction: column;
+  min-width: 0;
+  min-height: 44px;
+  width: 100%;
+}
+.tb-zone-hint {
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tb-zone.vertical .tb-zone-hint {
+  padding: 6px 2px;
+  white-space: normal;
+  text-align: center;
+  font-size: 11px;
+}
+.tb-chip {
+  position: relative;
+  display: inline-flex;
+}
+.tb-chip-main {
+  width: 34px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--foreground);
+  cursor: grab;
+}
+.tb-chip-main:active {
+  cursor: grabbing;
+}
+.tb-chip-main:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.tb-chip-main svg {
+  width: 16px;
+  height: 16px;
+}
+.tb-chip-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.tb-chip:hover .tb-chip-remove,
+.tb-chip:focus-within .tb-chip-remove {
+  opacity: 1;
+}
+.tb-chip-remove svg {
+  width: 10px;
+  height: 10px;
+}
+.side-bar-fixed-zone {
+  display: flex;
+  justify-content: center;
+  padding: 0 6px;
+}
+.tb-editor-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--primary) 7%, var(--background));
+  font-size: 12px;
+}
+.tb-editor-hint {
+  color: var(--muted-foreground);
+}
+.tb-removed {
+  flex: 1;
+  min-width: 200px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.tb-removed-item {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  cursor: grab;
+}
+.tb-removed-item:hover {
+  border-color: var(--primary);
+}
+.tb-removed-item svg {
+  width: 14px;
+  height: 14px;
+}

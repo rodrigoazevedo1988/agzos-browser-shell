@@ -24,12 +24,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,8 @@ import { faviconSources } from "../favicon";
 import { HOVER_SOUND } from "@/features/sounds/sounds";
 
 import { sideBarRoom } from "./side-bar-room";
+import { ToolbarZoneEditor, type ToolbarEditing } from "./toolbar-editor";
+import { defaultToolbarLayout, type ToolbarLayout } from "../toolbar-layout";
 import {
   SIDE_BAR_WIDTH,
   clampSideBarWidth,
@@ -138,6 +142,8 @@ export function SideBar({
   onMore,
   onTools,
   width = SIDE_BAR_WIDTH.initial,
+  layout,
+  editing = null,
 }: {
   apps: SidePanelApp[];
   /** 4.6: largura escolhida pelo usuário (a alça fica em SideBarResize). */
@@ -152,10 +158,15 @@ export function SideBar({
   onMore: (anchor: SideMoreAnchor, hidden: SidePanelApp[]) => void;
   /** 4.6: menu das ferramentas (Session Tab, Scratchpad, mira…); só no app. */
   onTools?: ((anchor: DOMRect) => void) | undefined;
+  /** 5.4: ordem dos botões fixos e o modo "Personalizar barra". */
+  layout?: ToolbarLayout | undefined;
+  editing?: ToolbarEditing | null;
 }) {
   const navRef = useRef<HTMLElement | null>(null);
   const itemHeight = useRef(ITEM_FALLBACK_PX);
   const [fit, setFit] = useState<number | null>(null);
+  // Botões fixos (ou o editor deles) mudaram: a sobra para os apps muda junto.
+  const fixedKey = `${editing ? "edit:" : ""}${(layout?.side ?? []).join()}`;
 
   useEffect(() => {
     const nav = navRef.current;
@@ -194,29 +205,15 @@ export function SideBar({
     const observer = new ResizeObserver(measure);
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [apps.length, width]);
+  }, [apps.length, width, fixedKey]);
 
   const shown = fit === null ? apps : apps.slice(0, fit);
   const hidden = fit === null ? [] : apps.slice(fit);
   const hiddenOpen = hidden.some((app) => app.id === open);
 
-  const layout = sideBarLayout(width);
-  return (
-    <nav
-      ref={navRef}
-      className={cn("side-bar", `side-bar-${layout.mode}`)}
-      aria-label="Painéis laterais"
-      onContextMenu={onManage}
-      data-mode={layout.mode}
-      style={
-        {
-          "--side-bar-w": `${clampSideBarWidth(width)}px`,
-          "--side-icon": `${layout.icon}px`,
-          "--side-img": `${layout.image}px`,
-          "--side-font": `${layout.font}px`,
-        } as CSSProperties
-      }
-    >
+  // 5.4: os botões fixos seguem prefs.toolbarLayout (barras de ferramentas editáveis).
+  const fixedButtons: Record<"control" | "ports" | "tools", ReactNode> = {
+    control: (
       <button
         type="button"
         className={cn("side-bar-item control", open === CONTROL_PANEL && "on")}
@@ -232,6 +229,8 @@ export function SideBar({
         </span>
         <span className="side-bar-name">Control</span>
       </button>
+    ),
+    ports: (
       <button
         type="button"
         className={cn("side-bar-item control", open === PORTS_PANEL && "on")}
@@ -247,21 +246,51 @@ export function SideBar({
         </span>
         <span className="side-bar-name">Portas</span>
       </button>
-      {onTools && (
-        <button
-          type="button"
-          className="side-bar-item control"
-          onClick={(event) => onTools(event.currentTarget.getBoundingClientRect())}
-          title="Ferramentas: Session Tab, Scratchpad, mira, captura, leitura, notas"
-          aria-label="Ferramentas"
-          data-side-fixed
-          {...HOVER_SOUND}
-        >
-          <span className="side-app-icon gx">
-            <Wrench aria-hidden="true" />
-          </span>
-          <span className="side-bar-name">Ferramentas</span>
-        </button>
+    ),
+    tools: onTools ? (
+      <button
+        type="button"
+        className="side-bar-item control"
+        onClick={(event) => onTools(event.currentTarget.getBoundingClientRect())}
+        title="Ferramentas: Session Tab, Scratchpad, mira, captura, leitura, notas"
+        aria-label="Ferramentas"
+        data-side-fixed
+        {...HOVER_SOUND}
+      >
+        <span className="side-app-icon gx">
+          <Wrench aria-hidden="true" />
+        </span>
+        <span className="side-bar-name">Ferramentas</span>
+      </button>
+    ) : null,
+  };
+  const barLayout = sideBarLayout(width);
+  return (
+    <nav
+      ref={navRef}
+      className={cn("side-bar", `side-bar-${barLayout.mode}`, editing && "tb-editing")}
+      aria-label="Painéis laterais"
+      onContextMenu={onManage}
+      data-mode={barLayout.mode}
+      style={
+        {
+          "--side-bar-w": `${clampSideBarWidth(width)}px`,
+          "--side-icon": `${barLayout.icon}px`,
+          "--side-img": `${barLayout.image}px`,
+          "--side-font": `${barLayout.font}px`,
+        } as CSSProperties
+      }
+    >
+      {editing ? (
+        <div className="side-bar-fixed-zone" data-side-fixed>
+          <ToolbarZoneEditor zone="side" editing={editing} />
+        </div>
+      ) : (
+        (layout ?? defaultToolbarLayout()).side.map((id) =>
+          id === "control" || id === "ports" || id === "tools" ? (
+            <Fragment key={id}>{fixedButtons[id]}</Fragment>
+          ) : null,
+        )
       )}
       <span className="side-bar-divider" aria-hidden="true" data-side-fixed />
       {shown.map((app) => (

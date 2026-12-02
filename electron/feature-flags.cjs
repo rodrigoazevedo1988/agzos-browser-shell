@@ -31,6 +31,10 @@ const FLAG_DEFAULTS = Object.freeze({
   focus_tools: true,
   // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
   tab_stacks: true,
+  // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+  status_bar: true,
+  auto_hide_ui: true,
+  toolbar_editor: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

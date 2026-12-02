@@ -210,6 +210,9 @@ describe("4.8 Fase 0: flags por bloco", () => {
       named_sessions: true,
       focus_tools: true,
       tab_stacks: true,
+      status_bar: true,
+      auto_hide_ui: true,
+      toolbar_editor: true,
     });
   });
 

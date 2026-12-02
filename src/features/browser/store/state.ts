@@ -28,6 +28,7 @@ import { TERMINAL_HEIGHT } from "@/features/terminal/model";
 import { DEFAULT_TERMINAL, type TerminalSettings } from "@/features/terminal/config";
 import { defaultFeaturePrefs, type FeaturePrefs } from "../feature-prefs";
 import { emptyColorLibrary, type ColorLibrary } from "@/features/colors/color";
+import { defaultToolbarLayout, type ToolbarLayout } from "../toolbar-layout";
 
 export const HOME_URL = "agzos://inicio";
 export const HISTORY_URL = "agzos://historico";
@@ -162,6 +163,10 @@ export type Prefs = {
   terminal: TerminalSettings;
   /** 4.7: Configurações > Recursos (downloads, tema da página, ColorTools, PDF Tools). */
   features: FeaturePrefs;
+  /** 5.4: barra de status embaixo da janela (zoom, link sob o cursor, guias, relógio). */
+  statusBar: boolean;
+  /** 5.4: ordem dos botões da barra de endereço e da barra lateral (toolbar-layout.ts). */
+  toolbarLayout: ToolbarLayout;
 };
 
 /** Mesma lista de electron/hibernate.cjs (o primeiro é o padrão). */
@@ -219,6 +224,8 @@ export const defaultPrefs: Prefs = {
   terminalCwd: "",
   terminal: DEFAULT_TERMINAL,
   features: defaultFeaturePrefs,
+  statusBar: false,
+  toolbarLayout: defaultToolbarLayout(),
 };
 
 export type ViewNav = { canBack: boolean; canForward: boolean };

@@ -43,7 +43,7 @@ const {
   parseDownloadsConfig,
   routeDownload,
 } = require("./download-rules.cjs");
-const { createWheelZoomGate, nextZoom, zoomHostOf } = require("./zoom.cjs");
+const { createWheelZoomGate, isZoomStep, nextZoom, zoomHostOf } = require("./zoom.cjs");
 const {
   createPanelLog,
   isPanelLoginPage,
@@ -829,6 +829,13 @@ function emitTab(contents, payload) {
   if (where) send(where.ctx, "agzos:tab-event", { ...payload, id: where.id });
 }
 
+/** 5.4: endereço do link sob o cursor para a barra de status (só texto, tamanho limitado). */
+function statusLinkOf(url) {
+  if (typeof url !== "string" || !url) return "";
+  if (!/^(?:https?|file|mailto|ftp):/i.test(url)) return "";
+  return url.slice(0, 2048);
+}
+
 function isWebUrl(url) {
   if (url.startsWith("view-source:")) return isWebUrl(url.slice("view-source:".length));
   return (
@@ -1426,6 +1433,17 @@ function buildPageContextMenu(contents, params) {
   return Menu.buildFromTemplate(template);
 }
 
+/** 5.4: personalizar a barra, barra de status e ocultar a interface (cada um com a flag). */
+function shellUiItems(item) {
+  const flags = featureFlags();
+  const items = [];
+  if (flags.toolbar_editor) items.push(item("ui.customize", "Personalizar barra de ferramentas…"));
+  if (flags.status_bar) items.push(item("ui.statusbar", "Mostrar/ocultar barra de status"));
+  // Sem accelerator: o atalho é configurável (Configurações → Atalhos, padrão Ctrl+F11).
+  if (flags.auto_hide_ui) items.push(item("ui.autohide", "Ocultar/mostrar a interface"));
+  return items.length ? [{ type: "separator" }, ...items] : [];
+}
+
 /** Texto vindo da casca para um item de menu (nome de grupo/workspace). */
 function menuText(value, fallback) {
   const text = typeof value === "string" ? value.trim().slice(0, 40) : "";
@@ -1460,6 +1478,7 @@ function buildTabContextMenu(ctx, context) {
       action("workspaces.open", "Workspaces…"),
       action("workspace.new", "Novo workspace…"),
       action("sidepanels.toggle", "Mostrar/ocultar painéis laterais"),
+      ...shellUiItems(action),
       { type: "separator" },
       orientation === "vertical"
         ? action("tabs.horizontal", "Mostrar guias horizontalmente")
@@ -2698,7 +2717,12 @@ function applyStoredZoom(contents) {
 /** direction: 1 aumenta, -1 diminui, 0 volta a 100 %. Vale para todas as abas do host. */
 function changeZoom(contents, direction) {
   if (!contents || contents.isDestroyed()) return;
-  const factor = nextZoom(contents.getZoomFactor(), direction);
+  setHostZoom(contents, nextZoom(contents.getZoomFactor(), direction));
+}
+
+/** 5.4: zoom num degrau escolhido (slider da barra de status), para o host inteiro. */
+function setHostZoom(contents, factor) {
+  if (!contents || contents.isDestroyed()) return;
   const host = zoomHostOf(contents.getURL());
   const isPrivate = isPrivateContents(contents);
   if (host) {
@@ -2914,6 +2938,12 @@ function wireView(view) {
     }
     emitTab(contents, { type: "favicon", icon });
   });
+  // 5.4: barra de status. Link sob o cursor (só o texto do endereço) e carregamento.
+  contents.on("update-target-url", (_event, url) => {
+    emitTab(contents, { type: "link-hover", url: statusLinkOf(url) });
+  });
+  contents.on("did-start-loading", () => emitTab(contents, { type: "loading", loading: true }));
+  contents.on("did-stop-loading", () => emitTab(contents, { type: "loading", loading: false }));
   contents.on("media-started-playing", () => emitTab(contents, { type: "audio", playing: true }));
   contents.on("media-paused", () => emitTab(contents, { type: "audio", playing: false }));
   contents.on("audio-state-changed", (_event, muted) => {
@@ -3168,6 +3198,8 @@ function createWindow({
     overlay: null,
     // 4.6.1: dica da barra (view própria; o tooltip nativo cortava no Windows).
     tooltip: null,
+    // 5.4: ponteiro acompanhado com a interface oculta (watchUiPointer).
+    uiPointerTimer: null,
   };
   const shellId = window.webContents.id;
   contexts.set(shellId, ctx);
@@ -3256,6 +3288,7 @@ function createWindow({
     if (ctx.switcherOpen) send(ctx, "agzos:modifier-up", { key: "Control" });
   });
   window.on("closed", () => {
+    stopUiPointer(ctx);
     terminals?.killAll(ctx);
     tunnels.stopOwner(ctx.key);
     closeTerminalPip(ctx);
@@ -4739,6 +4772,38 @@ function stopFolderPointer(layer) {
   if (!layer?.pointerTimer) return;
   clearInterval(layer.pointerTimer);
   layer.pointerTimer = null;
+}
+
+const UI_POINTER_MS = 60;
+
+/**
+ * 5.4 "Ocultar a interface": manda à casca o ponteiro (coordenadas do conteúdo da janela)
+ * enquanto as barras estão escondidas. Fora da janela vai `null`, uma vez.
+ */
+function watchUiPointer(ctx) {
+  if (ctx.uiPointerTimer) return;
+  let last = "";
+  ctx.uiPointerTimer = setInterval(() => {
+    if (ctx.window.isDestroyed()) {
+      stopUiPointer(ctx);
+      return;
+    }
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = ctx.window.getContentBounds();
+    const x = Math.round(cursor.x - bounds.x);
+    const y = Math.round(cursor.y - bounds.y);
+    const inside = x >= 0 && y >= 0 && x < bounds.width && y < bounds.height;
+    const key = inside ? `${x},${y}` : "out";
+    if (key === last) return;
+    last = key;
+    send(ctx, "agzos:ui-pointer", inside ? { x, y } : null);
+  }, UI_POINTER_MS);
+}
+
+function stopUiPointer(ctx) {
+  if (!ctx?.uiPointerTimer) return;
+  clearInterval(ctx.uiPointerTimer);
+  ctx.uiPointerTimer = null;
 }
 
 /**
@@ -6299,6 +6364,21 @@ function registerIpc() {
   ipcMain.handle("tab:zoom", (event, { id, direction }) => {
     if (![-1, 0, 1].includes(direction)) return;
     changeZoom(tabContents(ctxOfEvent(event), id), direction);
+  });
+
+  // 5.4: slider de zoom da barra de status; só os degraus conhecidos (ZOOM_STEPS).
+  ipcMain.handle("tab:zoom-to", (event, { id, factor } = {}) => {
+    if (!featureFlags().status_bar || !isZoomStep(factor)) return;
+    setHostZoom(tabContents(ctxOfEvent(event), id), factor);
+  });
+
+  // 5.4: "Ocultar a interface": o main acompanha o ponteiro (por cima das páginas a casca
+  // não recebe o mouse) e a casca decide qual faixa mostrar.
+  ipcMain.handle("ui:pointer-watch", (event, on) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx) return;
+    if (on === true && featureFlags().auto_hide_ui) watchUiPointer(ctx);
+    else stopUiPointer(ctx);
   });
 
   ipcMain.handle("find:start", (event, { id, text, forward, newSession }) => {
@@ -10378,6 +10458,7 @@ function macMenuTemplate() {
         command("Mostrar/ocultar barra de favoritos", "bookmarks.toggle-bar", "Shift+Cmd+B"),
         command("Guias na vertical", "tabs.vertical"),
         command("Guias na horizontal", "tabs.horizontal"),
+        ...shellUiItems((id, label) => command(label, id)),
         { type: "separator" },
         { role: "togglefullscreen", label: "Tela cheia" },
       ],

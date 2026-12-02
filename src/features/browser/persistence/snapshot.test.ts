@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { defaultToolbarLayout } from "../toolbar-layout";
 import { DEFAULT_LIMITS } from "../control/limits";
 import { DEFAULT_SIDE_PANELS } from "../side-panels";
 import { DEFAULT_GESTURES } from "@/features/gestures/gestures";
@@ -234,6 +235,8 @@ describe("migração da 1.3", () => {
         terminalCwd: "",
         terminal: DEFAULT_TERMINAL,
         features: defaultFeaturePrefs,
+        statusBar: false,
+        toolbarLayout: defaultToolbarLayout(),
       },
       session: {
         tabs: legacyTabs,

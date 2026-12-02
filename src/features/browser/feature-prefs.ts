@@ -14,7 +14,12 @@ export type UiTheme = "light" | "dark" | "browser";
 export type AutoCopy = "hex" | "rgb" | "hsl" | "off";
 
 export type FeatureShortcutId =
-  "colors.eyedropper" | "colors.panel" | "pdf.open" | "page-theme.toggle" | "page.translate";
+  | "colors.eyedropper"
+  | "colors.panel"
+  | "pdf.open"
+  | "page-theme.toggle"
+  | "page.translate"
+  | "ui.autohide";
 
 export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback: string }[] = [
   { id: "colors.eyedropper", label: "ColorTools: conta-gotas", fallback: "alt+shift+c" },
@@ -23,6 +28,8 @@ export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback
   { id: "pdf.open", label: "PDF Tools: abrir", fallback: "mod+alt+p" },
   { id: "page-theme.toggle", label: "Tema da página: Dark/Lightning", fallback: "alt+shift+d" },
   { id: "page.translate", label: "Traduzir página / mostrar original", fallback: "alt+shift+t" },
+  // 5.4: F11 sozinho é a tela cheia; Ctrl+F11 esconde as barras (como no Vivaldi).
+  { id: "ui.autohide", label: "Ocultar a interface", fallback: "mod+f11" },
 ];
 
 export type FeaturePrefs = {

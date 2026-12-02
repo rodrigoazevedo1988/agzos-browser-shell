@@ -1,5 +1,6 @@
 import type { DesktopV47, DownloadFileType, V47TabEvent } from "./desktop-v47";
 import type { DesktopV48 } from "./desktop-v48";
+import type { DesktopV54, V54TabEvent } from "./desktop-v54";
 import type { DesktopTranslate, TranslateTabEvent } from "@/features/translate/bridge";
 import type { DesktopCast } from "@/features/cast/bridge";
 import type { DesktopFlix } from "@/features/flix/bridge";
@@ -91,6 +92,7 @@ export type DesktopTabEvent =
   /** 4.6: a página (nesta URL) tem artigo para o modo leitura. */
   | { type: "readable"; id: number; url: string; readable: boolean }
   | V47TabEvent
+  | V54TabEvent
   | TranslateTabEvent
   | FormFillTabEvent
   | { type: "login-rejected"; id: number; rejected: boolean; continueUrl: string | null }
@@ -540,6 +542,7 @@ export type WidevineStatus = {
 /** Pontes de cada versão que ficam em arquivos à parte (só pelo tamanho). */
 type DesktopExtras = DesktopV47 &
   DesktopV48 &
+  DesktopV54 &
   DesktopTranslate &
   DesktopFormFill &
   DesktopYtdlp &

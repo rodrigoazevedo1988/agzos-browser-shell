@@ -106,6 +106,9 @@ import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
 import { useV53Shell } from "./v53-shell";
+import { useV54Shell } from "./v54-shell";
+import { StatusBar } from "./ui/status-bar";
+import { ToolbarEditorBar } from "./ui/toolbar-editor";
 import { FocusIndicator, FocusPanel, PauseScreen } from "@/features/focus/panel";
 import { SAVED_SESSIONS_URL } from "@/features/sessions/model";
 import { SavedSessionsPage } from "@/features/sessions/page";
@@ -923,7 +926,10 @@ export function AgzosBrowser() {
     [desktop, flash],
   );
 
+  // 5.4: com a interface oculta, a barra entra antes do foco (useV54Shell).
+  const beforeOmniboxRef = useRef<() => void>(() => {});
   const focusOmnibox = useCallback(() => {
+    beforeOmniboxRef.current();
     omniboxRef.current?.focus();
     omniboxRef.current?.select();
   }, []);
@@ -1542,6 +1548,18 @@ export function AgzosBrowser() {
   });
   // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
   const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
+  // 5.4: barra de status, ocultar a interface e personalizar a barra.
+  const v54 = useV54Shell({
+    desktop,
+    flags: v48.flags,
+    prefs,
+    setPrefs,
+    activeTabId: activeTab.id,
+    fullscreen: state.fullscreen,
+    pinTop: panel !== null || omniboxOpen,
+    setNotice,
+  });
+  beforeOmniboxRef.current = v54.beforeOmniboxFocus;
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -1861,6 +1879,13 @@ export function AgzosBrowser() {
       togglePauseMode: v53.togglePauseMode,
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
+      statusBarEnabled: () => v54.statusBarEnabled,
+      toggleStatusBar: v54.toggleStatusBar,
+      autoHideEnabled: () => v54.autoHideEnabled,
+      uiHidden: () => v54.hidden,
+      toggleAutoHide: v54.toggleAutoHide,
+      toolbarEditorEnabled: () => v54.editorEnabled,
+      customizeToolbar: v54.startCustomize,
       bookmarkPage,
       bookmarkAllTabs,
       pictureInPicture,
@@ -2495,6 +2520,7 @@ export function AgzosBrowser() {
     startupInfo ? "s" : "",
     state.unresponsive.includes(activeTab.id) ? "u" : "",
     prefs.orientation,
+    v54.signature,
   ].join("|");
   const devtoolsTerminal = devtoolsSide !== null && v48.tab === "terminal";
   const terminalDock =
@@ -2668,6 +2694,7 @@ export function AgzosBrowser() {
     // App do Mac sem barra de título nativa: a casca desenha a área de arrastar.
     desktop && isMac && "mac-frameless",
     prefs.orientation === "vertical" && "vertical-tabs",
+    ...v54.stageClasses,
     // 4.5: a camada dos painéis (overlay) também recebe a cor de acento.
     prefs.accentColor !== defaultPrefs.accentColor &&
       /^#[0-9a-f]{6}$/i.test(prefs.accentColor) &&
@@ -2746,6 +2773,16 @@ export function AgzosBrowser() {
                 historyPeriods,
                 sessions: v53.sessionsEnabled,
                 focus: v53.focusEnabled,
+                ui: {
+                  customize: v54.editorEnabled,
+                  statusBar: v54.statusBarEnabled,
+                  statusBarOn: prefs.statusBar,
+                  autoHide: v54.autoHideEnabled,
+                  hidden: v54.hidden,
+                  autoHideShortcut: prefs.features.shortcuts["ui.autohide"]
+                    ? comboLabel(prefs.features.shortcuts["ui.autohide"], isMac)
+                    : undefined,
+                },
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -3278,7 +3315,17 @@ export function AgzosBrowser() {
           onCopyLink={(url) => writeClipboard(url)}
           updateReady={update?.status === "ready" ? update.version : null}
           onInstallUpdate={() => void desktop?.updateInstall()}
+          layout={v54.editorEnabled ? prefs.toolbarLayout : undefined}
+          editing={v54.editing}
+          onHome={() => dispatch({ type: "nav/home" })}
         />
+        {v54.editing && (
+          <ToolbarEditorBar
+            editing={v54.editing}
+            sideBar={prefs.sidebar && !state.fullscreen}
+            onDone={v54.endCustomize}
+          />
+        )}
 
         {prefs.bookmarksBar && (
           <BookmarksBar
@@ -3380,6 +3427,8 @@ export function AgzosBrowser() {
                 togglePanel("sideapps");
               }}
               width={prefs.sideBarWidth}
+              layout={v54.editorEnabled ? prefs.toolbarLayout : undefined}
+              editing={v54.editing}
             />
           )}
           {prefs.sidebar && !state.fullscreen && (
@@ -3711,6 +3760,18 @@ export function AgzosBrowser() {
             )}
           </div>
         </div>
+
+        {v54.statusBarShown && (
+          <StatusBar
+            loading={v54.statusLoading || loading}
+            link={v54.statusLink}
+            tabCount={workspaceTabs(state).length}
+            zoom={state.zoom[activeTab.id] ?? 1}
+            zoomEnabled={desktop !== null && current.kind === "page"}
+            onZoom={(factor) => v54.zoomTo(activeTab.id, factor)}
+            tooltips={barTooltips}
+          />
+        )}
 
         {panelInline && panelSpec && <PanelView spec={panelSpec} />}
       </section>

@@ -63,6 +63,7 @@ import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
 import { DefaultBrowserSetting } from "./default-browser-row";
 import { TabStacksSettings } from "./v53-rows";
+import { AutoHideSetting, StatusBarSetting, ToolbarEditorSetting } from "./v54-rows";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -278,6 +279,49 @@ export function buildSettingsRows(
           hint={`Abaixo da barra de endereço (${props.isMac ? "⌘" : "Ctrl"} Shift B)`}
           checked={prefs.bookmarksBar}
           onChange={(bookmarksBar) => setPrefs({ bookmarksBar })}
+        />
+      ),
+    },
+    // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+    {
+      id: "barra-status",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Barra de status",
+      keywords: "status rodapé zoom relógio link carregamento layout",
+      node: (
+        <StatusBarSetting
+          desktop={desktop ? desktopBridge() : null}
+          shown={prefs.statusBar}
+          onShown={(statusBar) => setPrefs({ statusBar })}
+        />
+      ),
+    },
+    {
+      id: "ocultar-interface",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Ocultar a interface",
+      keywords: "esconder barras tela limpa bordas layout",
+      node: (
+        <AutoHideSetting
+          desktop={desktop ? desktopBridge() : null}
+          isMac={props.isMac}
+          shortcuts={prefs.features.shortcuts}
+        />
+      ),
+    },
+    {
+      id: "barras-ferramentas",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Barras de ferramentas editáveis",
+      keywords: "personalizar botões ordem arrastar layout",
+      node: (
+        <ToolbarEditorSetting
+          desktop={desktop ? desktopBridge() : null}
+          layout={prefs.toolbarLayout}
+          onLayout={(toolbarLayout) => setPrefs({ toolbarLayout })}
         />
       ),
     },
