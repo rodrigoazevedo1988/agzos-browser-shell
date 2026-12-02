@@ -1,5 +1,10 @@
 import { MoreHorizontal } from "lucide-react";
 import {
+  cookieNoticeHostOf,
+  cookieNoticesHidden,
+  withCookieNoticeHost,
+} from "@/features/cookie-notices/rules";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -27,6 +32,8 @@ import { batchProgress } from "@/features/downloads/format";
 import { DownloadsPanel } from "@/features/downloads/panel";
 import { categoriesOf } from "@/features/dial/dial";
 import { LinkDialog } from "@/features/dial/link-dialog";
+import { DashboardContext } from "@/features/dashboard/context";
+import { DashboardView } from "@/features/dashboard/view";
 import { DialPage } from "@/features/dial/page";
 import { HistoryPage } from "@/features/history/page";
 import { KeyPanel, type KeySection } from "@/features/key/panel";
@@ -79,6 +86,7 @@ import {
 import { useDesktopSync } from "./desktop-sync";
 import { PanelView, type PanelSpec } from "./overlay/panels";
 import { useLiveOverlay } from "./overlay/use-live-overlay";
+import { useThemeShell } from "@/features/themes/shell";
 import { WorkspaceButton } from "./ui/workspace-panel";
 import { SIDE_PANEL_APPS, type SidePanelApp, panelWidthOf, sidePanelApp } from "./side-panels";
 import {
@@ -106,6 +114,14 @@ import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
 import { useV53Shell } from "./v53-shell";
+import { useV54Shell } from "./v54-shell";
+import { StatusBar } from "./ui/status-bar";
+import { ToolbarEditorBar } from "./ui/toolbar-editor";
+import { useV54FeedsShell, type DailyDock } from "./v54-feeds-shell";
+import { FeedsPanel } from "@/features/feeds/panel";
+import { AgendaPanel } from "@/features/calendar/panel";
+import { FEEDS_URL } from "@/features/feeds/model";
+import { CALENDAR_URL } from "@/features/calendar/model";
 import { FocusIndicator, FocusPanel, PauseScreen } from "@/features/focus/panel";
 import { SAVED_SESSIONS_URL } from "@/features/sessions/model";
 import { SavedSessionsPage } from "@/features/sessions/page";
@@ -214,6 +230,13 @@ const SettingsPage = lazy(() =>
 );
 const AccountPage = lazy(() =>
   import("@/features/account/page").then((module) => ({ default: module.AccountPage })),
+);
+// 5.4: leitor de feeds e Agenda.
+const FeedsPage = lazy(() =>
+  import("@/features/feeds/page").then((module) => ({ default: module.FeedsPage })),
+);
+const CalendarPage = lazy(() =>
+  import("@/features/calendar/page").then((module) => ({ default: module.CalendarPage })),
 );
 const ScratchpadPage = lazy(() =>
   import("@/features/scratchpad/page").then((module) => ({ default: module.ScratchpadPage })),
@@ -413,6 +436,8 @@ export function AgzosBrowser() {
     const root = document.documentElement;
     root.classList.toggle("dark", prefs.dark);
     root.classList.toggle("ui-glass", prefs.uiBlur);
+    // 5.4: com um tema ativo, o --primary do <html> é o do tema (themes/shell.ts).
+    if (root.classList.contains("agz-themed")) return;
     if (prefs.accentColor && prefs.accentColor !== defaultPrefs.accentColor) {
       root.style.setProperty("--primary", prefs.accentColor);
     } else {
@@ -923,7 +948,10 @@ export function AgzosBrowser() {
     [desktop, flash],
   );
 
+  // 5.4: com a interface oculta, a barra entra antes do foco (useV54Shell).
+  const beforeOmniboxRef = useRef<() => void>(() => {});
   const focusOmnibox = useCallback(() => {
+    beforeOmniboxRef.current();
     omniboxRef.current?.focus();
     omniboxRef.current?.select();
   }, []);
@@ -1529,6 +1557,8 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.4: painel lateral de Feeds ou da Agenda (divide o lado direito com os outros).
+  const [dailyDock, setDailyDock] = useState<DailyDock>(null);
   // 5.3: Sessões salvas e Foco.
   const v53 = useV53Shell({
     desktop,
@@ -1537,11 +1567,54 @@ export function AgzosBrowser() {
     dispatch,
     setNotice,
     openInternal,
-    closeOtherDocks: () => setPrefs({ notesOpen: false, aiOpen: false }),
-    otherDockOpen: prefs.notesOpen || prefs.aiOpen,
+    closeOtherDocks: () => {
+      setPrefs({ notesOpen: false, aiOpen: false });
+      setDailyDock(null);
+    },
+    otherDockOpen: prefs.notesOpen || prefs.aiOpen || dailyDock !== null,
+  });
+  // 5.4: Feeds e Agenda.
+  const v54f = useV54FeedsShell({
+    desktop,
+    flags: v48.flags,
+    activeTabId: activeTab.id,
+    activePrivate: Boolean(activeTab.private),
+    dock: dailyDock,
+    setDock: setDailyDock,
+    setNotice,
+    openInternal,
+    closeOtherDocks: () => {
+      setPrefs({ notesOpen: false, aiOpen: false });
+      v53.setFocusOpen(false);
+    },
+    otherDockOpen: prefs.notesOpen || prefs.aiOpen || v53.focusOpen,
   });
   // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
   const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
+  // 5.4: barra de status, ocultar a interface e personalizar a barra.
+  const v54 = useV54Shell({
+    desktop,
+    flags: v48.flags,
+    prefs,
+    setPrefs,
+    activeTabId: activeTab.id,
+    fullscreen: state.fullscreen,
+    pinTop: panel !== null || omniboxOpen,
+    setNotice,
+  });
+  beforeOmniboxRef.current = v54.beforeOmniboxFocus;
+  // 5.4: tema ativo (flag theme_share): variáveis CSS na casca e na camada.
+  const themeShell = useThemeShell({
+    desktop,
+    flags: v48.flags,
+    prefs,
+    hydrated: state.hydrated,
+    setPrefs,
+  });
+  // 5.4: Painel na página inicial (flag dashboard; na web, sempre). Os widgets do Foco
+  // respeitam a flag focus_tools.
+  const dashboardOn = !desktop || (v48.flags?.dashboard ?? true);
+  const focusOn = !desktop || (v48.flags?.focus_tools ?? true);
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -1859,8 +1932,21 @@ export function AgzosBrowser() {
       toggleFocus: v53.toggleFocus,
       toggleFocusTimer: v53.toggleFocusTimer,
       togglePauseMode: v53.togglePauseMode,
+      feedsEnabled: () => v54f.feedsEnabled,
+      calendarEnabled: () => v54f.calendarEnabled,
+      openFeeds: v54f.openFeeds,
+      toggleFeedsPanel: v54f.toggleFeedsPanel,
+      openAgenda: v54f.openAgenda,
+      toggleAgendaPanel: v54f.toggleAgendaPanel,
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
+      statusBarEnabled: () => v54.statusBarEnabled,
+      toggleStatusBar: v54.toggleStatusBar,
+      autoHideEnabled: () => v54.autoHideEnabled,
+      uiHidden: () => v54.hidden,
+      toggleAutoHide: v54.toggleAutoHide,
+      toolbarEditorEnabled: () => v54.editorEnabled,
+      customizeToolbar: v54.startCustomize,
       bookmarkPage,
       bookmarkAllTabs,
       pictureInPicture,
@@ -2495,6 +2581,7 @@ export function AgzosBrowser() {
     startupInfo ? "s" : "",
     state.unresponsive.includes(activeTab.id) ? "u" : "",
     prefs.orientation,
+    v54.signature,
   ].join("|");
   const devtoolsTerminal = devtoolsSide !== null && v48.tab === "terminal";
   const terminalDock =
@@ -2668,10 +2755,12 @@ export function AgzosBrowser() {
     // App do Mac sem barra de título nativa: a casca desenha a área de arrastar.
     desktop && isMac && "mac-frameless",
     prefs.orientation === "vertical" && "vertical-tabs",
+    ...v54.stageClasses,
     // 4.5: a camada dos painéis (overlay) também recebe a cor de acento.
     prefs.accentColor !== defaultPrefs.accentColor &&
       /^#[0-9a-f]{6}$/i.test(prefs.accentColor) &&
       `accent-${prefs.accentColor.slice(1).toLowerCase()}`,
+    themeShell.vars && "agz-themed",
   ].filter((name): name is string => typeof name === "string");
   const bookmarkNode =
     panel === "bookmark" && editing
@@ -2746,6 +2835,18 @@ export function AgzosBrowser() {
                 historyPeriods,
                 sessions: v53.sessionsEnabled,
                 focus: v53.focusEnabled,
+                ui: {
+                  customize: v54.editorEnabled,
+                  statusBar: v54.statusBarEnabled,
+                  statusBarOn: prefs.statusBar,
+                  autoHide: v54.autoHideEnabled,
+                  hidden: v54.hidden,
+                  autoHideShortcut: prefs.features.shortcuts["ui.autohide"]
+                    ? comboLabel(prefs.features.shortcuts["ui.autohide"], isMac)
+                    : undefined,
+                },
+                feeds: v54f.feedsEnabled,
+                calendar: v54f.calendarEnabled,
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -2804,6 +2905,34 @@ export function AgzosBrowser() {
                       void desktop.permissionsReset(origin).then(refreshPermissions);
                     },
                     onResetZoom: () => void desktop?.zoom(activeTab.id, 0),
+                    // 5.4.0: avisos de cookies por site (flag cookie_notices + opção global).
+                    cookieNotices:
+                      desktop &&
+                      (v48.flags?.cookie_notices ?? true) &&
+                      prefs.cookieNotices &&
+                      cookieNoticeHostOf(current.url)
+                        ? { hidden: cookieNoticesHidden(prefs, current.url) }
+                        : null,
+                    onCookieNotices: (hide) => {
+                      const host = cookieNoticeHostOf(current.url);
+                      if (!desktop || !host) return;
+                      const cookieNoticeHosts = withCookieNoticeHost(
+                        prefs.cookieNoticeHosts,
+                        host,
+                        hide,
+                      );
+                      dispatch({ type: "prefs/set", patch: { cookieNoticeHosts } });
+                      // Muda antes de recarregar (o prefs/set grava com atraso).
+                      const tabId = activeTab.id;
+                      void desktop
+                        .adblockConfig({
+                          shield: prefs.shield,
+                          pausedHosts: prefs.pausedHosts,
+                          cookieNotices: prefs.cookieNotices,
+                          cookieNoticeHosts,
+                        })
+                        .then(() => reload(tabId));
+                    },
                     onClose: closePanel,
                   },
                 }
@@ -3047,7 +3176,13 @@ export function AgzosBrowser() {
                 }
               : basePanelSpec;
 
-  const overlayStatus = useLiveOverlay(desktop, panelSpec, stageClasses, onOverlayDismissed);
+  const overlayStatus = useLiveOverlay(
+    desktop,
+    panelSpec,
+    stageClasses,
+    onOverlayDismissed,
+    themeShell.vars,
+  );
   const panelInline = panelSpec !== null && overlayStatus === "inline";
 
   // O WebContentsView fica por cima da casca: com seletor, omnibox ou aviso aberto (ou um
@@ -3113,6 +3248,7 @@ export function AgzosBrowser() {
           ...(prefs.accentColor !== defaultPrefs.accentColor
             ? { "--primary": prefs.accentColor }
             : {}),
+          ...themeShell.vars,
         } as React.CSSProperties
       }
       data-ready={state.hydrated ? "true" : undefined}
@@ -3159,6 +3295,7 @@ export function AgzosBrowser() {
               ? { saved: vaultMatches.length > 0, open: panel === "login", onToggle: toggleSiteKey }
               : null
           }
+          feed={v54f.feedButton}
           pwa={
             activePwa && desktop
               ? {
@@ -3278,7 +3415,17 @@ export function AgzosBrowser() {
           onCopyLink={(url) => writeClipboard(url)}
           updateReady={update?.status === "ready" ? update.version : null}
           onInstallUpdate={() => void desktop?.updateInstall()}
+          layout={v54.editorEnabled ? prefs.toolbarLayout : undefined}
+          editing={v54.editing}
+          onHome={() => dispatch({ type: "nav/home" })}
         />
+        {v54.editing && (
+          <ToolbarEditorBar
+            editing={v54.editing}
+            sideBar={prefs.sidebar && !state.fullscreen}
+            onDone={v54.endCustomize}
+          />
+        )}
 
         {prefs.bookmarksBar && (
           <BookmarksBar
@@ -3380,6 +3527,8 @@ export function AgzosBrowser() {
                 togglePanel("sideapps");
               }}
               width={prefs.sideBarWidth}
+              layout={v54.editorEnabled ? prefs.toolbarLayout : undefined}
+              editing={v54.editing}
             />
           )}
           {prefs.sidebar && !state.fullscreen && (
@@ -3461,10 +3610,36 @@ export function AgzosBrowser() {
                   onRequestAddLink={() => setLinkDialog("home")}
                   onRemoveLink={(url) => dispatch({ type: "links/remove", url })}
                   onOpenDial={() => openInternal(DIAL_URL, "Discador")}
+                  homeDashboard={
+                    dashboardOn ? (
+                      <DashboardContext.Provider
+                        value={{
+                          notes: state.notes,
+                          dial: state.dial,
+                          openUrl: openAddress,
+                          openNote: (note) => {
+                            openAddress(note.url);
+                            setPrefs({ notesOpen: true });
+                          },
+                          focusEnabled: focusOn,
+                        }}
+                      >
+                        <DashboardView
+                          layout={prefs.dashboard}
+                          onChange={(dashboard) => setPrefs({ dashboard })}
+                        />
+                      </DashboardContext.Provider>
+                    ) : undefined
+                  }
+                  onHomeMode={(homeMode) => setPrefs({ homeMode })}
 
                   internal={(pageUrl) =>
                     pageUrl === HISTORY_URL ? (
-                      <HistoryPage store={historyStore} onOpen={openUrl} />
+                      <HistoryPage
+                        store={historyStore}
+                        onOpen={openUrl}
+                        stats={!desktop || (v48.flags?.history_stats ?? true)}
+                      />
                     ) : pageUrl === BOOKMARKS_URL ? (
                       <BookmarksManager
                         nodes={state.bookmarks}
@@ -3546,6 +3721,18 @@ export function AgzosBrowser() {
                         onOpen={v53.openSession}
                         onNotice={setNotice}
                       />
+                    ) : pageUrl === FEEDS_URL ? (
+                      <Suspense fallback={<p className="library-empty">Abrindo os feeds…</p>}>
+                        <FeedsPage
+                          desktop={desktop}
+                          onOpenUrl={(url) => openUrl(url, true)}
+                          onNotice={setNotice}
+                        />
+                      </Suspense>
+                    ) : pageUrl === CALENDAR_URL ? (
+                      <Suspense fallback={<p className="library-empty">Abrindo a Agenda…</p>}>
+                        <CalendarPage desktop={desktop} onNotice={setNotice} />
+                      </Suspense>
                     ) : pageUrl === DOWNLOADS_URL ? (
                       <DownloadsManager
                         downloads={state.downloads}
@@ -3673,6 +3860,17 @@ export function AgzosBrowser() {
                 onClose={() => v53.setFocusOpen(false)}
               />
             )}
+            {v54f.feedsPanelOpen && !state.fullscreen && (
+              <FeedsPanel
+                desktop={desktop}
+                onOpenUrl={(url) => openUrl(url, true)}
+                onOpenPage={v54f.openFeeds}
+                onClose={v54f.closeDock}
+              />
+            )}
+            {v54f.agendaPanelOpen && !state.fullscreen && (
+              <AgendaPanel onOpenPage={v54f.openAgenda} onClose={v54f.closeDock} />
+            )}
             {prefs.notesOpen && !state.fullscreen && (
               <NotesPanel
                 pageKey={activeTab.private ? null : noteKey}
@@ -3711,6 +3909,18 @@ export function AgzosBrowser() {
             )}
           </div>
         </div>
+
+        {v54.statusBarShown && (
+          <StatusBar
+            loading={v54.statusLoading || loading}
+            link={v54.statusLink}
+            tabCount={workspaceTabs(state).length}
+            zoom={state.zoom[activeTab.id] ?? 1}
+            zoomEnabled={desktop !== null && current.kind === "page"}
+            onZoom={(factor) => v54.zoomTo(activeTab.id, factor)}
+            tooltips={barTooltips}
+          />
+        )}
 
         {panelInline && panelSpec && <PanelView spec={panelSpec} />}
       </section>

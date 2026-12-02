@@ -18,7 +18,23 @@ export type FeatureFlagName =
   | "named_sessions"
   | "focus_tools"
   // 5.3: pilhas de guias.
-  | "tab_stacks";
+  | "tab_stacks"
+  // 5.4.0: navegação espacial (Shift+setas).
+  | "spatial_nav"
+  // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+  | "status_bar"
+  | "auto_hide_ui"
+  | "toolbar_editor"
+  // 5.4: temas compartilháveis.
+  | "theme_share"
+  // 5.4: leitor de feeds e calendário.
+  | "feeds"
+  | "calendar"
+  // 5.4: Painel na página inicial.
+  | "dashboard"
+  // 5.4.0: avisos de cookies e estatísticas do histórico.
+  | "cookie_notices"
+  | "history_stats";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

@@ -58,7 +58,11 @@ describe("cofre", () => {
     expect(first.body["updatedAt"]).toEqual(expect.any(Number));
     const read = await call("GET", "/vault", undefined, { token });
     expect(read.status).toBe(200);
-    expect(read.body).toEqual({ version: 1, ciphertext: "abc", updatedAt: first.body["updatedAt"] });
+    expect(read.body).toEqual({
+      version: 1,
+      ciphertext: "abc",
+      updatedAt: first.body["updatedAt"],
+    });
     const second = await call("PUT", "/vault", { baseVersion: 1, ciphertext: "def" }, { token });
     expect(second.body["version"]).toBe(2);
   });
@@ -100,9 +104,19 @@ describe("cofre", () => {
   it("valida o corpo e o limite de 14000 caracteres", async () => {
     const { call } = setup();
     const token = (await signup(call)).body["token"];
-    const ok = await call("PUT", "/vault", { baseVersion: 0, ciphertext: "a".repeat(14000) }, { token });
+    const ok = await call(
+      "PUT",
+      "/vault",
+      { baseVersion: 0, ciphertext: "a".repeat(14000) },
+      { token },
+    );
     expect(ok.status).toBe(200);
-    const big = await call("PUT", "/vault", { baseVersion: 1, ciphertext: "a".repeat(14001) }, { token });
+    const big = await call(
+      "PUT",
+      "/vault",
+      { baseVersion: 1, ciphertext: "a".repeat(14001) },
+      { token },
+    );
     expect(big.status).toBe(413);
     expect(big.body["error"].code).toBe("too_large");
     for (const body of [
@@ -136,10 +150,20 @@ describe("cofre", () => {
     const bia = (await signup(call, "bia@example.com")).body["token"];
     await call("PUT", "/vault", { baseVersion: 0, ciphertext: "segredo-da-ana" }, { token: ana });
     expect((await call("GET", "/vault", undefined, { token: bia })).status).toBe(404);
-    const put = await call("PUT", "/vault", { baseVersion: 1, ciphertext: "da-bia" }, { token: bia });
+    const put = await call(
+      "PUT",
+      "/vault",
+      { baseVersion: 1, ciphertext: "da-bia" },
+      { token: bia },
+    );
     expect(put.status).toBe(404);
     expect(JSON.stringify(put.body)).not.toContain("segredo-da-ana");
-    const bia0 = await call("PUT", "/vault", { baseVersion: 0, ciphertext: "da-bia" }, { token: bia });
+    const bia0 = await call(
+      "PUT",
+      "/vault",
+      { baseVersion: 0, ciphertext: "da-bia" },
+      { token: bia },
+    );
     expect(bia0.status).toBe(200);
     expect(bia0.body["version"]).toBe(1);
     await call("DELETE", "/vault", { password: PASSWORD }, { token: bia });
@@ -207,11 +231,18 @@ describe("cofre", () => {
       expect(r.status).toBe(200);
       version = r.body["version"];
     }
-    const blocked = await call("PUT", "/vault", { baseVersion: version, ciphertext: "x" }, { token });
+    const blocked = await call(
+      "PUT",
+      "/vault",
+      { baseVersion: version, ciphertext: "x" },
+      { token },
+    );
     expect(blocked.status).toBe(429);
     expect(blocked.body["error"].code).toBe("rate_limited");
     // Outra conta não é afetada; leitura continua livre.
-    expect((await call("PUT", "/vault", { baseVersion: 0, ciphertext: "x" }, { token: other })).status).toBe(200);
+    expect(
+      (await call("PUT", "/vault", { baseVersion: 0, ciphertext: "x" }, { token: other })).status,
+    ).toBe(200);
     expect((await call("GET", "/vault", undefined, { token })).status).toBe(200);
     advance(60 * 60 * 1000 + 1);
     const again = await call("PUT", "/vault", { baseVersion: version, ciphertext: "x" }, { token });
@@ -234,9 +265,12 @@ describe("cofre", () => {
     const token = (await signup(call)).body["token"];
     const logged: string[] = [];
     const original = [console.log, console.error, console.warn];
-    console.log = console.error = console.warn = (...args: unknown[]) => {
-      logged.push(args.map(String).join(" "));
-    };
+    console.log =
+      console.error =
+      console.warn =
+        (...args: unknown[]) => {
+          logged.push(args.map(String).join(" "));
+        };
     try {
       await call("PUT", "/vault", { baseVersion: 0, ciphertext: "CIFRA-SECRETA" }, { token });
       await call("PUT", "/vault", { baseVersion: 0, ciphertext: "CIFRA-SECRETA-2" }, { token });
@@ -271,9 +305,9 @@ describe("aparelhos", () => {
       expect(typeof d.createdAt).toBe("number");
       expect(typeof d.expiresAt).toBe("number");
     }
-    const hashes = (db.query("SELECT token_hash FROM sessions").all() as { token_hash: string }[]).map(
-      (r) => r.token_hash,
-    );
+    const hashes = (
+      db.query("SELECT token_hash FROM sessions").all() as { token_hash: string }[]
+    ).map((r) => r.token_hash);
     const tokens = [a.body["token"], b.body["token"]];
     for (const d of devices) {
       expect(tokens).not.toContain(d.id);
@@ -297,7 +331,9 @@ describe("aparelhos", () => {
     expect(del.body).toEqual({ ok: true });
     expect((await call("GET", "/me", undefined, { token: b.body["token"] })).status).toBe(401);
     expect((await call("GET", "/me", undefined, { token: a.body["token"] })).status).toBe(200);
-    const again = await call("DELETE", `/devices/${other.id}`, undefined, { token: a.body["token"] });
+    const again = await call("DELETE", `/devices/${other.id}`, undefined, {
+      token: a.body["token"],
+    });
     expect(again.status).toBe(404);
   });
 
@@ -357,7 +393,9 @@ describe("migração a partir de um banco existente", () => {
     db.exec("PRAGMA foreign_keys = ON;");
     // Estado de produção antes desta mudança: só as migrações 1 e 2.
     const before = MIGRATIONS.filter((m) => m.version <= 2);
-    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);");
+    db.exec(
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
+    );
     for (const m of before) {
       db.exec(m.sql);
       db.query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, 1)").run(m.version);
@@ -394,7 +432,9 @@ describe("migração a partir de um banco existente", () => {
     }
     // Revogar uma sessão antiga funciona e invalida o token dela.
     const other = devices.find((d) => !d.current)!;
-    expect((await call("DELETE", `/devices/${other.id}`, undefined, { token: t1 })).status).toBe(200);
+    expect((await call("DELETE", `/devices/${other.id}`, undefined, { token: t1 })).status).toBe(
+      200,
+    );
     expect((await call("GET", "/me", undefined, { token: t2 })).status).toBe(401);
     // E o cofre existe para a conta antiga.
     const put = await call("PUT", "/vault", { baseVersion: 0, ciphertext: "x" }, { token: t1 });

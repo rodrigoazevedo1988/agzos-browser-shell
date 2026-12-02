@@ -1,10 +1,12 @@
 import type { DesktopV47, DownloadFileType, V47TabEvent } from "./desktop-v47";
 import type { DesktopV48 } from "./desktop-v48";
+import type { DesktopV54, V54TabEvent } from "./desktop-v54";
 import type { DesktopTranslate, TranslateTabEvent } from "@/features/translate/bridge";
 import type { DesktopCast } from "@/features/cast/bridge";
 import type { DesktopFlix } from "@/features/flix/bridge";
 import type { DesktopYtdlp } from "@/features/ytdlp/bridge";
 import type { DesktopEditor } from "@/features/editor/bridge";
+import type { DesktopFeeds } from "@/features/feeds/bridge";
 import type { DesktopFormFill, FormFillTabEvent } from "@/features/key/form-fill";
 import type { GestureConfig, GestureId } from "@/features/gestures/gestures";
 import type { OverlayPayload } from "./overlay/bridge";
@@ -91,6 +93,7 @@ export type DesktopTabEvent =
   /** 4.6: a página (nesta URL) tem artigo para o modo leitura. */
   | { type: "readable"; id: number; url: string; readable: boolean }
   | V47TabEvent
+  | V54TabEvent
   | TranslateTabEvent
   | FormFillTabEvent
   | { type: "login-rejected"; id: number; rejected: boolean; continueUrl: string | null }
@@ -540,12 +543,14 @@ export type WidevineStatus = {
 /** Pontes de cada versão que ficam em arquivos à parte (só pelo tamanho). */
 type DesktopExtras = DesktopV47 &
   DesktopV48 &
+  DesktopV54 &
   DesktopTranslate &
   DesktopFormFill &
   DesktopYtdlp &
   DesktopFlix &
   DesktopCast &
-  DesktopEditor;
+  DesktopEditor &
+  DesktopFeeds;
 
 export type DesktopBridge = DesktopExtras & {
   attachTab(
@@ -597,7 +602,13 @@ export type DesktopBridge = DesktopExtras & {
   ): Promise<void>;
   findStop(id: number): Promise<void>;
   toggleFullscreen(): Promise<void>;
-  adblockConfig(config: { shield: boolean; pausedHosts: string[] }): Promise<void>;
+  /** 5.4.0: `cookieNotices`/`cookieNoticeHosts` só quando mudam (o main guarda o resto). */
+  adblockConfig(config: {
+    shield: boolean;
+    pausedHosts: string[];
+    cookieNotices?: boolean;
+    cookieNoticeHosts?: string[];
+  }): Promise<void>;
   adblockStats(): Promise<AdblockStats>;
   adblockUpdate(): Promise<{ ok: boolean }>;
   downloadsList(): Promise<DownloadRecord[]>;
@@ -686,6 +697,13 @@ export type DesktopBridge = DesktopExtras & {
   }): Promise<{ first: boolean }>;
   /** 5.3 Modo pausa: pausa vídeo e áudio de todas as guias abertas. */
   focusPauseMedia(): Promise<{ paused: number }>;
+  /** 5.4 Temas: o main abre o diálogo de salvar e grava o texto do `.agzostheme`. */
+  themeExport(
+    name: string,
+    text: string,
+  ): Promise<{ ok: true; fileName: string } | { ok: false; error: string }>;
+  /** 5.4 Temas: o main abre o diálogo e devolve o texto do arquivo escolhido. */
+  themeImport(): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   /** Leva a guia (e a página viva) para uma janela nova. */
   moveTabToWindow(id: number, tab: Tab): Promise<{ ok: boolean }>;
   /** Guias que a casca conhece: o main fecha as outras (casca recarregada). */

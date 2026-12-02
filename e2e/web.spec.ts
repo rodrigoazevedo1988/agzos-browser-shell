@@ -281,6 +281,14 @@ test("1.6: histórico registra as visitas, pesquisa e apaga (aba anônima fica d
   await expect(history.locator(".library-row")).toHaveCount(2);
   await expect(history.getByText(/^Hoje/)).toBeVisible();
   await expect(history.getByText("segredo-anonimo")).toHaveCount(0);
+  // 5.4.0: estatísticas (visitas por dia/hora e sites do topo), só com as visitas normais.
+  const stats = history.getByRole("region", { name: "Estatísticas do histórico" });
+  await expect(
+    stats.getByRole("img", { name: "Visitas por dia nos últimos 30 dias" }),
+  ).toBeVisible();
+  await expect(stats.getByRole("img", { name: "Visitas por hora do dia" })).toBeVisible();
+  await expect(stats.locator(".history-stats-summary dd").first()).toHaveText("2");
+  await expect(stats.locator(".history-stats-domain")).toHaveText(["github.com", "linear.app"]);
   await history.getByLabel("Pesquisar no histórico").fill("linear");
   await expect(history.locator(".library-row")).toHaveCount(1);
   await history.getByLabel(/^Remover .* do histórico$/).click();
@@ -289,6 +297,7 @@ test("1.6: histórico registra as visitas, pesquisa e apaga (aba anônima fica d
   await history.getByLabel("Período para limpar").selectOption("all");
   await history.getByRole("button", { name: "Limpar histórico" }).click();
   await expect(history.getByText("Seu histórico está vazio.")).toBeVisible();
+  await expect(stats.getByText("Nenhuma visita nos últimos 30 dias.")).toBeVisible();
 });
 
 test("1.6: omnibox sugere histórico, favoritos e abas; autocompleta o domínio", async ({
@@ -1214,4 +1223,165 @@ test("5.3: Foco roda um ciclo curto do Pomodoro, guarda tarefas e o modo pausa c
   await expect(pause).toBeVisible();
   await pause.getByRole("button", { name: "Voltar ao navegador" }).click();
   await expect(pause).toHaveCount(0);
+});
+
+// 5.4 bloco U: barra de status, personalizar a barra e ocultar a interface.
+async function barMenu(page: Page, item: RegExp) {
+  await page.locator(".toolbar .nav-actions").click({ button: "right", position: { x: 2, y: 2 } });
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
+test("5.4: barra de status pelo menu da barra, com guias e relógio", async ({ page }) => {
+  await expect(page.locator(".status-bar")).toHaveCount(0);
+  await barMenu(page, /^Mostrar a barra de status/);
+  const bar = page.locator(".status-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText("1 guia");
+  await expect(bar.locator(".status-clock")).toHaveText(/^\d{2}:\d{2}$/);
+  // Na web não há zoom por guia: o slider fica desligado.
+  await expect(bar.getByLabel("Zoom da guia")).toBeDisabled();
+  await page.keyboard.press("Control+t");
+  await expect(bar).toContainText("2 guias");
+  // A barra fica embaixo da página, sem cobrir nada.
+  const viewport = await page.locator(".browser-body").boundingBox();
+  const status = await bar.boundingBox();
+  expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(status!.y + 1);
+  await reload(page);
+  await expect(page.locator(".status-bar")).toBeVisible();
+  await barMenu(page, /^Ocultar a barra de status/);
+  await expect(page.locator(".status-bar")).toHaveCount(0);
+});
+
+test("5.4: personalizar a barra: remover, mover, devolver e restaurar o padrão", async ({
+  page,
+}) => {
+  await barMenu(page, /^Personalizar barra de ferramentas/);
+  const editor = page.getByRole("region", { name: "Personalizar barra de ferramentas" });
+  await expect(editor).toBeVisible();
+  const end = page.getByRole("list", { name: "Botões depois do endereço" });
+  const start = page.getByRole("list", { name: "Botões antes do endereço" });
+  // Remove o Agzos AI pela ficha e devolve pela faixa do editor.
+  await end.locator('[data-tb-item="ai"]').hover();
+  await page.getByRole("button", { name: "Remover Agzos AI" }).click();
+  await expect(end.locator('[data-tb-item="ai"]')).toHaveCount(0);
+  await editor.getByRole("listitem", { name: "Adicionar Agzos AI" }).click();
+  await expect(end.locator('[data-tb-item="ai"]')).toHaveCount(1);
+  // Teclado: Voltar anda para a direita; arrastar põe o Início antes do endereço.
+  await start.locator('[data-tb-item="back"] .tb-chip-main').focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(start.locator("[data-tb-item]").first()).toHaveAttribute("data-tb-item", "forward");
+  await editor
+    .locator('[data-tb-removed="home"]')
+    .dragTo(start.locator('[data-tb-item="forward"]'), { targetPosition: { x: 2, y: 10 } });
+  await expect(start.locator("[data-tb-item]").first()).toHaveAttribute("data-tb-item", "home");
+  await editor.getByRole("button", { name: "Concluir" }).click();
+  await expect(editor).toHaveCount(0);
+  // Fora do editor, a barra segue a ordem nova (e ela fica salva).
+  const nav = page.locator(".toolbar .nav-actions button");
+  await expect(nav.first()).toHaveAccessibleName("Página inicial");
+  await reload(page);
+  await expect(nav.first()).toHaveAccessibleName("Página inicial");
+  await expect(nav.nth(1)).toHaveAccessibleName("Avançar");
+  await barMenu(page, /^Personalizar barra de ferramentas/);
+  await page.getByRole("button", { name: "Restaurar padrão" }).click();
+  await page.getByRole("button", { name: "Concluir" }).click();
+  await expect(nav.first()).toHaveAccessibleName("Voltar");
+});
+
+test("5.4: ocultar a interface: Ctrl+F11, borda de cima mostra, Ctrl+L foca a barra", async ({
+  page,
+}) => {
+  const toolbar = page.locator(".toolbar");
+  await page.mouse.move(700, 450);
+  await page.keyboard.press("Control+F11");
+  await expect(toolbar).toBeHidden();
+  await expect(page.locator(".side-bar")).toBeHidden();
+  // Encostar na borda de cima mostra; sair da faixa esconde de novo.
+  await page.mouse.move(700, 1);
+  await expect(toolbar).toBeVisible();
+  await page.mouse.move(700, 60);
+  await expect(toolbar).toBeVisible();
+  await page.mouse.move(700, 500);
+  await expect(toolbar).toBeHidden();
+  // Borda esquerda: a barra lateral.
+  await page.mouse.move(0, 450);
+  await expect(page.locator(".side-bar")).toBeVisible();
+  await page.mouse.move(700, 450);
+  await expect(page.locator(".side-bar")).toBeHidden();
+  // Ctrl+L mostra a barra com o foco no endereço; ao sair do campo ela some.
+  await page.keyboard.press("Control+l");
+  await expect(toolbar).toBeVisible();
+  await expect(omnibox(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.locator(".browser-body").click({ position: { x: 600, y: 300 } });
+  await expect(toolbar).toBeHidden();
+  await page.keyboard.press("Control+F11");
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator(".side-bar")).toBeVisible();
+});
+
+test("5.4: Painel na página inicial com widgets que se adicionam, removem, movem e alargam", async ({
+  page,
+}) => {
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "agzos-state",
+      JSON.stringify({
+        focus: {
+          tasks: [{ id: "t1", text: "Enviar proposta", done: false, createdAt: 1 }],
+        },
+      }),
+    ),
+  );
+  await reload(page);
+  const modes = page.getByRole("radiogroup", { name: "Página inicial" });
+  await expect(modes.getByRole("radio", { name: "Discagem" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await modes.getByRole("radio", { name: "Painel" }).click();
+  const board = page.getByRole("region", { name: "Painel" });
+  const cards = board.locator(".dash-card[data-widget]");
+  await expect(cards).toHaveCount(5);
+  const order = () =>
+    cards.evaluateAll((items) => items.map((item) => item.getAttribute("data-widget")));
+  expect(await order()).toEqual(["clock", "tasks", "notes", "sites", "focus"]);
+  await expect(board.locator(".dash-clock-time")).toHaveText(/^\d{2}:\d{2}$/);
+
+  // Tarefa do Foco marcada no Painel fica gravada.
+  await board.getByRole("checkbox", { name: "Enviar proposta" }).check();
+
+  // Remover e adicionar de volta (vai para o fim).
+  await board.getByRole("button", { name: "Remover Relógio do Painel" }).click();
+  await expect(cards).toHaveCount(4);
+  await board.getByRole("button", { name: "Adicionar widget" }).click();
+  await board
+    .getByRole("group", { name: "Widgets para adicionar" })
+    .getByRole("button", { name: "Relógio" })
+    .click();
+  expect(await order()).toEqual(["tasks", "notes", "sites", "focus", "clock"]);
+
+  // Largura: uma ou duas colunas.
+  await board.getByRole("button", { name: "Usar duas colunas para Notas" }).click();
+  await expect(board.locator('[data-widget="notes"]')).toHaveAttribute("data-size", "2");
+
+  // Teclado: Ctrl+Shift+← na alça troca com o vizinho.
+  await board.getByRole("button", { name: /^Mover Relógio/ }).focus();
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  expect(await order()).toEqual(["tasks", "notes", "sites", "clock", "focus"]);
+
+  // Arrastar: soltar sobre o primeiro card ocupa o lugar dele.
+  await board.locator('[data-widget="sites"]').dragTo(board.locator('[data-widget="tasks"]'));
+  await expect.poll(order).toEqual(["sites", "tasks", "notes", "clock", "focus"]);
+
+  // Modo, layout e tarefa ficam gravados.
+  await reload(page);
+  await expect(page.getByRole("radio", { name: "Painel" })).toHaveAttribute("aria-checked", "true");
+  await expect.poll(order).toEqual(["sites", "tasks", "notes", "clock", "focus"]);
+  await expect(board.locator('[data-widget="notes"]')).toHaveAttribute("data-size", "2");
+  await expect(board.getByRole("checkbox", { name: "Enviar proposta" })).toBeChecked();
+
+  await page.getByRole("radio", { name: "Discagem" }).click();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Adicionar atalho" })).toBeVisible();
 });

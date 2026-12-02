@@ -82,6 +82,10 @@ export type CommandId =
   | "focus.toggle"
   | "focus.timer"
   | "focus.pause"
+  | "feeds.open"
+  | "feeds.panel"
+  | "calendar.open"
+  | "calendar.panel"
   | "ports.open"
   | "scratchpad.open"
   | "scratchpad.capture"
@@ -158,7 +162,11 @@ export type CommandId =
   | "key.cards"
   | "key.addresses"
   | "key.documents"
-  | "autofill.settings";
+  | "autofill.settings"
+  // 5.4: barra de status, ocultar a interface e personalizar a barra.
+  | "ui.statusbar"
+  | "ui.autohide"
+  | "ui.customize";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -260,6 +268,22 @@ export type CommandContext = {
     notice: (text: string) => void;
     /** 5.3: flag tab_stacks (no web vale sempre). */
     stacksEnabled: () => boolean;
+    /** 5.4: flags status_bar, auto_hide_ui e toolbar_editor (sem a função: desligado). */
+    statusBarEnabled?: () => boolean;
+    toggleStatusBar?: () => void;
+    autoHideEnabled?: () => boolean;
+    /** Interface oculta agora nesta janela (o rótulo do comando muda). */
+    uiHidden?: () => boolean;
+    toggleAutoHide?: () => void;
+    toolbarEditorEnabled?: () => boolean;
+    customizeToolbar?: () => void;
+    /** 5.4: flags feeds e calendar; páginas agzos://feeds e agzos://agenda e os painéis. */
+    feedsEnabled?: () => boolean;
+    calendarEnabled?: () => boolean;
+    openFeeds?: () => void;
+    toggleFeedsPanel?: () => void;
+    openAgenda?: () => void;
+    toggleAgendaPanel?: () => void;
   };
 };
 
@@ -1205,6 +1229,29 @@ export const commands: Command[] = [
     run: ({ ui }) => ui.saveSession(),
   },
   {
+    id: "ui.statusbar",
+    label: ({ state }) =>
+      state.prefs.statusBar ? "Ocultar a barra de status" : "Mostrar a barra de status",
+    visible: ({ ui }) => ui.statusBarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.statusBarEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleStatusBar?.(),
+  },
+  {
+    // Atalho configurável (Configurações → Atalhos; padrão Ctrl+F11): fica em feature-prefs.
+    id: "ui.autohide",
+    label: ({ ui }) => (ui.uiHidden?.() ? "Mostrar a interface" : "Ocultar a interface"),
+    visible: ({ ui }) => ui.autoHideEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.autoHideEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleAutoHide?.(),
+  },
+  {
+    id: "ui.customize",
+    label: "Personalizar barra de ferramentas",
+    visible: ({ ui }) => ui.toolbarEditorEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.toolbarEditorEnabled?.() ?? false,
+    run: ({ ui }) => ui.customizeToolbar?.(),
+  },
+  {
     id: "focus.toggle",
     label: "Foco (Pomodoro e tarefas)",
     visible: ({ ui }) => ui.focusEnabled(),
@@ -1226,6 +1273,34 @@ export const commands: Command[] = [
     visible: ({ ui }) => ui.focusEnabled(),
     enabled: ({ ui }) => ui.focusEnabled(),
     run: ({ ui }) => ui.togglePauseMode(),
+  },
+  {
+    id: "feeds.open",
+    label: "Feeds (RSS, Atom, YouTube e podcasts)",
+    visible: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    run: ({ ui }) => ui.openFeeds?.(),
+  },
+  {
+    id: "feeds.panel",
+    label: "Painel de feeds",
+    visible: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleFeedsPanel?.(),
+  },
+  {
+    id: "calendar.open",
+    label: "Agenda (calendário)",
+    visible: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    run: ({ ui }) => ui.openAgenda?.(),
+  },
+  {
+    id: "calendar.panel",
+    label: "Painel da agenda (próximos eventos)",
+    visible: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleAgendaPanel?.(),
   },
   {
     id: "control.open",

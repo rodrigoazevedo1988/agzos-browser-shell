@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // Módulos puros do processo principal (electron/*.cjs).
 const require = createRequire(import.meta.url);
@@ -21,11 +21,19 @@ const adblockModule = require(path.join(electronDir, "adblock.cjs")) as {
   createAdblock: (options: Record<string, unknown>) => Adblock;
   requestTypeOf: (type: string) => string;
   siteHostOf: (url: string) => string | null;
-  listsFromEnv: (value: string | undefined) => { ads: string[]; privacy: string[] };
+  listsFromEnv: (value: string | undefined) => {
+    ads: string[];
+    privacy: string[];
+    cookies: string[];
+  };
   domainOf: (hostname: string) => string;
   isAuthFlow: (pageUrl: string, requestUrl: string) => boolean;
   isAuthUrl: (url: string) => boolean;
   isUnbreakRequest: (url: string) => boolean;
+  cookieConfigOf: (
+    prefs: Record<string, unknown> | null,
+    flagOn: boolean,
+  ) => { enabled: boolean; allowedHosts: string[] };
 };
 const { uniquePath } = require(path.join(electronDir, "downloads.cjs")) as {
   uniquePath: (dir: string, filename: string, taken?: Set<string>) => string;
@@ -56,12 +64,22 @@ type Adblock = {
   ): string;
   statsInfo(): { today: number; ready: boolean; updatedAt: number | null };
   pageInfo(tabId: number): { count: number; trackers: { host: string; category: string }[] };
-  setConfig(config: { enabled?: boolean; pausedHosts?: string[] }): void;
+  setConfig(config: {
+    enabled?: boolean;
+    pausedHosts?: string[];
+    cookies?: { enabled?: boolean; allowedHosts?: string[] };
+  }): void;
+  appliesTo(url: string): boolean;
   resetPage(tabId: number): void;
   close(): void;
 };
 
 const dirs: string[] = [];
+function vendorReady() {
+  const vendor = path.join(electronDir, "adblocker.vendor.cjs");
+  if (!fs.existsSync(vendor)) execSync("bun run desktop:vendor", { cwd: root, stdio: "ignore" });
+}
+
 function tempDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-main-"));
   dirs.push(dir);
@@ -205,6 +223,7 @@ describe("adblock.cjs (funções puras)", () => {
     expect(adblockModule.listsFromEnv('{"ads":["http://x/a.txt"]}')).toEqual({
       ads: ["http://x/a.txt"],
       privacy: [],
+      cookies: [],
       resources: null,
     });
     expect(adblockModule.listsFromEnv("{quebrado").ads.length).toBeGreaterThan(0);
@@ -386,6 +405,125 @@ describe("adblock.cjs (motor real)", () => {
     ).toBe(true);
     second.close();
   });
+});
+
+describe("adblock.cjs (avisos de cookies, 5.4.0)", () => {
+  const cookieLists: Record<string, string> = {
+    "ads.txt": "||ads.exemplo.test^\n",
+    "privacy.txt": "||rastreio.exemplo.test^\n",
+    "cookies.txt":
+      "||cmp.consentimento.test^\n##.aviso-cookies\nsite.test###banner-lgpd\n" +
+      "||glbimg.com^*/settings.min.js\n||gstatic.com/consent^\n",
+  };
+
+  function create(userDataDir: string, fetched: string[] = []) {
+    return adblockModule.createAdblock({
+      userDataDir,
+      database: null,
+      fetchText: async (url: string) => {
+        fetched.push(url);
+        return cookieLists[url]!;
+      },
+      lists: { ads: ["ads.txt"], privacy: ["privacy.txt"], cookies: ["cookies.txt"] },
+      emitPage: () => {},
+      emitStats: () => {},
+    });
+  }
+
+  const page = "https://www.site.test/";
+  const request = (url: string, pageUrl = page) => ({
+    url,
+    resourceType: "script",
+    pageUrl,
+    sourceUrl: pageUrl,
+  });
+
+  it("prefs → config: nasce desligado e a flag desligada vence a opção", () => {
+    expect(adblockModule.cookieConfigOf({}, true)).toEqual({ enabled: false, allowedHosts: [] });
+    expect(
+      adblockModule.cookieConfigOf(
+        { cookieNotices: true, cookieNoticeHosts: ["a.test", "a.test", 3, ""] },
+        true,
+      ),
+    ).toEqual({ enabled: true, allowedHosts: ["a.test"] });
+    expect(adblockModule.cookieConfigOf({ cookieNotices: true }, false).enabled).toBe(false);
+    expect(adblockModule.cookieConfigOf(null, true).enabled).toBe(false);
+  });
+
+  it("sem a opção não baixa a lista; ligada vale até com o escudo desligado", async () => {
+    vendorReady();
+    const fetched: string[] = [];
+    const adblock = create(tempDir(), fetched);
+    expect(await adblock.update()).toBe(true);
+    expect(fetched).not.toContain("cookies.txt");
+    expect(adblock.shouldBlock(request("https://cmp.consentimento.test/cmp.js"))).toBe(false);
+    expect(adblock.cosmeticCss(page, { classes: ["aviso-cookies"] })).not.toContain(
+      "aviso-cookies",
+    );
+
+    adblock.setConfig({ enabled: false, cookies: { enabled: true, allowedHosts: [] } });
+    expect(await adblock.update()).toBe(true);
+    expect(fetched).toContain("cookies.txt");
+    // Escudo desligado: anúncio passa, aviso de cookie não.
+    expect(adblock.shouldBlock(request("https://ads.exemplo.test/x.js"))).toBe(false);
+    expect(adblock.shouldBlock(request("https://cmp.consentimento.test/cmp.js"))).toBe(true);
+    expect(adblock.appliesTo(page)).toBe(true);
+    const css = adblock.cosmeticCss(page, { classes: ["aviso-cookies"] });
+    expect(css).toContain(".aviso-cookies");
+    expect(css).toContain("#banner-lgpd");
+
+    // Exceção por site.
+    adblock.setConfig({ cookies: { allowedHosts: ["site.test"] } });
+    expect(adblock.shouldBlock(request("https://cmp.consentimento.test/cmp.js"))).toBe(false);
+    expect(adblock.cosmeticCss(page, { classes: ["aviso-cookies"] })).toBe("");
+    expect(adblock.appliesTo(page)).toBe(false);
+    adblock.setConfig({ cookies: { allowedHosts: [] } });
+
+    // Login do Google e Player API da Globo nunca passam pelo motor de cookies.
+    const signin = "https://accounts.google.com/v3/signin/identifier";
+    expect(adblock.shouldBlock(request("https://cmp.consentimento.test/cmp.js", signin))).toBe(
+      false,
+    );
+    expect(adblock.cosmeticCss(signin, { classes: ["aviso-cookies"] })).toBe("");
+    expect(
+      adblock.shouldBlock(request("https://www.gstatic.com/consent/x.js", "https://a.test/")),
+    ).toBe(true);
+    expect(adblock.shouldBlock(request("https://www.gstatic.com/consent/x.js", signin))).toBe(
+      false,
+    );
+    const glb = "https://s3.glbimg.com/v1/AUTH_e1b09a2d222b4900a437a46914be81e5";
+    expect(
+      adblock.shouldBlock(
+        request(`${glb}/web/settings/stable/settings.min.js`, "https://globoplay.globo.com/v/1/"),
+      ),
+    ).toBe(false);
+
+    // Desligou: nada do motor de cookies vale.
+    adblock.setConfig({ cookies: { enabled: false } });
+    expect(adblock.shouldBlock(request("https://cmp.consentimento.test/cmp.js"))).toBe(false);
+    adblock.close();
+  });
+
+  it("ligar depois do início compila só a lista de cookies", async () => {
+    vendorReady();
+    const dir = tempDir();
+    const first = create(dir);
+    await first.update();
+    first.close();
+
+    const fetched: string[] = [];
+    const adblock = create(dir, fetched);
+    adblock.start();
+    expect(fetched).toEqual([]);
+    adblock.setConfig({ cookies: { enabled: true } });
+    await vi.waitFor(
+      () => expect(adblock.shouldBlock(request("https://cmp.consentimento.test/a.js"))).toBe(true),
+      { timeout: 20_000, interval: 50 },
+    );
+    expect(fetched).toEqual(["cookies.txt"]);
+    expect(fs.existsSync(path.join(dir, "adblock", "cookies.bin"))).toBe(true);
+    adblock.close();
+  }, 30_000);
 });
 
 describe("empacotamento", () => {

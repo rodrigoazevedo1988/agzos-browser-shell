@@ -1,4 +1,5 @@
 import { parseFeaturePrefs } from "../feature-prefs";
+import { parseToolbarLayout } from "../toolbar-layout";
 import { emptyColorLibrary, parseColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { parseBookmarks } from "../bookmarks";
 import { parseClosedEntry } from "../closed-tabs";
@@ -19,6 +20,7 @@ import { parseChains } from "@/features/chains/model";
 import { isChainCommand } from "@/features/chains/step";
 import { clampTerminalHeight } from "@/features/terminal/model";
 import { parseTerminalSettings } from "@/features/terminal/config";
+import { parseDashboard, parseHomeMode } from "@/features/dashboard/layout";
 import type { HydratePayload } from "../store/reducer";
 import {
   BOOKMARKS_URL,
@@ -126,6 +128,9 @@ export const SNAPSHOT_SECTIONS = [
   // próprias (features/sessions/store.ts, features/focus/store.ts).
   "savedSessions",
   "focus",
+  // 5.4: feeds (features/feeds/store.ts) e agenda (features/calendar/store.ts).
+  "feeds",
+  "calendar",
 ] as const;
 
 const INTERNAL_URLS = new Set([
@@ -136,6 +141,9 @@ const INTERNAL_URLS = new Set([
   SCRATCHPAD_URL,
   // 5.3: Sessões salvas (inline para não importar features/sessions, que importa daqui).
   "agzos://sessoes",
+  // 5.4: Feeds e Agenda.
+  "agzos://feeds",
+  "agzos://agenda",
 ]);
 /** agzos://musica aceita ?file=… (arquivo aberto de fora); o resto é igual ao das outras. */
 // 5.1: agzos://videos (com ?file=… quando abre um arquivo de fora). Inline para não importar
@@ -411,6 +419,10 @@ export function parsePrefs(value: unknown): Prefs {
     pausedHosts: Array.isArray(raw["pausedHosts"])
       ? [...new Set(raw["pausedHosts"].filter(isString))]
       : [],
+    cookieNotices: bool("cookieNotices"),
+    cookieNoticeHosts: Array.isArray(raw["cookieNoticeHosts"])
+      ? [...new Set(raw["cookieNoticeHosts"].filter(isString))]
+      : [],
     castOrigins: parseCastOrigins(raw["castOrigins"]),
     passkeys:
       raw["passkeys"] === "block" || raw["passkeys"] === "allow" ? raw["passkeys"] : "click",
@@ -445,6 +457,11 @@ export function parsePrefs(value: unknown): Prefs {
     terminalCwd: isString(raw["terminalCwd"])
       ? raw["terminalCwd"].slice(0, 1024)
       : defaultPrefs.terminalCwd,
+    statusBar: bool("statusBar"),
+    toolbarLayout: parseToolbarLayout(raw["toolbarLayout"]),
+    // 5.4 Painel: ids desconhecidos somem; os reservados (feeds, calendar) ficam.
+    homeMode: parseHomeMode(raw["homeMode"]),
+    dashboard: parseDashboard(raw["dashboard"]),
   };
 }
 

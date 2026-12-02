@@ -1,0 +1,76 @@
+// 5.4: ponte da casca com o main para feeds (electron/feeds.cjs) e calendário.
+
+/** Item de feed sem o HTML (a lista); o conteúdo vem por `feedsContent`. */
+export type FeedItem = {
+  id: string;
+  feedUrl: string;
+  feedTitle: string;
+  title: string;
+  url?: string;
+  published?: number;
+  /** Quando o app viu o item pela primeira vez (itens sem data). */
+  seenAt?: number;
+  author?: string;
+  image?: string;
+  enclosure?: { url: string; type?: string };
+  snippet?: string;
+};
+
+export type FeedItemContent = FeedItem & { content: string };
+
+/** Estado de cada feed no cache do main. */
+export type FeedStatus = {
+  title: string;
+  siteUrl?: string;
+  fetchedAt?: number;
+  checkedAt?: number;
+  error?: string;
+  podcast: boolean;
+};
+
+export type FeedsSnapshot = { feeds: Record<string, FeedStatus>; items: FeedItem[] };
+
+export type FeedResolveResult =
+  | { ok: true; feed: { url: string; title: string; siteUrl?: string } }
+  | { ok: false; error: string };
+
+/** Feed anunciado pela página da guia (ícone na barra de endereço). */
+export type PageFeed = { url: string; title?: string };
+
+export type DesktopFeeds = {
+  feedsResolve(url: string): Promise<FeedResolveResult>;
+  feedsRefresh(options?: {
+    urls?: string[];
+    force?: boolean;
+  }): Promise<{ ok: boolean; updated: number; checked?: number }>;
+  feedsItems(): Promise<FeedsSnapshot>;
+  feedsContent(feedUrl: string, id: string): Promise<FeedItemContent | null>;
+  feedsPage(tabId: number): Promise<PageFeed[]>;
+  onFeedsUpdated(callback: (payload: { at: number }) => void): () => void;
+  onFeedState(callback: (payload: { tabId: number; feeds: PageFeed[] }) => void): () => void;
+  calendarFetch(
+    url: string,
+  ): Promise<{ ok: true; url: string; text: string } | { ok: false; error: string }>;
+  /** Lembrete: só a primeira janela a pedir recebe `first: true`; o aviso sai uma vez. */
+  calendarNotify(payload: { key: string; title: string; body: string }): Promise<{
+    first: boolean;
+  }>;
+};
+
+export const FEED_ERRORS: Record<string, string> = {
+  url: "Endereço inválido (só http e https).",
+  network: "Sem conexão com o site.",
+  timeout: "O site demorou demais para responder.",
+  "too-large": "O feed é grande demais.",
+  parse: "O endereço não é um feed RSS, Atom nem RDF.",
+  html: "A página não é um feed.",
+  "no-feed": "Nenhum feed encontrado nesta página.",
+  disabled: "O leitor de feeds está desligado.",
+  window: "Abra pelo navegador.",
+};
+
+export const feedErrorText = (error: string | undefined) =>
+  !error
+    ? ""
+    : (FEED_ERRORS[error] ??
+      (error.startsWith("http-") ? `O site respondeu ${error.slice(5)}.` : "Falha ao buscar."));

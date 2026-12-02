@@ -28,6 +28,7 @@ const {
   listsFromEnv,
   COLLECT_DOM_SOURCE,
   AUTH_PATH_SOURCE,
+  cookieConfigOf,
 } = require("./adblock.cjs");
 const { createDownloadManager, uniquePath } = require("./downloads.cjs");
 const pageTheme = require("./page-theme.cjs");
@@ -37,13 +38,15 @@ const { createPdfTools, safeFileName: safePdfName } = require("./pdf-tools.cjs")
 // 5.0.3: Agzos Imagem (electron/image-studio.cjs): grants de imagem e o menu da página.
 const imageStudio = require("./image-studio.cjs");
 let imageStudioService = null;
+// 5.4: exportar/importar temas (.agzostheme) pelos diálogos do main.
+const themeShare = require("./theme-share.cjs");
 const {
   defaultTypeFolders,
   exportDownloads,
   parseDownloadsConfig,
   routeDownload,
 } = require("./download-rules.cjs");
-const { createWheelZoomGate, nextZoom, zoomHostOf } = require("./zoom.cjs");
+const { createWheelZoomGate, isZoomStep, nextZoom, zoomHostOf } = require("./zoom.cjs");
 const {
   createPanelLog,
   isPanelLoginPage,
@@ -113,6 +116,7 @@ const { generateKey, keygenBinary, listKeys } = require("./ssh-keys.cjs");
 const { applyGpuFlags, watchGpuCrashes, setGpuEnabled, gpuStatus } = require("./gpu-flags.cjs");
 const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-tabs.cjs");
 const focusTools = require("./focus.cjs");
+const feedsLib = require("./feeds.cjs");
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
@@ -196,6 +200,7 @@ const {
 } = require("./pwa-mac.cjs");
 const winInstall = require("./win-install.cjs");
 const pwaChrome = require("./pwa-chrome.cjs");
+const { installSpatialNav } = require("./spatial-nav.cjs");
 const displayPicker = require("./display-picker.cjs");
 const videoWin = require("./video-window.cjs");
 const clipboardImage = require("./clipboard-image.cjs");
@@ -829,6 +834,13 @@ function emitTab(contents, payload) {
   if (where) send(where.ctx, "agzos:tab-event", { ...payload, id: where.id });
 }
 
+/** 5.4: endereço do link sob o cursor para a barra de status (só texto, tamanho limitado). */
+function statusLinkOf(url) {
+  if (typeof url !== "string" || !url) return "";
+  if (!/^(?:https?|file|mailto|ftp):/i.test(url)) return "";
+  return url.slice(0, 2048);
+}
+
 function isWebUrl(url) {
   if (url.startsWith("view-source:")) return isWebUrl(url.slice("view-source:".length));
   return (
@@ -1426,6 +1438,17 @@ function buildPageContextMenu(contents, params) {
   return Menu.buildFromTemplate(template);
 }
 
+/** 5.4: personalizar a barra, barra de status e ocultar a interface (cada um com a flag). */
+function shellUiItems(item) {
+  const flags = featureFlags();
+  const items = [];
+  if (flags.toolbar_editor) items.push(item("ui.customize", "Personalizar barra de ferramentas…"));
+  if (flags.status_bar) items.push(item("ui.statusbar", "Mostrar/ocultar barra de status"));
+  // Sem accelerator: o atalho é configurável (Configurações → Atalhos, padrão Ctrl+F11).
+  if (flags.auto_hide_ui) items.push(item("ui.autohide", "Ocultar/mostrar a interface"));
+  return items.length ? [{ type: "separator" }, ...items] : [];
+}
+
 /** Texto vindo da casca para um item de menu (nome de grupo/workspace). */
 function menuText(value, fallback) {
   const text = typeof value === "string" ? value.trim().slice(0, 40) : "";
@@ -1460,6 +1483,7 @@ function buildTabContextMenu(ctx, context) {
       action("workspaces.open", "Workspaces…"),
       action("workspace.new", "Novo workspace…"),
       action("sidepanels.toggle", "Mostrar/ocultar painéis laterais"),
+      ...shellUiItems(action),
       { type: "separator" },
       orientation === "vertical"
         ? action("tabs.horizontal", "Mostrar guias horizontalmente")
@@ -2448,11 +2472,20 @@ function ensureScriptlets(contents, url, phase) {
 }
 
 let lastShieldConfig = "";
+// 5.4.0: últimas prefs do escudo vistas. Quem manda só uma parte (ex.: `adblock:config` sem
+// os avisos de cookies) não desfaz o resto; a flag `cookie_notices` reaplica daqui.
+let shieldPrefs = {};
 
 /** Aplica escudo/sites pausados; só mexe nos scriptlets quando algo mudou de fato. */
 function applyShieldConfig(prefs) {
-  const config = shieldConfigOf(prefs);
-  const key = JSON.stringify([config.enabled, [...config.pausedHosts].sort()]);
+  shieldPrefs = { ...shieldPrefs, ...(prefs && typeof prefs === "object" ? prefs : {}) };
+  const config = shieldConfigOf(shieldPrefs);
+  const key = JSON.stringify([
+    config.enabled,
+    [...config.pausedHosts].sort(),
+    config.cookies.enabled,
+    [...config.cookies.allowedHosts].sort(),
+  ]);
   adblock?.setConfig(config);
   if (key === lastShieldConfig) return;
   const first = lastShieldConfig === "";
@@ -2698,7 +2731,12 @@ function applyStoredZoom(contents) {
 /** direction: 1 aumenta, -1 diminui, 0 volta a 100 %. Vale para todas as abas do host. */
 function changeZoom(contents, direction) {
   if (!contents || contents.isDestroyed()) return;
-  const factor = nextZoom(contents.getZoomFactor(), direction);
+  setHostZoom(contents, nextZoom(contents.getZoomFactor(), direction));
+}
+
+/** 5.4: zoom num degrau escolhido (slider da barra de status), para o host inteiro. */
+function setHostZoom(contents, factor) {
+  if (!contents || contents.isDestroyed()) return;
   const host = zoomHostOf(contents.getURL());
   const isPrivate = isPrivateContents(contents);
   if (host) {
@@ -2766,6 +2804,7 @@ let gestureConfig = {
   rockerRight: false,
   wheel: false,
   altDraw: false,
+  swipeInverted: false,
 };
 
 function emitGesture(ctx, gesture, surface, extra = {}) {
@@ -2808,7 +2847,38 @@ function gestureTargets() {
     for (const entry of ctx.views.values()) list.push(entry.view.webContents);
     for (const entry of ctx.sidePanels.values()) list.push(entry.view.webContents);
   }
+  for (const win of pwaWindows.values()) list.push(pwaPageOf(win));
   return list.filter((contents) => contents && !contents.isDestroyed());
+}
+
+// 5.4.0: páginas de PWA → quem aplica o gesto nelas (preenchido em openPwaWindowHere).
+// O app não tem casca: deslizar/pinça agem só na página do app (pwaChrome.pageGesture).
+const pwaPageGestures = new WeakMap();
+/** 5.4.0: navegação espacial (electron/spatial-nav.cjs); criada no registerIpc. */
+let spatialNav = null;
+
+/**
+ * Canais dos gestos. Ficam fora do registerIpc porque o modo app do macOS (pwaHost) não
+ * registra o resto do IPC do navegador, e o PWA dele também recebe deslizar e pinça.
+ */
+let gestureIpcReady = false;
+function registerGestureIpc() {
+  if (gestureIpcReady) return;
+  gestureIpcReady = true;
+  ipcMain.handle("gestures:get", () => gestureConfig);
+  ipcMain.on("agzos:gesture", (event, payload) => {
+    if (!payload || typeof payload.gesture !== "string") return;
+    const extra =
+      payload.gesture === "pinch" ? { direction: payload.direction === -1 ? -1 : 1 } : {};
+    const pwaGesture = pwaPageGestures.get(event.sender);
+    if (pwaGesture) {
+      pwaGesture(pwaChrome.pageGesture(payload.gesture, gestureConfig, extra));
+      return;
+    }
+    const found = gestureSurface(event.sender);
+    if (!found) return;
+    emitGesture(found.ctx, payload.gesture, found.surface, extra);
+  });
 }
 
 // Adblock da página além da rede (que a session já filtra): scriptlets e CSS cosmético.
@@ -2853,7 +2923,10 @@ function wireView(view) {
     void contents.loadURL(target).catch(() => {});
   });
   contents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) forgetPwa(contents);
+    if (details.isMainFrame && !details.isSameDocument) {
+      forgetPwa(contents);
+      forgetFeeds(contents);
+    }
   });
   wireAdblockPage(contents);
   // Tela dividida (2.0): clicar na página do outro pane faz dela a guia ativa.
@@ -2914,6 +2987,12 @@ function wireView(view) {
     }
     emitTab(contents, { type: "favicon", icon });
   });
+  // 5.4: barra de status. Link sob o cursor (só o texto do endereço) e carregamento.
+  contents.on("update-target-url", (_event, url) => {
+    emitTab(contents, { type: "link-hover", url: statusLinkOf(url) });
+  });
+  contents.on("did-start-loading", () => emitTab(contents, { type: "loading", loading: true }));
+  contents.on("did-stop-loading", () => emitTab(contents, { type: "loading", loading: false }));
   contents.on("media-started-playing", () => emitTab(contents, { type: "audio", playing: true }));
   contents.on("media-paused", () => emitTab(contents, { type: "audio", playing: false }));
   contents.on("audio-state-changed", (_event, muted) => {
@@ -3168,6 +3247,8 @@ function createWindow({
     overlay: null,
     // 4.6.1: dica da barra (view própria; o tooltip nativo cortava no Windows).
     tooltip: null,
+    // 5.4: ponteiro acompanhado com a interface oculta (watchUiPointer).
+    uiPointerTimer: null,
   };
   const shellId = window.webContents.id;
   contexts.set(shellId, ctx);
@@ -3256,6 +3337,7 @@ function createWindow({
     if (ctx.switcherOpen) send(ctx, "agzos:modifier-up", { key: "Control" });
   });
   window.on("closed", () => {
+    stopUiPointer(ctx);
     terminals?.killAll(ctx);
     tunnels.stopOwner(ctx.key);
     closeTerminalPip(ctx);
@@ -4741,6 +4823,38 @@ function stopFolderPointer(layer) {
   layer.pointerTimer = null;
 }
 
+const UI_POINTER_MS = 60;
+
+/**
+ * 5.4 "Ocultar a interface": manda à casca o ponteiro (coordenadas do conteúdo da janela)
+ * enquanto as barras estão escondidas. Fora da janela vai `null`, uma vez.
+ */
+function watchUiPointer(ctx) {
+  if (ctx.uiPointerTimer) return;
+  let last = "";
+  ctx.uiPointerTimer = setInterval(() => {
+    if (ctx.window.isDestroyed()) {
+      stopUiPointer(ctx);
+      return;
+    }
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = ctx.window.getContentBounds();
+    const x = Math.round(cursor.x - bounds.x);
+    const y = Math.round(cursor.y - bounds.y);
+    const inside = x >= 0 && y >= 0 && x < bounds.width && y < bounds.height;
+    const key = inside ? `${x},${y}` : "out";
+    if (key === last) return;
+    last = key;
+    send(ctx, "agzos:ui-pointer", inside ? { x, y } : null);
+  }, UI_POINTER_MS);
+}
+
+function stopUiPointer(ctx) {
+  if (!ctx?.uiPointerTimer) return;
+  clearInterval(ctx.uiPointerTimer);
+  ctx.uiPointerTimer = null;
+}
+
 /**
  * Esconde a camada. `notify`: quem fechou foi o main/camada (a casca limpa o painel);
  * `click`: fechou por um clique fora, que segue para o que está embaixo.
@@ -5284,6 +5398,115 @@ function autofillStore() {
 function autofillChanged(result) {
   if (result && result.ok) broadcast("agzos:autofill-changed", autofillStore().state());
   return result;
+}
+
+// --- 5.4: leitor de feeds e calendário ------------------------------------------------
+
+/** webContents.id da guia → feeds que a página anuncia (<link rel=alternate>). */
+const feedLinks = new Map();
+const feedWired = new WeakSet();
+let feedService = null;
+
+function feedFetch(url, init) {
+  return net.fetch(url, init).catch((error) => {
+    console.log(`Agzos: feeds: net.fetch falhou (${error?.message}); usando o fetch do Node.`);
+    return fetch(url, init);
+  });
+}
+
+function emitFeeds(contents) {
+  const where = tabOfContents.get(contents.id);
+  if (!where) return;
+  send(where.ctx, "agzos:feed-state", { tabId: where.id, feeds: feedLinks.get(contents.id) ?? [] });
+}
+
+function forgetFeeds(contents) {
+  if (!feedLinks.delete(contents.id)) return;
+  emitFeeds(contents);
+}
+
+function registerFeedsIpc() {
+  feedService = feedsLib.createFeedService({
+    fetchImpl: feedFetch,
+    getMeta: (key) => database?.getMeta(key) ?? null,
+    setMeta: (key, value) => database?.setMeta(key, value),
+    loadSection: () => {
+      try {
+        return database?.loadState().feeds ?? null;
+      } catch {
+        return null;
+      }
+    },
+    emit: (payload) => broadcast("agzos:feeds-updated", payload),
+    enabled: () => featureFlags().feeds,
+    log: (message) => console.log(`Agzos: ${message}`),
+  });
+  if (!pwaHost) feedService.start();
+
+  // A page-preload (mundo isolado, só lê o <head>) manda os <link rel=alternate> da página.
+  ipcMain.on("agzos:feed-detect", (event, payload = {}) => {
+    const contents = event.sender;
+    if (!tabOfContents.has(contents.id) || isPrivateContents(contents)) return;
+    if (!featureFlags().feeds) return;
+    if (!feedWired.has(contents)) {
+      feedWired.add(contents);
+      const id = contents.id;
+      contents.once("destroyed", () => feedLinks.delete(id));
+    }
+    const feeds = feedsLib.cleanDetected(payload.feeds, contents.getURL());
+    const before = JSON.stringify(feedLinks.get(contents.id) ?? []);
+    if (feeds.length) feedLinks.set(contents.id, feeds);
+    else feedLinks.delete(contents.id);
+    if (JSON.stringify(feeds) !== before) emitFeeds(contents);
+  });
+  ipcMain.handle("feeds:page", (event, { tabId } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    return contents ? (feedLinks.get(contents.id) ?? []) : [];
+  });
+  ipcMain.handle("feeds:resolve", (event, { url } = {}) => {
+    if (!ctxOfEvent(event)) return { ok: false, error: "window" };
+    return feedService.resolve(url);
+  });
+  ipcMain.handle("feeds:refresh", (event, { urls, force } = {}) => {
+    if (!ctxOfEvent(event)) return { ok: false, updated: 0 };
+    const list = Array.isArray(urls) ? urls.filter((url) => typeof url === "string") : null;
+    return feedService.refresh({ urls: list, force: force === true });
+  });
+  ipcMain.handle("feeds:items", (event) => {
+    if (!ctxOfEvent(event) || !featureFlags().feeds) return { feeds: {}, items: [] };
+    return feedService.items();
+  });
+  ipcMain.handle("feeds:content", (event, { feedUrl, id } = {}) => {
+    if (!ctxOfEvent(event) || typeof feedUrl !== "string" || typeof id !== "string") return null;
+    return feedService.content(feedUrl, id);
+  });
+
+  // Calendário: assinatura ICS por URL (só leitura, a casca interpreta) e lembretes, um aviso
+  // por ocorrência venha de quantas janelas vier.
+  ipcMain.handle("calendar:fetch", async (event, { url } = {}) => {
+    if (!ctxOfEvent(event) || !featureFlags().calendar) return { ok: false, error: "disabled" };
+    const target = feedsLib.normalizeInput(
+      typeof url === "string" ? url.replace(/^webcals?:\/\//i, "https://") : "",
+    );
+    if (!target) return { ok: false, error: "url" };
+    const result = await feedsLib.fetchLimited(feedFetch, target, {
+      maxBytes: 3 * 1024 * 1024,
+      accept: "text/calendar, text/plain;q=0.5, */*;q=0.1",
+    });
+    if (!result.ok) return { ok: false, error: result.error };
+    if (!/BEGIN:VCALENDAR/i.test(result.text ?? "")) return { ok: false, error: "parse" };
+    return { ok: true, url: result.url, text: result.text };
+  });
+  const notifyCalendar = focusTools.createFocusNotifier({
+    show: ({ title, body }) => {
+      if (!Notification.isSupported()) return;
+      new Notification({ title, body }).show();
+    },
+  });
+  ipcMain.handle("calendar:notify", (event, payload) => {
+    if (!ctxOfEvent(event) || !featureFlags().calendar) return { first: false };
+    return notifyCalendar(payload);
+  });
 }
 
 function registerIpc() {
@@ -6301,6 +6524,21 @@ function registerIpc() {
     changeZoom(tabContents(ctxOfEvent(event), id), direction);
   });
 
+  // 5.4: slider de zoom da barra de status; só os degraus conhecidos (ZOOM_STEPS).
+  ipcMain.handle("tab:zoom-to", (event, { id, factor } = {}) => {
+    if (!featureFlags().status_bar || !isZoomStep(factor)) return;
+    setHostZoom(tabContents(ctxOfEvent(event), id), factor);
+  });
+
+  // 5.4: "Ocultar a interface": o main acompanha o ponteiro (por cima das páginas a casca
+  // não recebe o mouse) e a casca decide qual faixa mostrar.
+  ipcMain.handle("ui:pointer-watch", (event, on) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx) return;
+    if (on === true && featureFlags().auto_hide_ui) watchUiPointer(ctx);
+    else stopUiPointer(ctx);
+  });
+
   ipcMain.handle("find:start", (event, { id, text, forward, newSession }) => {
     const contents = tabContents(ctxOfEvent(event), id);
     if (!contents || typeof text !== "string" || !text) return;
@@ -6370,6 +6608,22 @@ function registerIpc() {
       .map((other) => other.session);
   });
 
+  // 5.4 Temas: exportar/importar `.agzostheme` (só a casca da janela, flag theme_share).
+  themeShare.installThemeShare({
+    ipcMain,
+    dialog,
+    fs,
+    parentOf: (event) => ctxOfEvent(event)?.window ?? null,
+    enabled: () => featureFlags().theme_share !== false,
+    defaultDir: () => {
+      try {
+        return app.getPath("documents");
+      } catch {
+        return null;
+      }
+    },
+  });
+
   // 5.3 Foco: aviso do fim de fase (um por fase, venha de quantas janelas vier) e o modo
   // pausa (pausa a mídia de todas as guias de todas as janelas).
   const notifyFocus = focusTools.createFocusNotifier({
@@ -6389,6 +6643,8 @@ function registerIpc() {
     );
     return { paused: await focusTools.pauseMediaIn(pages) };
   });
+
+  registerFeedsIpc();
 
   // "Mover para nova janela": o WebContentsView muda de janela sem recarregar a página.
   ipcMain.handle("tab:move-to-window", (event, { id, tab } = {}) => {
@@ -6943,7 +7199,22 @@ function registerIpc() {
       clipboard.writeText(text);
     }
   });
-  ipcMain.handle("gestures:get", () => gestureConfig);
+  registerGestureIpc();
+  // 5.4.0: navegação espacial (Shift+setas) nas guias.
+  spatialNav = installSpatialNav({
+    ipcMain,
+    flagOn: () => featureFlags().spatial_nav === true,
+    tabOf: (contents) => tabOfContents.get(contents.id) ?? null,
+    openTab: (where, url) => send(where.ctx, "agzos:open-request", { url, from: where.id }),
+    targets: () => {
+      const list = [];
+      for (const ctx of contexts.values()) {
+        for (const entry of ctx.views.values()) list.push(entry.view.webContents);
+      }
+      return list;
+    },
+    log: (error) => console.warn("[spatial-nav]", error?.message ?? error),
+  });
   ipcMain.handle("gestures:config", (_event, config) => {
     const value = config && typeof config === "object" ? config : {};
     gestureConfig = {
@@ -6956,15 +7227,10 @@ function registerIpc() {
       rockerRight: value.rockerRight === true,
       wheel: value.wheel === true,
       altDraw: value.altDraw === true,
+      // 5.4.0: só os PWAs leem (sem casca, o main aplica o deslizar direto na página).
+      swipeInverted: value.swipeInverted === true,
     };
     for (const contents of gestureTargets()) contents.send("agzos:gestures-config", gestureConfig);
-  });
-  ipcMain.on("agzos:gesture", (event, payload) => {
-    const found = gestureSurface(event.sender);
-    if (!found || !payload || typeof payload.gesture !== "string") return;
-    const extra =
-      payload.gesture === "pinch" ? { direction: payload.direction === -1 ? -1 : 1 } : {};
-    emitGesture(found.ctx, payload.gesture, found.surface, extra);
   });
   // Clique direito sem gesto: o page-preload segurou o menu; repete o clique para ele abrir.
   ipcMain.on("agzos:context-menu-replay", (event, payload) => {
@@ -7214,7 +7480,11 @@ function registerIpc() {
     const flags = featureFlags();
     // 4.8: DevTools desligado fecha os que estiverem abertos.
     if (!flags.devtools) devtoolsDocks.closeAll();
+    // 5.4.0: a flag dos avisos de cookies vale na hora.
+    if (name === "cookie_notices") applyShieldConfig({});
     broadcast("agzos:flags", flags);
+    // 5.4.0: as páginas ligam/desligam a navegação espacial na hora.
+    spatialNav?.broadcast();
     return flags;
   });
   ipcMain.handle("capabilities:get", () => runtimeCapabilities());
@@ -8987,6 +9257,11 @@ function openPwaWindowHere(id, url = null) {
       contextIsolation: true,
       nodeIntegration: false,
       plugins: true,
+      // 5.4.0: o preload das páginas só pelos gestos (deslizar, pinça, botões laterais).
+      // Sem ele o trackpad não fazia nada no app: o Chromium não tem voltar por
+      // deslizar nem zoom por pinça no Electron, quem detecta é o page-preload.
+      preload: PAGE_PRELOAD,
+      additionalArguments: ["--agzos-surface=pwa"],
     },
   });
   if (record.backgroundColor) view.setBackgroundColor(record.backgroundColor);
@@ -9371,7 +9646,23 @@ function openPwaWindowHere(id, url = null) {
     contents.setZoomLevel(pwaStore?.get(id)?.zoom ?? 0);
     pipActive = false;
   });
-  // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). Sem preload, sem pinça aqui.
+  // Gestos (5.4.0): o page-preload detecta; aqui só se aplica, na página do app.
+  const runPageGesture = (result) => {
+    if (!result || contents.isDestroyed()) return;
+    const history = contents.navigationHistory;
+    if (result.action === "back" && history.canGoBack()) history.goBack();
+    else if (result.action === "forward" && history.canGoForward()) history.goForward();
+    else if (result.action === "zoom")
+      setZoom(Math.min(8, Math.max(-8, contents.getZoomLevel() + result.delta)));
+  };
+  pwaPageGestures.set(contents, runPageGesture);
+  // Deslizar com três dedos no macOS (quando o sistema está assim) chega na janela.
+  win.on("swipe", (_event, direction) => {
+    if (direction === "right") runPageGesture(pwaChrome.pageGesture("swipe-right", gestureConfig));
+    else if (direction === "left")
+      runPageGesture(pwaChrome.pageGesture("swipe-left", gestureConfig));
+  });
+  // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). A pinça vem do preload.
   const wheelZoom = createWheelZoomGate();
   contents.on("zoom-changed", (_event, direction) => {
     if (!wheelZoom(direction)) return;
@@ -9865,6 +10156,7 @@ function startPwaHost() {
   );
   openStateDatabase();
   startPwaHostAdblock(host);
+  registerGestureIpc();
   // Sem banco, o app abre do mesmo jeito (posição e zoom valem só nesta execução).
   const memory = new Map();
   pwaStore = createPwaStore({
@@ -10041,6 +10333,8 @@ function shieldConfigOf(prefs) {
   return {
     enabled: prefs?.shield !== false,
     pausedHosts: Array.isArray(prefs?.pausedHosts) ? prefs.pausedHosts : [],
+    // 5.4.0: avisos de cookies (flag `cookie_notices` e a opção do usuário).
+    cookies: cookieConfigOf(prefs, featureFlags().cookie_notices),
   };
 }
 
@@ -10378,6 +10672,7 @@ function macMenuTemplate() {
         command("Mostrar/ocultar barra de favoritos", "bookmarks.toggle-bar", "Shift+Cmd+B"),
         command("Guias na vertical", "tabs.vertical"),
         command("Guias na horizontal", "tabs.horizontal"),
+        ...shellUiItems((id, label) => command(label, id)),
         { type: "separator" },
         { role: "togglefullscreen", label: "Tela cheia" },
       ],

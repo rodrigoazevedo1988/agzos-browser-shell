@@ -45,7 +45,7 @@ export function syncPayloadOf(sections: Record<string, unknown>): SyncPayload {
 
 export const STATE_KEY = "agzos-state";
 /** Seções com leitura e gravação próprias: a gravação da casca não as apaga (web). */
-const OWN_SECTIONS = ["media", "savedSessions", "focus"] as const;
+const OWN_SECTIONS = ["media", "savedSessions", "focus", "themes", "feeds", "calendar"] as const;
 
 export function createLocalStore(storage: StorageLike): BrowserStore {
   return {
@@ -69,7 +69,7 @@ export function createLocalStore(storage: StorageLike): BrowserStore {
     async save(snapshot) {
       // 5.1: a biblioteca de mídia (section "media") não vem no snapshot da casca: a
       // gravação dele mantém a que já está guardada. 5.3: o mesmo vale para as sessões
-      // salvas e o Foco.
+      // salvas e o Foco. 5.4: e os temas.
       const kept: Record<string, unknown> = {};
       let stored: unknown = null;
       try {

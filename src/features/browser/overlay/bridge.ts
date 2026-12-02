@@ -12,6 +12,8 @@ export type OverlayPayload = {
   fns: string[];
   /** Classes do .browser-stage (tema, guias verticais…): o painel fica no mesmo lugar. */
   classes: string[];
+  /** 5.4: variáveis CSS do tema ativo (só cores #rrggbb e px; o main filtra). */
+  vars?: Record<string, string>;
 };
 
 export function splitProps(props: object) {

@@ -28,6 +28,12 @@ import { TERMINAL_HEIGHT } from "@/features/terminal/model";
 import { DEFAULT_TERMINAL, type TerminalSettings } from "@/features/terminal/config";
 import { defaultFeaturePrefs, type FeaturePrefs } from "../feature-prefs";
 import { emptyColorLibrary, type ColorLibrary } from "@/features/colors/color";
+import { defaultToolbarLayout, type ToolbarLayout } from "../toolbar-layout";
+import {
+  DEFAULT_DASHBOARD,
+  type DashboardLayout,
+  type HomeMode,
+} from "@/features/dashboard/layout";
 
 export const HOME_URL = "agzos://inicio";
 export const HISTORY_URL = "agzos://historico";
@@ -95,6 +101,10 @@ export type Prefs = {
   stackMode: StackMode;
   railCollapsed: boolean;
   pausedHosts: string[];
+  /** 5.4.0: ocultar avisos de cookies (lista anti-aviso do adblock). Nasce desligado. */
+  cookieNotices: boolean;
+  /** 5.4.0: sites onde os avisos de cookies aparecem mesmo com a opção ligada. */
+  cookieNoticeHosts: string[];
   /** 6.0: sites https que podem usar a ponte de Chromecast (window.agzosCast). */
   castOrigins: string[];
   /** 5.1: passkeys/WebAuthn do sistema (Windows Hello, chave de segurança): bloquear, só com clique ou liberar. */
@@ -162,6 +172,14 @@ export type Prefs = {
   terminal: TerminalSettings;
   /** 4.7: Configurações > Recursos (downloads, tema da página, ColorTools, PDF Tools). */
   features: FeaturePrefs;
+  /** 5.4: barra de status embaixo da janela (zoom, link sob o cursor, guias, relógio). */
+  statusBar: boolean;
+  /** 5.4: ordem dos botões da barra de endereço e da barra lateral (toolbar-layout.ts). */
+  toolbarLayout: ToolbarLayout;
+  /** 5.4: página inicial com a discagem ou o Painel de widgets (flag dashboard). */
+  homeMode: HomeMode;
+  /** 5.4: widgets do Painel na ordem do usuário, com a largura (1 ou 2 colunas). */
+  dashboard: DashboardLayout;
 };
 
 /** Mesma lista de electron/hibernate.cjs (o primeiro é o padrão). */
@@ -186,6 +204,8 @@ export const defaultPrefs: Prefs = {
   stackMode: "two-level",
   railCollapsed: false,
   pausedHosts: [],
+  cookieNotices: false,
+  cookieNoticeHosts: [],
   castOrigins: ["https://flix.rsolutionsbr.com"],
   passkeys: "click",
   bookmarksBar: true,
@@ -219,6 +239,10 @@ export const defaultPrefs: Prefs = {
   terminalCwd: "",
   terminal: DEFAULT_TERMINAL,
   features: defaultFeaturePrefs,
+  statusBar: false,
+  toolbarLayout: defaultToolbarLayout(),
+  homeMode: "dial",
+  dashboard: DEFAULT_DASHBOARD,
 };
 
 export type ViewNav = { canBack: boolean; canForward: boolean };

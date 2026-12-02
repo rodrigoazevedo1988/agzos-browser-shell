@@ -97,6 +97,13 @@ const PAGES: Record<string, string> = {
     <p>agzos um</p><p>outro texto</p><p>agzos dois</p><p>mais agzos três</p>`,
   "/baixar": `<!doctype html><title>Baixar</title><a href="/arquivo/relatorio.txt">relatório</a>`,
   "/formulario": `<!doctype html><title>Formulário</title><input id="nome" value="">`,
+  // 5.4.0: navegação espacial (grade de links e um campo de texto).
+  "/espacial": `<!doctype html><title>Espacial</title>
+    <style>a, input { position: absolute; width: 90px; height: 24px; }</style>
+    <a id="a1" href="/espacial-1" style="left: 20px; top: 20px">um</a>
+    <a id="a2" href="/espacial-2" style="left: 240px; top: 20px">dois</a>
+    <a id="a3" href="/espacial-3" style="left: 20px; top: 140px">três</a>
+    <input id="campo" value="texto" style="left: 240px; top: 140px">`,
   // Player dentro de iframe (como um vídeo embutido do YouTube), com PiP desligado pelo site.
   "/player": `<!doctype html><title>Player</title><canvas id="c" width="320" height="180"></canvas>
     <video id="v" muted playsinline disablepictureinpicture width="320" height="180"></video>
@@ -6632,6 +6639,161 @@ test("4.9.6: print colado no terminal vira o caminho de um PNG que existe", asyn
     await window.keyboard.press(paste);
     await window.keyboard.press("Enter");
     await expect.poll(() => terminalText(window)).toContain("TEXTO-2");
+  } finally {
+    await app.close();
+  }
+});
+
+test("5.4.0: gestos de trackpad no PWA (modo app): deslizar volta e avança, pinça dá zoom", async () => {
+  const profile = tempProfile();
+  const id = "fedcba9876543210";
+  const marker = path.join(profile, "agzos-pwa.json");
+  fs.writeFileSync(
+    marker,
+    JSON.stringify({
+      schema: 1,
+      id,
+      name: "Agzos Teste PWA",
+      startUrl: `${origin}/pwa/`,
+      scope: `${origin}/pwa/`,
+      origin,
+      version: "teste",
+      agzosApp: null,
+      userData: profile,
+    }),
+  );
+  const app = await electron.launch({
+    args: ["--no-sandbox", root],
+    cwd: root,
+    env: { ...process.env, AGZOS_USER_DATA: profile, AGZOS_TEST_PWA_HOST: marker },
+  });
+  const pageUrl = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const page = win?.contentView.children[0] as Electron.WebContentsView | undefined;
+      return page?.webContents.getURL() ?? "";
+    });
+  const inPage = (events: object[]) =>
+    app.evaluate(({ BrowserWindow }, list) => {
+      const win = BrowserWindow.getAllWindows()[0]!;
+      const page = win.contentView.children[0] as Electron.WebContentsView;
+      for (const event of list as Electron.MouseWheelInputEvent[]) {
+        page.webContents.sendInputEvent(event);
+      }
+    }, events);
+  const swipe = (deltaX: number) =>
+    Array.from({ length: 12 }, () => ({
+      type: "mouseWheel",
+      x: 400,
+      y: 300,
+      deltaX,
+      deltaY: 0,
+      hasPreciseScrollingDeltas: true,
+      canScroll: true,
+    }));
+  try {
+    await app.firstWindow();
+    await expect.poll(pageUrl).toBe(`${origin}/pwa/`);
+    await app.evaluate(({ BrowserWindow }, url) => {
+      const page = BrowserWindow.getAllWindows()[0]!.contentView
+        .children[0] as Electron.WebContentsView;
+      return page.webContents.loadURL(url);
+    }, `${origin}/gesto-a`);
+    await expect.poll(pageUrl).toBe(`${origin}/gesto-a`);
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => {
+          const page = BrowserWindow.getAllWindows()[0]!.contentView
+            .children[0] as Electron.WebContentsView;
+          return page.webContents.isLoading();
+        }),
+      )
+      .toBe(false);
+
+    // Dois dedos para a direita: volta na página do app.
+    await inPage(swipe(30));
+    await expect.poll(pageUrl).toBe(`${origin}/pwa/`);
+    // Espera o gesto acabar (pausa maior que SWIPE_GAP_MS) e desliza para o outro lado.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await inPage(swipe(-30));
+    await expect.poll(pageUrl).toBe(`${origin}/gesto-a`);
+
+    // Pinça (Ctrl + roda fina): zoom do app.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await inPage(
+      Array.from({ length: 8 }, () => ({
+        type: "mouseWheel",
+        x: 400,
+        y: 300,
+        deltaX: 0,
+        deltaY: 12.5,
+        modifiers: ["control"],
+        hasPreciseScrollingDeltas: true,
+        canScroll: true,
+      })),
+    );
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => {
+          const page = BrowserWindow.getAllWindows()[0]!.contentView
+            .children[0] as Electron.WebContentsView;
+          return page.webContents.getZoomLevel();
+        }),
+      )
+      .toBeGreaterThan(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("5.4.0: navegação espacial: Shift+setas entre links, campo de texto fica com as setas, Enter abre", async () => {
+  const { app, window } = await launch(tempProfile());
+  const page = `${origin}/espacial`;
+  const focused = () => inTab<string>(app, page, "document.activeElement?.id ?? ''");
+  const highlighted = () =>
+    inTab<boolean>(app, page, "Boolean(document.querySelector('[data-agzos-spatial]'))");
+  try {
+    await go(window, page);
+    await expect(tabs(window).first()).toContainText("Espacial");
+    await expect.poll(() => inTab<string>(app, page, "document.readyState")).toBe("complete");
+
+    // Sem foco: Shift+↓ começa no primeiro link de cima.
+    await expect
+      .poll(async () => {
+        await keyInTab(app, page, "Down", ["shift"]);
+        return focused();
+      })
+      .toBe("a1");
+    expect(await highlighted()).toBe(true);
+    await keyInTab(app, page, "Right", ["shift"]);
+    await expect.poll(focused).toBe("a2");
+    // Para baixo, o alinhado (o campo) ganha do link na diagonal.
+    await keyInTab(app, page, "Down", ["shift"]);
+    await expect.poll(focused).toBe("campo");
+    // No campo de texto, Shift+← é seleção de texto: o foco não sai dele.
+    await keyInTab(app, page, "Left", ["shift"]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await focused()).toBe("campo");
+    // Esc sai do modo e tira o destaque.
+    await keyInTab(app, page, "Escape");
+    await expect.poll(highlighted).toBe(false);
+
+    await inTab(app, page, "document.activeElement.blur()");
+    await keyInTab(app, page, "Down", ["shift"]);
+    await expect.poll(focused).toBe("a1");
+    // Shift+Enter abre o link numa guia nova; Enter abre na própria guia.
+    await keyInTab(app, page, "Return", ["shift"]);
+    await expect(tabs(window)).toHaveCount(2);
+    await keyInTab(app, page, "Return");
+    await expect
+      .poll(() =>
+        app.evaluate(
+          ({ webContents }, url) =>
+            webContents.getAllWebContents().filter((contents) => contents.getURL() === url).length,
+          `${origin}/espacial-1`,
+        ),
+      )
+      .toBe(2);
   } finally {
     await app.close();
   }

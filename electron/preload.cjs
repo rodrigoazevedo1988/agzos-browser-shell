@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   snapshotTab: (id) => ipcRenderer.invoke("tab:snapshot", { id }),
   captureTab: (id) => ipcRenderer.invoke("tab:capture", { id }),
   zoom: (id, direction) => ipcRenderer.invoke("tab:zoom", { id, direction }),
+  // 5.4: slider da barra de status e o ponteiro com a interface oculta.
+  zoomTo: (id, factor) => ipcRenderer.invoke("tab:zoom-to", { id, factor }),
+  uiPointerWatch: (on) => ipcRenderer.invoke("ui:pointer-watch", on === true),
+  onUiPointer: subscribe("agzos:ui-pointer"),
   findStart: (id, text, options) =>
     ipcRenderer.invoke("find:start", {
       id,
@@ -114,6 +118,19 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   sessionWindows: () => ipcRenderer.invoke("sessions:windows"),
   focusNotify: (payload) => ipcRenderer.invoke("focus:notify", payload),
   focusPauseMedia: () => ipcRenderer.invoke("focus:pause-media"),
+  // 5.4: temas (o main abre os diálogos; a casca só manda e recebe o texto do tema).
+  themeExport: (name, text) => ipcRenderer.invoke("theme:export", { name, text }),
+  themeImport: () => ipcRenderer.invoke("theme:import"),
+  // 5.4: leitor de feeds (electron/feeds.cjs) e calendário (lembretes e assinatura ICS).
+  feedsResolve: (url) => ipcRenderer.invoke("feeds:resolve", { url }),
+  feedsRefresh: (options) => ipcRenderer.invoke("feeds:refresh", options ?? {}),
+  feedsItems: () => ipcRenderer.invoke("feeds:items"),
+  feedsContent: (feedUrl, id) => ipcRenderer.invoke("feeds:content", { feedUrl, id }),
+  feedsPage: (tabId) => ipcRenderer.invoke("feeds:page", { tabId }),
+  onFeedsUpdated: subscribe("agzos:feeds-updated"),
+  onFeedState: subscribe("agzos:feed-state"),
+  calendarFetch: (url) => ipcRenderer.invoke("calendar:fetch", { url }),
+  calendarNotify: (payload) => ipcRenderer.invoke("calendar:notify", payload),
   moveTabToWindow: (id, tab) => ipcRenderer.invoke("tab:move-to-window", { id, tab }),
   // 5.3: destacar guia/pilha e soltar em outra janela.
   moveTabsToWindow: (payload) => ipcRenderer.invoke("tabs:move-to-window", payload ?? {}),
@@ -298,6 +315,7 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   clipboardWrite: (text) => ipcRenderer.invoke("clipboard:write", { text }),
   saveFile: (payload) => ipcRenderer.invoke("file:save-as", payload),
   setExtraShortcuts: (combos) => ipcRenderer.invoke("shortcuts:extra", { combos }),
+  setSpatialNav: (config) => ipcRenderer.invoke("spatial:config", config),
   onColorAction: subscribe("agzos:color-action"),
   // 4.7: PDF Tools.
   pdfOpenDialog: (maxMb) => ipcRenderer.invoke("pdf:open-dialog", { maxMb }),

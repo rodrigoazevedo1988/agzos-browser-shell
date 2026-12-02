@@ -7,6 +7,8 @@ import { hostOf } from "@/features/browser/store/selectors";
 import type { HistoryVisit } from "@/features/browser/types";
 import { BookmarkIcon } from "@/features/browser/ui/bookmark-icon";
 
+import { HistoryStatsPanel } from "./stats-view";
+
 const PAGE = 100;
 const HOUR = 60 * 60 * 1000;
 
@@ -39,9 +41,12 @@ const timeOf = (time: number) =>
 export function HistoryPage({
   store,
   onOpen,
+  stats = false,
 }: {
   store: HistoryStore | null;
   onOpen: (url: string, newTab: boolean) => void;
+  /** 5.4.0: estatísticas visuais (flag `history_stats`). */
+  stats?: boolean;
 }) {
   const [visits, setVisits] = useState<HistoryVisit[]>([]);
   const [text, setText] = useState("");
@@ -49,6 +54,8 @@ export function HistoryPage({
   const [hasMore, setHasMore] = useState(false);
   const [range, setRange] = useState<(typeof CLEAR_RANGES)[number]["id"]>("hour");
   const request = useRef(0);
+  // Muda quando a página apaga visitas: as estatísticas recalculam.
+  const [statsVersion, setStatsVersion] = useState(0);
 
   const load = useCallback(
     async (query: string, before: number | null) => {
@@ -96,12 +103,14 @@ export function HistoryPage({
   async function remove(visit: HistoryVisit) {
     await store?.delete([visit.id]);
     setVisits((list) => list.filter((item) => item.id !== visit.id));
+    setStatsVersion((value) => value + 1);
   }
 
   async function clear() {
     const choice = CLEAR_RANGES.find((item) => item.id === range)!;
     await store?.clear(choice.ms === null ? {} : { from: Date.now() - choice.ms });
     await load(text, null);
+    setStatsVersion((value) => value + 1);
   }
 
   return (
@@ -147,6 +156,8 @@ export function HistoryPage({
           </Button>
         </div>
       </header>
+
+      {stats && <HistoryStatsPanel store={store} version={statsVersion} />}
 
       {loaded && visits.length === 0 && (
         <p className="library-empty">

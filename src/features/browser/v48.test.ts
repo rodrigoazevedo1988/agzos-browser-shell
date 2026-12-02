@@ -210,6 +210,16 @@ describe("4.8 Fase 0: flags por bloco", () => {
       named_sessions: true,
       focus_tools: true,
       tab_stacks: true,
+      spatial_nav: true,
+      status_bar: true,
+      auto_hide_ui: true,
+      toolbar_editor: true,
+      theme_share: true,
+      feeds: true,
+      calendar: true,
+      dashboard: true,
+      cookie_notices: true,
+      history_stats: true,
     });
   });
 

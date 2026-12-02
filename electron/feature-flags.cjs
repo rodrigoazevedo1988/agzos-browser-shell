@@ -31,6 +31,24 @@ const FLAG_DEFAULTS = Object.freeze({
   focus_tools: true,
   // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
   tab_stacks: true,
+  // 5.4.0: navegação espacial (Shift+setas entre links e controles da página).
+  spatial_nav: true,
+  // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+  status_bar: true,
+  auto_hide_ui: true,
+  toolbar_editor: true,
+  // 5.4: temas compartilháveis (editor, exportar/importar .agzostheme e agendamento).
+  theme_share: true,
+  // 5.4: leitor de feeds RSS/Atom/YouTube (agzos://feeds) e calendário local (agzos://agenda).
+  feeds: true,
+  calendar: true,
+  // 5.4: Painel (widgets) na página inicial, alternando com a discagem.
+  dashboard: true,
+  // 5.4.0: "Ocultar avisos de cookies" (lista anti-aviso no adblock). A opção do usuário
+  // nasce desligada; a flag só mostra a opção e deixa o motor de cookies agir.
+  cookie_notices: true,
+  // 5.4.0: estatísticas visuais na página do histórico.
+  history_stats: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

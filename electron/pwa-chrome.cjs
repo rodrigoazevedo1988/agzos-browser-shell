@@ -358,8 +358,39 @@ padding:0 8px;background:rgba(255,255,255,.9);color:#202124;font:inherit;outline
 </script></body></html>`;
 }
 
+/** Passo de zoom da pinça no app: o mesmo de Ctrl +/− (meio nível). */
+const PINCH_ZOOM_STEP = 0.5;
+
+/**
+ * Gesto de trackpad/mouse na página de um PWA (5.4.0). O app não tem casca: o main age
+ * direto na página do app, sem tocar nas guias do navegador. Deslizar e os botões laterais
+ * andam no histórico; a pinça muda o zoom do app. `config` é a dos gestos (liga/desliga).
+ * Devolve `{ action: "back" | "forward" }`, `{ action: "zoom", delta }` ou null.
+ */
+function pageGesture(gesture, config = {}, extra = {}) {
+  const on = (key) => !config || config[key] !== false;
+  if (gesture === "swipe-right" || gesture === "swipe-left") {
+    if (!on("swipe")) return null;
+    // Como nas guias: dedos para a direita voltam, a menos que o usuário tenha invertido.
+    const back = (gesture === "swipe-right") !== Boolean(config && config.swipeInverted);
+    return { action: back ? "back" : "forward" };
+  }
+  if (gesture === "mouse-back" || gesture === "mouse-forward") {
+    if (!on("mouse")) return null;
+    return { action: gesture === "mouse-back" ? "back" : "forward" };
+  }
+  if (gesture === "pinch") {
+    if (!on("pinch")) return null;
+    const direction = extra && extra.direction === -1 ? -1 : 1;
+    return { action: "zoom", delta: direction * PINCH_ZOOM_STEP };
+  }
+  return null;
+}
+
 module.exports = {
   BAR_HEIGHT,
+  PINCH_ZOOM_STEP,
+  pageGesture,
   titleBarOverlay,
   windowFrame,
   PERMISSION_TYPES,

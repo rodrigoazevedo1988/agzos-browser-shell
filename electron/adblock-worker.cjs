@@ -7,15 +7,17 @@ const { FiltersEngine } = require(path.join(__dirname, "adblocker.vendor.cjs"));
 
 const engines = {};
 for (const [category, texts] of Object.entries(workerData.lists)) {
+  // Anúncios e avisos de cookies (5.4.0) têm CSS de ocultação e scriptlets.
+  const cosmetic = category === "ads" || category === "cookies";
   const engine = FiltersEngine.parse(texts.join("\n"), {
-    loadCosmeticFilters: category === "ads",
-    loadGenericCosmeticsFilters: category === "ads",
+    loadCosmeticFilters: cosmetic,
+    loadGenericCosmeticsFilters: cosmetic,
     enableHtmlFiltering: false,
     loadExtendedSelectors: false,
     loadCSPFilters: false,
   });
   // Scriptlets (+js) e redirecionamentos ($redirect) usam o código do resources.json.
-  if (category === "ads" && workerData.resources) {
+  if (cosmetic && workerData.resources) {
     engine.updateResources(workerData.resources, String(workerData.resources.length));
   }
   engines[category] = engine.serialize();

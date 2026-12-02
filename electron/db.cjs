@@ -125,6 +125,11 @@ const STATE_SECTIONS = [
   // 5.3: sessões salvas (conjuntos de guias com nome) e Foco (Pomodoro e tarefas).
   "savedSessions",
   "focus",
+  // 5.4: temas compartilháveis (cores, cantos, papel de parede, agendamento).
+  "themes",
+  // 5.4: feeds (assinaturas, pastas e lidos; os itens ficam no meta feedCache) e agenda.
+  "feeds",
+  "calendar",
 ];
 const MAX_STATE_BYTES = 2 * 1024 * 1024;
 

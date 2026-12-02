@@ -1,0 +1,620 @@
+import {
+  CheckCheck,
+  Download,
+  ExternalLink,
+  FolderPlus,
+  Headphones,
+  Pencil,
+  RefreshCw,
+  Rss,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { DesktopBridge } from "@/features/browser/desktop";
+import { cn } from "@/lib/utils";
+
+import { subscribeFeed } from "./actions";
+import { feedErrorText, type FeedItem, type FeedItemContent } from "./bridge";
+import { FeedContent } from "./content";
+import {
+  addFolder,
+  exportOpml,
+  importOpml,
+  moveSubscription,
+  parseOpml,
+  removeFolder,
+  removeSubscription,
+  renameFolder,
+  renameSubscription,
+  setRead,
+  unreadByFeed,
+  type FeedSubscription,
+} from "./model";
+import { useFeedItems, useFeedsLibrary } from "./store";
+
+/** O que a lista mostra: tudo, só não lidos, uma pasta ou um feed. */
+type Scope =
+  | { kind: "all" }
+  | { kind: "unread" }
+  | { kind: "folder"; id: string }
+  | { kind: "feed"; url: string };
+
+const dateOf = (time: number | undefined) =>
+  time ? new Date(time).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+
+function download(name: string, text: string, type: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/**
+ * agzos://feeds (5.4): leitor de RSS, Atom, canais do YouTube e podcasts. Assinaturas em
+ * pastas, lidos e não lidos, importar/exportar OPML. A busca e a leitura do XML são do main;
+ * o HTML dos itens vira elementos React (content.tsx), nunca innerHTML.
+ */
+export function FeedsPage({
+  desktop,
+  onOpenUrl,
+  onNotice,
+}: {
+  desktop: DesktopBridge | null;
+  onOpenUrl: (url: string) => void;
+  onNotice: (text: string) => void;
+}) {
+  const { library, loaded, update } = useFeedsLibrary();
+  const signature = library.subscriptions.map((sub) => sub.url).join(" ");
+  const { snapshot, reload } = useFeedItems(signature);
+  const [scope, setScope] = useState<Scope>({ kind: "all" });
+  const [address, setAddress] = useState("");
+  const [folderForNew, setFolderForNew] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selected, setSelected] = useState<FeedItem | null>(null);
+  const [content, setContent] = useState<FeedItemContent | null>(null);
+  const [renaming, setRenaming] = useState<{
+    kind: "feed" | "folder";
+    id: string;
+    name: string;
+  } | null>(null);
+  const [newFolder, setNewFolder] = useState<string | null>(null);
+  const opmlInput = useRef<HTMLInputElement>(null);
+
+  const subscribed = useMemo(
+    () => new Map(library.subscriptions.map((sub) => [sub.url, sub])),
+    [library.subscriptions],
+  );
+  const items = useMemo(
+    () => snapshot.items.filter((item) => subscribed.has(item.feedUrl)),
+    [snapshot.items, subscribed],
+  );
+  const read = useMemo(() => new Set(library.read), [library.read]);
+  const unread = useMemo(() => unreadByFeed(library, items), [library, items]);
+  const totalUnread = [...unread.values()].reduce((sum, count) => sum + count, 0);
+
+  const visible = useMemo(() => {
+    if (scope.kind === "unread") return items.filter((item) => !read.has(item.id));
+    if (scope.kind === "feed") return items.filter((item) => item.feedUrl === scope.url);
+    if (scope.kind === "folder") {
+      return items.filter((item) => subscribed.get(item.feedUrl)?.folderId === scope.id);
+    }
+    return items;
+  }, [items, read, scope, subscribed]);
+
+  const currentFeed = scope.kind === "feed" ? subscribed.get(scope.url) : undefined;
+  const currentFolder =
+    scope.kind === "folder" ? library.folders.find((folder) => folder.id === scope.id) : undefined;
+
+  // Conteúdo do item escolhido (o main guarda o HTML; a lista vem sem ele).
+  useEffect(() => {
+    setContent(null);
+    if (!selected || !desktop) return;
+    let alive = true;
+    void desktop
+      .feedsContent(selected.feedUrl, selected.id)
+      .then((value) => {
+        if (alive) setContent(value);
+      })
+      .catch(() => null);
+    return () => {
+      alive = false;
+    };
+  }, [desktop, selected]);
+
+  const markRead = (ids: string[], value: boolean) => {
+    if (!ids.length) return;
+    void update((current) => setRead(current, ids, value));
+  };
+
+  const open = (item: FeedItem) => {
+    setSelected(item);
+    if (!read.has(item.id)) markRead([item.id], true);
+  };
+
+  const subscribe = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!address.trim() || busy) return;
+    setBusy(true);
+    const result = await subscribeFeed(desktop, address, folderForNew || null);
+    setBusy(false);
+    if (!result.ok) {
+      onNotice(result.message);
+      return;
+    }
+    setAddress("");
+    onNotice(result.already ? `Você já assina "${result.title}".` : `Assinado: ${result.title}.`);
+    setScope({ kind: "feed", url: result.url });
+    reload();
+  };
+
+  const refresh = async () => {
+    if (!desktop || refreshing) return;
+    setRefreshing(true);
+    await desktop
+      .feedsRefresh(currentFeed ? { urls: [currentFeed.url], force: true } : { force: true })
+      .catch(() => null);
+    setRefreshing(false);
+    reload();
+  };
+
+  const importFile = async (file: File) => {
+    const text = await file.text().catch(() => "");
+    const feeds = parseOpml(text);
+    if (!feeds.length) {
+      onNotice("Nenhum feed encontrado neste OPML.");
+      return;
+    }
+    let added = 0;
+    const saved = await update((current) => {
+      const result = importOpml(current, feeds, Date.now());
+      added = result.added;
+      return result.library;
+    });
+    if (!saved) {
+      onNotice("Não foi possível importar o OPML.");
+      return;
+    }
+    onNotice(
+      added
+        ? `${added} ${added === 1 ? "feed importado" : "feeds importados"}.`
+        : "Todos os feeds do OPML já estavam assinados.",
+    );
+    if (added && desktop) {
+      void desktop
+        .feedsRefresh({})
+        .then(reload)
+        .catch(() => null);
+    }
+  };
+
+  const remove = (sub: FeedSubscription) => {
+    void update((current) => removeSubscription(current, sub.id));
+    setScope({ kind: "all" });
+    setSelected(null);
+  };
+
+  const commitRename = () => {
+    if (!renaming) return;
+    const { kind, id, name } = renaming;
+    setRenaming(null);
+    void update((current) =>
+      kind === "feed" ? renameSubscription(current, id, name) : renameFolder(current, id, name),
+    );
+  };
+
+  const feedRow = (sub: FeedSubscription) => {
+    const status = snapshot.feeds[sub.url];
+    const count = unread.get(sub.url) ?? 0;
+    const active = scope.kind === "feed" && scope.url === sub.url;
+    return (
+      <li key={sub.id}>
+        <button
+          type="button"
+          className={cn("feeds-nav-item", active && "active")}
+          aria-current={active ? "true" : undefined}
+          onClick={() => {
+            setScope({ kind: "feed", url: sub.url });
+            setSelected(null);
+          }}
+          title={status?.error ? feedErrorText(status.error) : sub.url}
+        >
+          <Rss aria-hidden="true" />
+          <span>{sub.title}</span>
+          {status?.error && <em className="feeds-error-dot" aria-label="Com erro" />}
+          {count > 0 && <small>{count}</small>}
+        </button>
+      </li>
+    );
+  };
+
+  const looseFeeds = library.subscriptions.filter((sub) => sub.folderId === null);
+  const scopeTitle =
+    scope.kind === "unread"
+      ? "Não lidos"
+      : currentFeed
+        ? currentFeed.title
+        : currentFolder
+          ? currentFolder.name
+          : "Todos os itens";
+
+  return (
+    <div className="feeds-page" aria-label="Feeds">
+      <header className="feeds-head">
+        <div className="library-title">
+          <Rss aria-hidden="true" />
+          <div>
+            <h1>Feeds</h1>
+            <p>
+              Sites, blogs, canais do YouTube e podcasts num lugar só. O app confere os feeds a cada
+              hora.
+            </p>
+          </div>
+        </div>
+        <form className="feeds-add" onSubmit={(event) => void subscribe(event)}>
+          <input
+            aria-label="Endereço do feed"
+            placeholder="Site, feed, canal do YouTube ou podcast"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+          <select
+            aria-label="Pasta do feed novo"
+            value={folderForNew}
+            onChange={(event) => setFolderForNew(event.target.value)}
+          >
+            <option value="">Sem pasta</option>
+            {library.folders.map((folder) => (
+              <option key={folder.id} value={folder.id}>
+                {folder.name}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" size="sm" disabled={busy || !address.trim()}>
+            {busy ? "Buscando…" : "Assinar"}
+          </Button>
+        </form>
+        <div className="feeds-tools">
+          {newFolder === null ? (
+            <Button size="sm" variant="ghost" onClick={() => setNewFolder("")}>
+              <FolderPlus /> Nova pasta
+            </Button>
+          ) : (
+            <form
+              className="feeds-rename"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const name = newFolder.trim();
+                setNewFolder(null);
+                if (name) void update((current) => addFolder(current, name));
+              }}
+            >
+              <input
+                aria-label="Nome da pasta"
+                placeholder="Nome da pasta"
+                autoFocus
+                value={newFolder}
+                onChange={(event) => setNewFolder(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setNewFolder(null);
+                }}
+              />
+              <Button type="submit" size="sm">
+                Criar
+              </Button>
+            </form>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!desktop || refreshing || !library.subscriptions.length}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw className={cn(refreshing && "spin")} /> Atualizar
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => opmlInput.current?.click()}>
+            <Upload /> Importar OPML
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!library.subscriptions.length}
+            onClick={() => download("agzos-feeds.opml", exportOpml(library), "text/x-opml")}
+          >
+            <Download /> Exportar OPML
+          </Button>
+          <input
+            ref={opmlInput}
+            type="file"
+            accept=".opml,.xml,text/xml,text/x-opml"
+            hidden
+            aria-label="Arquivo OPML"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importFile(file);
+            }}
+          />
+        </div>
+        {!desktop && (
+          <p className="feeds-web-note">
+            Na versão web dá para organizar e importar/exportar OPML; buscar os feeds só no app.
+          </p>
+        )}
+      </header>
+
+      <div className="feeds-body">
+        <nav className="feeds-nav" aria-label="Feeds assinados">
+          <ul>
+            <li>
+              <button
+                type="button"
+                className={cn("feeds-nav-item", scope.kind === "all" && "active")}
+                onClick={() => {
+                  setScope({ kind: "all" });
+                  setSelected(null);
+                }}
+              >
+                <span>Todos</span>
+                {items.length > 0 && <small>{items.length}</small>}
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={cn("feeds-nav-item", scope.kind === "unread" && "active")}
+                onClick={() => {
+                  setScope({ kind: "unread" });
+                  setSelected(null);
+                }}
+              >
+                <span>Não lidos</span>
+                {totalUnread > 0 && <small>{totalUnread}</small>}
+              </button>
+            </li>
+          </ul>
+          {library.folders.map((folder) => {
+            const subs = library.subscriptions.filter((sub) => sub.folderId === folder.id);
+            const active = scope.kind === "folder" && scope.id === folder.id;
+            const count = subs.reduce((sum, sub) => sum + (unread.get(sub.url) ?? 0), 0);
+            return (
+              <section key={folder.id} className="feeds-folder" aria-label={`Pasta ${folder.name}`}>
+                <button
+                  type="button"
+                  className={cn("feeds-nav-item", "folder", active && "active")}
+                  onClick={() => {
+                    setScope({ kind: "folder", id: folder.id });
+                    setSelected(null);
+                  }}
+                >
+                  <span>{folder.name}</span>
+                  {count > 0 && <small>{count}</small>}
+                </button>
+                <ul>{subs.map(feedRow)}</ul>
+              </section>
+            );
+          })}
+          {looseFeeds.length > 0 && (
+            <section className="feeds-folder" aria-label="Sem pasta">
+              {library.folders.length > 0 && <p className="feeds-folder-label">Sem pasta</p>}
+              <ul>{looseFeeds.map(feedRow)}</ul>
+            </section>
+          )}
+          {loaded && !library.subscriptions.length && (
+            <p className="library-empty">Nenhum feed ainda. Cole o endereço de um site acima.</p>
+          )}
+        </nav>
+
+        <section className="feeds-list" aria-label="Itens">
+          <header className="feeds-list-head">
+            {renaming ? (
+              <form
+                className="feeds-rename"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  commitRename();
+                }}
+              >
+                <input
+                  aria-label="Novo nome"
+                  autoFocus
+                  value={renaming.name}
+                  onChange={(event) => setRenaming({ ...renaming, name: event.target.value })}
+                  onBlur={commitRename}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setRenaming(null);
+                  }}
+                />
+              </form>
+            ) : (
+              <h2>{scopeTitle}</h2>
+            )}
+            <div className="feeds-list-actions">
+              {currentFeed && (
+                <>
+                  <select
+                    aria-label="Mover para a pasta"
+                    value={currentFeed.folderId ?? ""}
+                    onChange={(event) => {
+                      // Lê agora: a gravação é assíncrona e o select controlado volta ao valor
+                      // antigo até a biblioteca nova chegar.
+                      const folderId = event.target.value || null;
+                      void update((current) => moveSubscription(current, currentFeed.id, folderId));
+                    }}
+                  >
+                    <option value="">Sem pasta</option>
+                    {library.folders.map((folder) => (
+                      <option key={folder.id} value={folder.id}>
+                        {folder.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Renomear o feed"
+                    title="Renomear o feed"
+                    onClick={() =>
+                      setRenaming({ kind: "feed", id: currentFeed.id, name: currentFeed.title })
+                    }
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Cancelar a assinatura"
+                    title="Cancelar a assinatura"
+                    onClick={() => remove(currentFeed)}
+                  >
+                    <Trash2 />
+                  </Button>
+                </>
+              )}
+              {currentFolder && (
+                <>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Renomear a pasta"
+                    title="Renomear a pasta"
+                    onClick={() =>
+                      setRenaming({
+                        kind: "folder",
+                        id: currentFolder.id,
+                        name: currentFolder.name,
+                      })
+                    }
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Apagar a pasta"
+                    title="Apagar a pasta (os feeds ficam, sem pasta)"
+                    onClick={() => {
+                      void update((current) => removeFolder(current, currentFolder.id));
+                      setScope({ kind: "all" });
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!visible.some((item) => !read.has(item.id))}
+                onClick={() =>
+                  markRead(
+                    visible.map((item) => item.id),
+                    true,
+                  )
+                }
+              >
+                <CheckCheck /> Marcar como lidos
+              </Button>
+            </div>
+          </header>
+          {currentFeed && snapshot.feeds[currentFeed.url]?.error && (
+            <p className="library-message">
+              {feedErrorText(snapshot.feeds[currentFeed.url]?.error)}
+            </p>
+          )}
+          <ul className="feeds-items">
+            {visible.map((item) => {
+              const isUnread = !read.has(item.id);
+              return (
+                <li key={`${item.feedUrl}#${item.id}`}>
+                  <button
+                    type="button"
+                    className={cn(
+                      "feeds-item",
+                      isUnread && "unread",
+                      selected?.id === item.id && "active",
+                    )}
+                    onClick={() => open(item)}
+                  >
+                    <strong>{item.title}</strong>
+                    <span>
+                      {subscribed.get(item.feedUrl)?.title ?? item.feedTitle}
+                      {item.published ? ` · ${dateOf(item.published)}` : ""}
+                    </span>
+                    {item.snippet && <small>{item.snippet}</small>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!visible.length && library.subscriptions.length > 0 && (
+            <p className="library-empty">
+              {scope.kind === "unread" ? "Tudo lido por aqui." : "Nenhum item ainda."}
+            </p>
+          )}
+        </section>
+
+        <article className="feeds-reader" aria-label="Leitura">
+          {selected ? (
+            <>
+              <header>
+                <p>
+                  {subscribed.get(selected.feedUrl)?.title ?? selected.feedTitle}
+                  {selected.published ? ` · ${dateOf(selected.published)}` : ""}
+                  {selected.author ? ` · ${selected.author}` : ""}
+                </p>
+                <h2>{selected.title}</h2>
+                <div className="feeds-reader-actions">
+                  {selected.url && (
+                    <Button size="sm" onClick={() => onOpenUrl(selected.url!)}>
+                      <ExternalLink /> Abrir no site
+                    </Button>
+                  )}
+                  {selected.enclosure && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onOpenUrl(selected.enclosure!.url)}
+                    >
+                      <Headphones /> Abrir o episódio
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => markRead([selected.id], read.has(selected.id) ? false : true)}
+                  >
+                    {read.has(selected.id) ? "Marcar como não lido" : "Marcar como lido"}
+                  </Button>
+                </div>
+              </header>
+              {selected.image && !content?.content.includes(selected.image) && (
+                <img
+                  className="feeds-reader-cover"
+                  src={selected.image}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              {content ? (
+                <FeedContent
+                  html={content.content}
+                  base={selected.url ?? selected.feedUrl}
+                  onOpenUrl={onOpenUrl}
+                />
+              ) : (
+                selected.snippet && <p>{selected.snippet}</p>
+              )}
+            </>
+          ) : (
+            <p className="library-empty">Escolha um item para ler.</p>
+          )}
+        </article>
+      </div>
+    </div>
+  );
+}

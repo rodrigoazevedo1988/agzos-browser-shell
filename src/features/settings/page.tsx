@@ -36,7 +36,7 @@ import { Toggle } from "@/features/ui/toggle";
 import { DEFAULT_GESTURES, GESTURES, type GesturePrefs } from "@/features/gestures/gestures";
 import { ChainsSettings, type ChainRuntime } from "@/features/chains/editor";
 import type { CommandChain } from "@/features/chains/model";
-import { FEATURE_SHORTCUTS } from "@/features/browser/feature-prefs";
+import { FEATURE_SHORTCUTS, isSpatialShortcut } from "@/features/browser/feature-prefs";
 import {
   CATEGORIES,
   DEFAULT_CATEGORY,
@@ -63,6 +63,11 @@ import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
 import { DefaultBrowserSetting } from "./default-browser-row";
 import { TabStacksSettings } from "./v53-rows";
+import { SpatialNavSettings } from "./v54-spatial-rows";
+import { AutoHideSetting, StatusBarSetting, ToolbarEditorSetting } from "./v54-rows";
+import { ThemeSettings } from "@/features/themes/settings";
+import { CookieNoticesSettings } from "@/features/cookie-notices/settings";
+import { withCookieNoticeHost } from "@/features/cookie-notices/rules";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -161,6 +166,9 @@ export type Row = {
 };
 
 /** Atalhos do registro de comandos (a lista nunca fica desatualizada). */
+/** Atalhos das ferramentas; os da navegação espacial têm a linha própria. */
+const TOOL_SHORTCUTS = FEATURE_SHORTCUTS.filter((item) => !isSpatialShortcut(item.id));
+
 function shortcutRows(isMac: boolean): Row[] {
   return commands
     .filter(
@@ -278,6 +286,49 @@ export function buildSettingsRows(
           hint={`Abaixo da barra de endereço (${props.isMac ? "⌘" : "Ctrl"} Shift B)`}
           checked={prefs.bookmarksBar}
           onChange={(bookmarksBar) => setPrefs({ bookmarksBar })}
+        />
+      ),
+    },
+    // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+    {
+      id: "barra-status",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Barra de status",
+      keywords: "status rodapé zoom relógio link carregamento layout",
+      node: (
+        <StatusBarSetting
+          desktop={desktop ? desktopBridge() : null}
+          shown={prefs.statusBar}
+          onShown={(statusBar) => setPrefs({ statusBar })}
+        />
+      ),
+    },
+    {
+      id: "ocultar-interface",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Ocultar a interface",
+      keywords: "esconder barras tela limpa bordas layout",
+      node: (
+        <AutoHideSetting
+          desktop={desktop ? desktopBridge() : null}
+          isMac={props.isMac}
+          shortcuts={prefs.features.shortcuts}
+        />
+      ),
+    },
+    {
+      id: "barras-ferramentas",
+      category: "aparencia",
+      group: "tema-layout",
+      label: "Barras de ferramentas editáveis",
+      keywords: "personalizar botões ordem arrastar layout",
+      node: (
+        <ToolbarEditorSetting
+          desktop={desktop ? desktopBridge() : null}
+          layout={prefs.toolbarLayout}
+          onLayout={(toolbarLayout) => setPrefs({ toolbarLayout })}
         />
       ),
     },
@@ -407,6 +458,21 @@ export function buildSettingsRows(
             </div>
           )}
         </div>
+      ),
+    },
+    {
+      // 5.4 (flag theme_share): temas compartilháveis.
+      id: "temas",
+      category: "aparencia",
+      group: "personalizacao",
+      label: "Temas",
+      keywords:
+        "tema temas cores cantos arredondamento papel de parede exportar importar agzostheme horario agendar",
+      node: (
+        <ThemeSettings
+          desktop={desktop ? desktopBridge() : null}
+          look={{ dark: prefs.dark, accentColor: prefs.accentColor }}
+        />
       ),
     },
     {
@@ -634,6 +700,26 @@ export function buildSettingsRows(
             <small>O escudo está ativo em todos os sites.</small>
           )}
         </div>
+      ),
+    },
+    {
+      id: "avisos-cookies",
+      category: "privacidade",
+      group: "bloqueador",
+      label: "Ocultar avisos de cookies",
+      keywords: "cookies consentimento banner aviso lgpd gdpr vivaldi",
+      node: (
+        <CookieNoticesSettings
+          desktop={desktop ? desktopBridge() : null}
+          enabled={prefs.cookieNotices}
+          hosts={prefs.cookieNoticeHosts}
+          onEnabled={(cookieNotices) => setPrefs({ cookieNotices })}
+          onShowAgain={(host) =>
+            setPrefs({
+              cookieNoticeHosts: withCookieNoticeHost(prefs.cookieNoticeHosts, host, true),
+            })
+          }
+        />
       ),
     },
     ...(props.permissions
@@ -1114,7 +1200,7 @@ export function buildSettingsRows(
       category: "atalhos",
       group: "atalhos-teclado",
       label: "Atalhos das ferramentas",
-      keywords: `atalho teclado ferramentas ${FEATURE_SHORTCUTS.map((item) => item.label).join(" ")}`,
+      keywords: `atalho teclado ferramentas ${TOOL_SHORTCUTS.map((item) => item.label).join(" ")}`,
       node: (
         <div className="settings-block">
           <span className="settings-block row">
@@ -1126,10 +1212,27 @@ export function buildSettingsRows(
               Abrir Ferramentas
             </Button>
           </span>
-          {FEATURE_SHORTCUTS.map((item) => (
+          {TOOL_SHORTCUTS.map((item) => (
             <ShortcutField key={item.id} id={item.id} {...featureProps} />
           ))}
         </div>
+      ),
+    },
+    {
+      // 5.4.0: navegação espacial (flag spatial_nav).
+      id: "navegacao-espacial",
+      category: "atalhos",
+      group: "atalhos-teclado",
+      label: "Navegação espacial",
+      keywords:
+        "navegação espacial shift setas teclado foco links vivaldi acessibilidade spatial navigation",
+      node: (
+        <SpatialNavSettings
+          desktop={featureProps.desktop}
+          features={prefs.features}
+          setFeatures={featureProps.setFeatures}
+          isMac={props.isMac}
+        />
       ),
     },
   );

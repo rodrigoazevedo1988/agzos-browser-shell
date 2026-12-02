@@ -20,11 +20,14 @@ import {
   Star,
   AppWindow,
   MonitorDown,
+  House,
   Sun,
+  Rss,
   Puzzle,
   VenetianMask,
 } from "lucide-react";
 import {
+  Fragment,
   forwardRef,
   useEffect,
   useRef,
@@ -38,6 +41,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { RELOAD_LONG_PRESS_MS } from "../reload";
+import {
+  defaultToolbarLayout,
+  isAddressItem,
+  type AddressItemId,
+  type ToolbarLayout,
+} from "../toolbar-layout";
+import { ToolbarZoneEditor, type ToolbarEditing } from "./toolbar-editor";
 import { type BarTooltips, useBarTooltips } from "./bar-tooltip";
 import { OmniboxField, type OmniboxFieldProps } from "./omnibox-field";
 
@@ -87,6 +97,8 @@ export type ToolbarProps = {
   ytdlp?: { known: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
   /** 6.0: a guia está transmitindo para um Chromecast (abre o controle da transmissão). */
   cast?: { active: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
+  /** 5.4: a página anuncia um feed RSS/Atom: assinar (ou abrir os Feeds, se já assina). */
+  feed?: { subscribed: boolean; busy: boolean; title: string; onClick: () => void } | null;
   /** 4.1.1: site com manifesto e service worker: instalar como app (ou abrir o instalado). */
   pwa?: { name: string; installed: boolean; onClick: () => void } | null;
   dark: boolean;
@@ -133,6 +145,11 @@ export type ToolbarProps = {
   /** Atualização baixada e pronta: botão "Atualizar". */
   updateReady: string | null;
   onInstallUpdate: () => void;
+  /** 5.4: ordem dos botões (sem: o padrão) e o modo "Personalizar barra" (null: fora). */
+  layout?: ToolbarLayout | undefined;
+  editing?: ToolbarEditing | null;
+  /** 5.4: botão "Página inicial" (só aparece se o usuário puser na barra). */
+  onHome?: () => void;
 };
 
 export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
@@ -166,17 +183,10 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
       if (!props.shareUrl) return;
       void Promise.resolve(props.onCopyLink(props.shareUrl)).then(() => setCopied(true));
     };
-    return (
-      <div
-        className="toolbar"
-        {...tips}
-        onContextMenu={(event) => {
-          // No campo de endereço vale o menu de texto (copiar/colar).
-          if ((event.target as HTMLElement).closest("input")) return;
-          props.onBarMenu?.(event);
-        }}
-      >
-        <div className="nav-actions">
+    // 5.4: botões editáveis (toolbar-layout.ts); a ordem vem de `props.layout`.
+    const tools: Record<AddressItemId, ReactNode> = {
+      back: (
+        <>
           <Button
             variant="ghost"
             size="icon"
@@ -187,6 +197,10 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
           >
             <ArrowLeft />
           </Button>
+        </>
+      ),
+      forward: (
+        <>
           <Button
             variant="ghost"
             size="icon"
@@ -197,6 +211,10 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
           >
             <ArrowRight />
           </Button>
+        </>
+      ),
+      reload: (
+        <>
           <Button
             variant="ghost"
             size="icon"
@@ -231,6 +249,226 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
           >
             <RefreshCw className={cn(props.loading && "spin")} />
           </Button>
+        </>
+      ),
+      home: (
+        <>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Página inicial"
+            aria-label="Página inicial"
+            onClick={props.onHome}
+          >
+            <House />
+          </Button>
+        </>
+      ),
+      privacy: (
+        <>
+          <button
+            type="button"
+            className="privacy-pill"
+            onClick={props.onTogglePrivacy}
+            title="Rastreadores bloqueados"
+          >
+            <ShieldCheck />
+            <strong>{props.blockedCount}</strong>
+            <span>bloqueados</span>
+          </button>
+        </>
+      ),
+      pip: (
+        <>
+          {props.pip && (
+            <Button
+              variant={props.pip.active ? "default" : "ghost"}
+              size="icon"
+              onClick={props.pip.onToggle}
+              title={`Picture-in-picture (${keys("Ctrl+Shift+P")})`}
+              aria-label={props.pip.active ? "Sair do picture-in-picture" : "Picture-in-picture"}
+              aria-pressed={props.pip.active}
+            >
+              <PictureInPicture2 />
+            </Button>
+          )}
+        </>
+      ),
+      downloads: (
+        <>
+          {props.downloads.visible && (
+            <Button
+              variant={props.downloads.open ? "default" : "ghost"}
+              size="icon"
+              className={cn("downloads-button", props.downloads.active > 0 && "active")}
+              onClick={props.onToggleDownloads}
+              title={`Downloads (${keys("Ctrl+J")})`}
+              aria-label="Downloads"
+              style={
+                props.downloads.fraction !== null
+                  ? ({
+                      "--download-progress": `${Math.round(props.downloads.fraction * 360)}deg`,
+                    } as CSSProperties)
+                  : undefined
+              }
+            >
+              <Download />
+            </Button>
+          )}
+        </>
+      ),
+      colors: (
+        <>
+          {props.colors && (
+            <Button
+              variant={props.colors.open ? "default" : "ghost"}
+              size="icon"
+              className="colors-button"
+              onClick={(event) =>
+                props.colors?.onToggle(event.currentTarget.getBoundingClientRect())
+              }
+              title="ColorTools"
+              aria-label="ColorTools"
+              aria-pressed={props.colors.open}
+            >
+              <Pipette />
+            </Button>
+          )}
+        </>
+      ),
+      chains: (
+        <>
+          {props.chains?.map((chain) => (
+            <Button
+              key={chain.id}
+              variant={chain.running ? "default" : "ghost"}
+              size="icon"
+              className="chain-button"
+              title={chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`}
+              aria-label={
+                chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`
+              }
+              aria-pressed={chain.running}
+              data-chain={chain.id}
+              onClick={() => props.onChainClick?.(chain.id)}
+            >
+              <span className="chain-button-icon" aria-hidden="true">
+                {chain.icon}
+              </span>
+            </Button>
+          ))}
+        </>
+      ),
+      extensions: (
+        <>
+          {props.pinnedExtensions?.map((item) => (
+            <Button
+              key={item.dir}
+              variant="ghost"
+              size="icon"
+              className="pinned-extension"
+              title={item.name}
+              aria-label={item.name}
+              onClick={(event) =>
+                props.onExtensionClick?.(item.dir, event.currentTarget.getBoundingClientRect())
+              }
+              onContextMenu={(event) => {
+                event.preventDefault();
+                props.onExtensionContextMenu?.(
+                  item.dir,
+                  event.currentTarget.getBoundingClientRect(),
+                );
+              }}
+            >
+              {item.icon ? <img src={item.icon} alt="" /> : <Puzzle />}
+            </Button>
+          ))}
+          {props.onExtensionsMenu && (
+            <Button
+              variant={props.extensionsOpen ? "default" : "ghost"}
+              size="icon"
+              onClick={(event) =>
+                props.onExtensionsMenu?.(event.currentTarget.getBoundingClientRect())
+              }
+              title={
+                props.extensionUpdates
+                  ? `Extensões: ${props.extensionUpdates === 1 ? "1 atualização disponível" : `${props.extensionUpdates} atualizações disponíveis`}`
+                  : "Extensões"
+              }
+              aria-label="Extensões"
+              className={props.extensionUpdates ? "has-badge" : undefined}
+            >
+              <Puzzle />
+              {props.extensionUpdates ? (
+                <span className="toolbar-badge" aria-hidden="true">
+                  {props.extensionUpdates}
+                </span>
+              ) : null}
+            </Button>
+          )}
+        </>
+      ),
+      key: (
+        <>
+          <Button
+            variant={props.keyOpen ? "default" : "ghost"}
+            size="icon"
+            onClick={props.onToggleKey}
+            title="Abrir Agzos Key"
+            aria-label="Abrir Agzos Key"
+          >
+            <KeyRound />
+          </Button>
+        </>
+      ),
+      theme: (
+        <>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={props.onToggleDark}
+            title={props.dark ? "Usar tema claro" : "Usar tema escuro"}
+            aria-label={props.dark ? "Usar tema claro" : "Usar tema escuro"}
+          >
+            {props.dark ? <Sun /> : <Moon />}
+          </Button>
+        </>
+      ),
+      ai: (
+        <>
+          <Button
+            variant={props.aiOpen ? "default" : "ghost"}
+            size="icon"
+            onClick={props.onToggleAi}
+            title="Alternar Agzos AI"
+            aria-label="Alternar Agzos AI"
+          >
+            <Sparkles />
+          </Button>
+        </>
+      ),
+    };
+    const layout = props.layout ?? defaultToolbarLayout();
+    const zone = (name: "start" | "end") =>
+      props.editing ? (
+        <ToolbarZoneEditor zone={name} editing={props.editing} />
+      ) : (
+        layout[name].map((id) =>
+          isAddressItem(id) ? <Fragment key={id}>{tools[id]}</Fragment> : null,
+        )
+      );
+    return (
+      <div
+        className={cn("toolbar", props.editing && "tb-editing")}
+        {...tips}
+        onContextMenu={(event) => {
+          // No campo de endereço vale o menu de texto (copiar/colar).
+          if ((event.target as HTMLElement).closest("input")) return;
+          props.onBarMenu?.(event);
+        }}
+      >
+        <div className="nav-actions" data-tb-bar="start">
+          {zone("start")}
         </div>
         <form
           className="omnibox"
@@ -405,6 +643,24 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
                 {props.pageTheme.dark ? <Sun /> : <Moon />}
               </button>
             )}
+            {props.feed && (
+              <button
+                type="button"
+                className={cn("omnibox-action", "feed-button", props.feed.subscribed && "on")}
+                onClick={props.feed.onClick}
+                disabled={props.feed.busy}
+                title={
+                  props.feed.subscribed
+                    ? "Você assina este feed: abrir os Feeds"
+                    : `Assinar o feed${props.feed.title ? ` "${props.feed.title}"` : " desta página"}`
+                }
+                aria-label={
+                  props.feed.subscribed ? "Abrir os Feeds" : "Assinar o feed desta página"
+                }
+              >
+                <Rss />
+              </button>
+            )}
             {props.pwa && (
               <button
                 type="button"
@@ -480,153 +736,7 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
               <span>Atualizar</span>
             </button>
           )}
-          <button
-            type="button"
-            className="privacy-pill"
-            onClick={props.onTogglePrivacy}
-            title="Rastreadores bloqueados"
-          >
-            <ShieldCheck />
-            <strong>{props.blockedCount}</strong>
-            <span>bloqueados</span>
-          </button>
-          {props.pip && (
-            <Button
-              variant={props.pip.active ? "default" : "ghost"}
-              size="icon"
-              onClick={props.pip.onToggle}
-              title={`Picture-in-picture (${keys("Ctrl+Shift+P")})`}
-              aria-label={props.pip.active ? "Sair do picture-in-picture" : "Picture-in-picture"}
-              aria-pressed={props.pip.active}
-            >
-              <PictureInPicture2 />
-            </Button>
-          )}
-          {props.downloads.visible && (
-            <Button
-              variant={props.downloads.open ? "default" : "ghost"}
-              size="icon"
-              className={cn("downloads-button", props.downloads.active > 0 && "active")}
-              onClick={props.onToggleDownloads}
-              title={`Downloads (${keys("Ctrl+J")})`}
-              aria-label="Downloads"
-              style={
-                props.downloads.fraction !== null
-                  ? ({
-                      "--download-progress": `${Math.round(props.downloads.fraction * 360)}deg`,
-                    } as CSSProperties)
-                  : undefined
-              }
-            >
-              <Download />
-            </Button>
-          )}
-          {props.colors && (
-            <Button
-              variant={props.colors.open ? "default" : "ghost"}
-              size="icon"
-              className="colors-button"
-              onClick={(event) =>
-                props.colors?.onToggle(event.currentTarget.getBoundingClientRect())
-              }
-              title="ColorTools"
-              aria-label="ColorTools"
-              aria-pressed={props.colors.open}
-            >
-              <Pipette />
-            </Button>
-          )}
-          {props.chains?.map((chain) => (
-            <Button
-              key={chain.id}
-              variant={chain.running ? "default" : "ghost"}
-              size="icon"
-              className="chain-button"
-              title={chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`}
-              aria-label={
-                chain.running ? `Cancelar a cadeia ${chain.name}` : `Cadeia: ${chain.name}`
-              }
-              aria-pressed={chain.running}
-              data-chain={chain.id}
-              onClick={() => props.onChainClick?.(chain.id)}
-            >
-              <span className="chain-button-icon" aria-hidden="true">
-                {chain.icon}
-              </span>
-            </Button>
-          ))}
-          {props.pinnedExtensions?.map((item) => (
-            <Button
-              key={item.dir}
-              variant="ghost"
-              size="icon"
-              className="pinned-extension"
-              title={item.name}
-              aria-label={item.name}
-              onClick={(event) =>
-                props.onExtensionClick?.(item.dir, event.currentTarget.getBoundingClientRect())
-              }
-              onContextMenu={(event) => {
-                event.preventDefault();
-                props.onExtensionContextMenu?.(
-                  item.dir,
-                  event.currentTarget.getBoundingClientRect(),
-                );
-              }}
-            >
-              {item.icon ? <img src={item.icon} alt="" /> : <Puzzle />}
-            </Button>
-          ))}
-          {props.onExtensionsMenu && (
-            <Button
-              variant={props.extensionsOpen ? "default" : "ghost"}
-              size="icon"
-              onClick={(event) =>
-                props.onExtensionsMenu?.(event.currentTarget.getBoundingClientRect())
-              }
-              title={
-                props.extensionUpdates
-                  ? `Extensões: ${props.extensionUpdates === 1 ? "1 atualização disponível" : `${props.extensionUpdates} atualizações disponíveis`}`
-                  : "Extensões"
-              }
-              aria-label="Extensões"
-              className={props.extensionUpdates ? "has-badge" : undefined}
-            >
-              <Puzzle />
-              {props.extensionUpdates ? (
-                <span className="toolbar-badge" aria-hidden="true">
-                  {props.extensionUpdates}
-                </span>
-              ) : null}
-            </Button>
-          )}
-          <Button
-            variant={props.keyOpen ? "default" : "ghost"}
-            size="icon"
-            onClick={props.onToggleKey}
-            title="Abrir Agzos Key"
-            aria-label="Abrir Agzos Key"
-          >
-            <KeyRound />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={props.onToggleDark}
-            title={props.dark ? "Usar tema claro" : "Usar tema escuro"}
-            aria-label={props.dark ? "Usar tema claro" : "Usar tema escuro"}
-          >
-            {props.dark ? <Sun /> : <Moon />}
-          </Button>
-          <Button
-            variant={props.aiOpen ? "default" : "ghost"}
-            size="icon"
-            onClick={props.onToggleAi}
-            title="Alternar Agzos AI"
-            aria-label="Alternar Agzos AI"
-          >
-            <Sparkles />
-          </Button>
+          {zone("end")}
           {props.trailing}
         </div>
       </div>

@@ -26,6 +26,12 @@ import {
   SquareTerminal,
   Layers,
   Timer,
+  PanelBottom,
+  EyeOff,
+  Eye,
+  LayoutTemplate,
+  Rss,
+  CalendarDays,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -50,6 +56,12 @@ export type AppMenuAction =
   | "terminal.toggle"
   | "sessions.open"
   | "focus.toggle"
+  // 5.4: personalizar a barra, barra de status e ocultar a interface.
+  | "ui.customize"
+  | "ui.statusbar"
+  | "ui.autohide"
+  | "feeds.open"
+  | "calendar.open"
   | "settings.open"
   | "account.open"
   // 5.3.0: Senhas e preenchimento automático (seções do Agzos Key e as configurações).
@@ -109,6 +121,9 @@ export function AppMenu({
   historyPeriods = [],
   sessions = false,
   focus = false,
+  ui,
+  feeds = false,
+  calendar = false,
   onAction,
   onReopenClosed,
   onOpenUrl,
@@ -134,6 +149,18 @@ export function AppMenu({
   /** 5.3: Sessões salvas e Foco (flags named_sessions e focus_tools). */
   sessions?: boolean;
   focus?: boolean;
+  /** 5.4: itens da interface (cada um só com a flag dele) e o estado atual. */
+  ui?: {
+    customize: boolean;
+    statusBar: boolean;
+    statusBarOn: boolean;
+    autoHide: boolean;
+    hidden: boolean;
+    autoHideShortcut?: string | undefined;
+  };
+  /** 5.4: Feeds e Agenda (flags feeds e calendar). */
+  feeds?: boolean;
+  calendar?: boolean;
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
@@ -268,6 +295,29 @@ export function AppMenu({
         label: "Foco (Pomodoro e tarefas)",
         icon: Timer,
         hidden: !focus,
+      },
+      { action: "feeds.open", label: "Feeds", icon: Rss, hidden: !feeds },
+      { action: "calendar.open", label: "Agenda", icon: CalendarDays, hidden: !calendar },
+    ],
+    [
+      {
+        action: "ui.customize",
+        label: "Personalizar barra de ferramentas",
+        icon: LayoutTemplate,
+        hidden: !ui?.customize,
+      },
+      {
+        action: "ui.statusbar",
+        label: ui?.statusBarOn ? "Ocultar a barra de status" : "Mostrar a barra de status",
+        icon: PanelBottom,
+        hidden: !ui?.statusBar,
+      },
+      {
+        action: "ui.autohide",
+        label: ui?.hidden ? "Mostrar a interface" : "Ocultar a interface",
+        icon: ui?.hidden ? Eye : EyeOff,
+        shortcut: ui?.autoHideShortcut,
+        hidden: !ui?.autoHide,
       },
     ],
   ];
@@ -518,6 +568,9 @@ export function AppMenu({
           {groups[1]!.map(renderItem)}
         </div>
         <div className="app-menu-group">{groups[2]!.map(renderItem)}</div>
+        {groups[3]!.some((item) => !item.hidden) && (
+          <div className="app-menu-group">{groups[3]!.map(renderItem)}</div>
+        )}
         <div className="app-menu-group">
           <div className="app-menu-row">
             <span>Zoom</span>
