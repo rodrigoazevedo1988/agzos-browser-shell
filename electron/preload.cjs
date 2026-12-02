@@ -118,6 +118,9 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   sessionWindows: () => ipcRenderer.invoke("sessions:windows"),
   focusNotify: (payload) => ipcRenderer.invoke("focus:notify", payload),
   focusPauseMedia: () => ipcRenderer.invoke("focus:pause-media"),
+  // 5.4: temas (o main abre os diálogos; a casca só manda e recebe o texto do tema).
+  themeExport: (name, text) => ipcRenderer.invoke("theme:export", { name, text }),
+  themeImport: () => ipcRenderer.invoke("theme:import"),
   moveTabToWindow: (id, tab) => ipcRenderer.invoke("tab:move-to-window", { id, tab }),
   // 5.3: destacar guia/pilha e soltar em outra janela.
   moveTabsToWindow: (payload) => ipcRenderer.invoke("tabs:move-to-window", payload ?? {}),

@@ -37,6 +37,8 @@ const FLAG_DEFAULTS = Object.freeze({
   status_bar: true,
   auto_hide_ui: true,
   toolbar_editor: true,
+  // 5.4: temas compartilháveis (editor, exportar/importar .agzostheme e agendamento).
+  theme_share: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

@@ -4,6 +4,7 @@
 @import "./styles-v47.css";
 @import "./styles-v53.css";
 @import "./styles-v54u.css";
+@import "./styles-themes.css";
 
 @custom-variant dark (&:is(.dark *));
 

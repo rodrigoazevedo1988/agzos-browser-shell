@@ -24,7 +24,9 @@ export type FeatureFlagName =
   // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
   | "status_bar"
   | "auto_hide_ui"
-  | "toolbar_editor";
+  | "toolbar_editor"
+  // 5.4: temas compartilháveis.
+  | "theme_share";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

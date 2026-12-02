@@ -4,6 +4,8 @@ import { FormEvent, useState } from "react";
 import logoUrl from "@/assets/agzos-logo.svg";
 import { Button } from "@/components/ui/button";
 import { KEY_SOUND } from "@/features/sounds/sounds";
+import { useActiveTheme } from "@/features/themes/store";
+import { wallpaperCss } from "@/features/themes/theme";
 import { engines } from "./engines";
 import type { QuickLink } from "./types";
 import type { Prefs } from "./store/state";
@@ -33,6 +35,21 @@ export function StartPage({
   onOpenDial: () => void;
 }) {
   const [query, setQuery] = useState("");
+  // 5.4: o papel de parede do tema ativo (se tiver) vale no lugar do das preferências.
+  const theme = useActiveTheme();
+  const background = theme?.wallpaper
+    ? {
+        image: wallpaperCss(theme.wallpaper),
+        blur: theme.wallpaperBlur,
+        opacity: theme.wallpaperOpacity,
+      }
+    : prefs.backgroundImage
+      ? {
+          image: `url(${prefs.backgroundImage})`,
+          blur: prefs.backgroundBlur,
+          opacity: prefs.backgroundOpacity,
+        }
+      : null;
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -43,11 +60,11 @@ export function StartPage({
 
   return (
     <div
-      className={`start-page ${prefs.backgroundImage ? "has-bg" : ""}`}
+      className={`start-page ${background ? "has-bg" : ""}`}
       style={
-        prefs.backgroundImage
+        background
           ? {
-              backgroundImage: `url(${prefs.backgroundImage})`,
+              backgroundImage: background.image,
               backgroundSize: "cover",
               backgroundPosition: "center",
             }
@@ -55,16 +72,16 @@ export function StartPage({
       }
     >
       <HomeNav current="home" onHome={() => {}} onDial={onOpenDial} />
-      {prefs.backgroundImage && (
+      {background && (
         <div
           className="start-bg-overlay"
           style={{
             position: "absolute",
             inset: 0,
-            backdropFilter: `blur(${prefs.backgroundBlur}px)`,
+            backdropFilter: `blur(${background.blur}px)`,
             backgroundColor: prefs.dark
-              ? `rgba(0, 0, 0, ${1 - prefs.backgroundOpacity / 100})`
-              : `rgba(255, 255, 255, ${1 - prefs.backgroundOpacity / 100})`,
+              ? `rgba(0, 0, 0, ${1 - background.opacity / 100})`
+              : `rgba(255, 255, 255, ${1 - background.opacity / 100})`,
             zIndex: 0,
           }}
         />

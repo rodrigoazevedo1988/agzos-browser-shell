@@ -65,6 +65,7 @@ import { DefaultBrowserSetting } from "./default-browser-row";
 import { TabStacksSettings } from "./v53-rows";
 import { SpatialNavSettings } from "./v54-spatial-rows";
 import { AutoHideSetting, StatusBarSetting, ToolbarEditorSetting } from "./v54-rows";
+import { ThemeSettings } from "@/features/themes/settings";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -455,6 +456,21 @@ export function buildSettingsRows(
             </div>
           )}
         </div>
+      ),
+    },
+    {
+      // 5.4 (flag theme_share): temas compartilháveis.
+      id: "temas",
+      category: "aparencia",
+      group: "personalizacao",
+      label: "Temas",
+      keywords:
+        "tema temas cores cantos arredondamento papel de parede exportar importar agzostheme horario agendar",
+      node: (
+        <ThemeSettings
+          desktop={desktop ? desktopBridge() : null}
+          look={{ dark: prefs.dark, accentColor: prefs.accentColor }}
+        />
       ),
     },
     {

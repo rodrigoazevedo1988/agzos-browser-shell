@@ -44,6 +44,10 @@ const OVERLAY_KINDS = new Set([
 const MAX_FNS = 32;
 const NAME = /^[A-Za-z][A-Za-z0-9]{0,40}$/;
 const CLASS_NAME = /^[a-z][a-z0-9-]{0,40}$/;
+// 5.4: variáveis do tema ativo na camada (só cores #rrggbb e medidas em px).
+const VAR_NAME = /^--[a-z][a-z0-9-]{0,31}$/;
+const VAR_VALUE = /^(#[0-9a-f]{6}|\d{1,3}px)$/i;
+const MAX_VARS = 16;
 
 /**
  * WebContentsView transparente, isolado e sem navegação própria. `menuShortcuts: false`
@@ -68,10 +72,22 @@ function createLayerView(WebContentsView, { preload = null, menuShortcuts = fals
   return view;
 }
 
+/** Variáveis CSS do tema: nomes e valores conhecidos; o resto some (sem tema: undefined). */
+function cleanVars(vars) {
+  if (!vars || typeof vars !== "object" || Array.isArray(vars)) return undefined;
+  const clean = {};
+  for (const [name, value] of Object.entries(vars).slice(0, MAX_VARS)) {
+    if (VAR_NAME.test(name) && typeof value === "string" && VAR_VALUE.test(value)) {
+      clean[name] = value;
+    }
+  }
+  return Object.keys(clean).length ? clean : undefined;
+}
+
 /** Pedido de abertura vindo da casca, validado (null se inválido). */
 function sanitizeOverlay(payload) {
   if (!payload || typeof payload !== "object") return null;
-  const { kind, key, data, fns, classes } = payload;
+  const { kind, key, data, fns, classes, vars } = payload;
   if (!OVERLAY_KINDS.has(kind)) return null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   return {
@@ -84,6 +100,7 @@ function sanitizeOverlay(payload) {
     classes: Array.isArray(classes)
       ? classes.filter((name) => typeof name === "string" && CLASS_NAME.test(name)).slice(0, 8)
       : [],
+    vars: cleanVars(vars),
   };
 }
 

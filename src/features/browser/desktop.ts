@@ -689,6 +689,13 @@ export type DesktopBridge = DesktopExtras & {
   }): Promise<{ first: boolean }>;
   /** 5.3 Modo pausa: pausa vídeo e áudio de todas as guias abertas. */
   focusPauseMedia(): Promise<{ paused: number }>;
+  /** 5.4 Temas: o main abre o diálogo de salvar e grava o texto do `.agzostheme`. */
+  themeExport(
+    name: string,
+    text: string,
+  ): Promise<{ ok: true; fileName: string } | { ok: false; error: string }>;
+  /** 5.4 Temas: o main abre o diálogo e devolve o texto do arquivo escolhido. */
+  themeImport(): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   /** Leva a guia (e a página viva) para uma janela nova. */
   moveTabToWindow(id: number, tab: Tab): Promise<{ ok: boolean }>;
   /** Guias que a casca conhece: o main fecha as outras (casca recarregada). */
