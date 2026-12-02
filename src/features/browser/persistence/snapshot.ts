@@ -127,6 +127,9 @@ export const SNAPSHOT_SECTIONS = [
   // próprias (features/sessions/store.ts, features/focus/store.ts).
   "savedSessions",
   "focus",
+  // 5.4: feeds (features/feeds/store.ts) e agenda (features/calendar/store.ts).
+  "feeds",
+  "calendar",
 ] as const;
 
 const INTERNAL_URLS = new Set([
@@ -137,6 +140,9 @@ const INTERNAL_URLS = new Set([
   SCRATCHPAD_URL,
   // 5.3: Sessões salvas (inline para não importar features/sessions, que importa daqui).
   "agzos://sessoes",
+  // 5.4: Feeds e Agenda.
+  "agzos://feeds",
+  "agzos://agenda",
 ]);
 /** agzos://musica aceita ?file=… (arquivo aberto de fora); o resto é igual ao das outras. */
 // 5.1: agzos://videos (com ?file=… quando abre um arquivo de fora). Inline para não importar

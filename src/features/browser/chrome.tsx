@@ -110,6 +110,11 @@ import { useV53Shell } from "./v53-shell";
 import { useV54Shell } from "./v54-shell";
 import { StatusBar } from "./ui/status-bar";
 import { ToolbarEditorBar } from "./ui/toolbar-editor";
+import { useV54FeedsShell, type DailyDock } from "./v54-feeds-shell";
+import { FeedsPanel } from "@/features/feeds/panel";
+import { AgendaPanel } from "@/features/calendar/panel";
+import { FEEDS_URL } from "@/features/feeds/model";
+import { CALENDAR_URL } from "@/features/calendar/model";
 import { FocusIndicator, FocusPanel, PauseScreen } from "@/features/focus/panel";
 import { SAVED_SESSIONS_URL } from "@/features/sessions/model";
 import { SavedSessionsPage } from "@/features/sessions/page";
@@ -218,6 +223,13 @@ const SettingsPage = lazy(() =>
 );
 const AccountPage = lazy(() =>
   import("@/features/account/page").then((module) => ({ default: module.AccountPage })),
+);
+// 5.4: leitor de feeds e Agenda.
+const FeedsPage = lazy(() =>
+  import("@/features/feeds/page").then((module) => ({ default: module.FeedsPage })),
+);
+const CalendarPage = lazy(() =>
+  import("@/features/calendar/page").then((module) => ({ default: module.CalendarPage })),
 );
 const ScratchpadPage = lazy(() =>
   import("@/features/scratchpad/page").then((module) => ({ default: module.ScratchpadPage })),
@@ -1538,6 +1550,8 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.4: painel lateral de Feeds ou da Agenda (divide o lado direito com os outros).
+  const [dailyDock, setDailyDock] = useState<DailyDock>(null);
   // 5.3: Sessões salvas e Foco.
   const v53 = useV53Shell({
     desktop,
@@ -1546,8 +1560,27 @@ export function AgzosBrowser() {
     dispatch,
     setNotice,
     openInternal,
-    closeOtherDocks: () => setPrefs({ notesOpen: false, aiOpen: false }),
-    otherDockOpen: prefs.notesOpen || prefs.aiOpen,
+    closeOtherDocks: () => {
+      setPrefs({ notesOpen: false, aiOpen: false });
+      setDailyDock(null);
+    },
+    otherDockOpen: prefs.notesOpen || prefs.aiOpen || dailyDock !== null,
+  });
+  // 5.4: Feeds e Agenda.
+  const v54f = useV54FeedsShell({
+    desktop,
+    flags: v48.flags,
+    activeTabId: activeTab.id,
+    activePrivate: Boolean(activeTab.private),
+    dock: dailyDock,
+    setDock: setDailyDock,
+    setNotice,
+    openInternal,
+    closeOtherDocks: () => {
+      setPrefs({ notesOpen: false, aiOpen: false });
+      v53.setFocusOpen(false);
+    },
+    otherDockOpen: prefs.notesOpen || prefs.aiOpen || v53.focusOpen,
   });
   // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
   const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
@@ -1888,6 +1921,12 @@ export function AgzosBrowser() {
       toggleFocus: v53.toggleFocus,
       toggleFocusTimer: v53.toggleFocusTimer,
       togglePauseMode: v53.togglePauseMode,
+      feedsEnabled: () => v54f.feedsEnabled,
+      calendarEnabled: () => v54f.calendarEnabled,
+      openFeeds: v54f.openFeeds,
+      toggleFeedsPanel: v54f.toggleFeedsPanel,
+      openAgenda: v54f.openAgenda,
+      toggleAgendaPanel: v54f.toggleAgendaPanel,
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
       statusBarEnabled: () => v54.statusBarEnabled,
@@ -2795,6 +2834,8 @@ export function AgzosBrowser() {
                     ? comboLabel(prefs.features.shortcuts["ui.autohide"], isMac)
                     : undefined,
                 },
+                feeds: v54f.feedsEnabled,
+                calendar: v54f.calendarEnabled,
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -3215,6 +3256,7 @@ export function AgzosBrowser() {
               ? { saved: vaultMatches.length > 0, open: panel === "login", onToggle: toggleSiteKey }
               : null
           }
+          feed={v54f.feedButton}
           pwa={
             activePwa && desktop
               ? {
@@ -3614,6 +3656,18 @@ export function AgzosBrowser() {
                         onOpen={v53.openSession}
                         onNotice={setNotice}
                       />
+                    ) : pageUrl === FEEDS_URL ? (
+                      <Suspense fallback={<p className="library-empty">Abrindo os feeds…</p>}>
+                        <FeedsPage
+                          desktop={desktop}
+                          onOpenUrl={(url) => openUrl(url, true)}
+                          onNotice={setNotice}
+                        />
+                      </Suspense>
+                    ) : pageUrl === CALENDAR_URL ? (
+                      <Suspense fallback={<p className="library-empty">Abrindo a Agenda…</p>}>
+                        <CalendarPage desktop={desktop} onNotice={setNotice} />
+                      </Suspense>
                     ) : pageUrl === DOWNLOADS_URL ? (
                       <DownloadsManager
                         downloads={state.downloads}
@@ -3740,6 +3794,17 @@ export function AgzosBrowser() {
                 onOpenUrl={(url) => openUrl(url, true)}
                 onClose={() => v53.setFocusOpen(false)}
               />
+            )}
+            {v54f.feedsPanelOpen && !state.fullscreen && (
+              <FeedsPanel
+                desktop={desktop}
+                onOpenUrl={(url) => openUrl(url, true)}
+                onOpenPage={v54f.openFeeds}
+                onClose={v54f.closeDock}
+              />
+            )}
+            {v54f.agendaPanelOpen && !state.fullscreen && (
+              <AgendaPanel onOpenPage={v54f.openAgenda} onClose={v54f.closeDock} />
             )}
             {prefs.notesOpen && !state.fullscreen && (
               <NotesPanel

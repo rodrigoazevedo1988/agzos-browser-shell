@@ -26,7 +26,10 @@ export type FeatureFlagName =
   | "auto_hide_ui"
   | "toolbar_editor"
   // 5.4: temas compartilháveis.
-  | "theme_share";
+  | "theme_share"
+  // 5.4: leitor de feeds e calendário.
+  | "feeds"
+  | "calendar";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

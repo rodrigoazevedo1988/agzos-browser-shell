@@ -1031,6 +1031,7 @@ function directionsOf(points, segment) {
 
 if (!PANEL && TOP) {
   installPwaWatch();
+  installFeedWatch();
   installFileActions();
   installImageViewer();
 }
@@ -1098,6 +1099,60 @@ function installPwaWatch() {
   } catch {
     // Sem service worker nesta página.
   }
+}
+
+/**
+ * 5.4: feeds que a página anuncia no <head> (<link rel=alternate type=rss/atom>). Só lê o
+ * DOM daqui (mundo isolado da preload); o main decide se mostra o ícone na barra. Sites de
+ * página única (YouTube) trocam o <link> ao navegar: o mesmo observador do <head> do PWA.
+ */
+function installFeedWatch() {
+  if (!/^https?:$/.test(location.protocol)) return;
+  const SELECTOR =
+    'link[rel~="alternate"][type="application/rss+xml"], link[rel~="alternate"][type="application/atom+xml"], link[rel~="alternate"][type="application/rdf+xml"]';
+  let last = "";
+  const check = () => {
+    const feeds = [...document.querySelectorAll(SELECTOR)]
+      .slice(0, 8)
+      .map((link) => ({ url: link.href, title: (link.getAttribute("title") || "").slice(0, 160) }))
+      .filter((feed) => /^https?:/.test(feed.url));
+    const key = `${location.href}|${feeds.map((feed) => feed.url).join(" ")}`;
+    if (key === last) return;
+    last = key;
+    send("agzos:feed-detect", { feeds });
+  };
+  let timer = 0;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(check, 500);
+  };
+  const start = () => {
+    check();
+    setTimeout(check, 3000);
+    try {
+      new MutationObserver((records) => {
+        if (
+          records.some((record) =>
+            [...record.addedNodes, ...record.removedNodes, record.target].some(
+              (node) => node instanceof Element && node.matches?.('link[rel~="alternate"]'),
+            ),
+          )
+        ) {
+          later();
+        }
+      }).observe(document.head ?? document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["href", "rel", "type"],
+      });
+    } catch {
+      // Sem <head>: a checagem com tempo basta.
+    }
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, { once: true });
+  } else start();
 }
 
 /** Botão "Abrir no app do sistema" das páginas de arquivo (agzos-file). */

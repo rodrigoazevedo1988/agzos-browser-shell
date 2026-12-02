@@ -121,6 +121,16 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   // 5.4: temas (o main abre os diálogos; a casca só manda e recebe o texto do tema).
   themeExport: (name, text) => ipcRenderer.invoke("theme:export", { name, text }),
   themeImport: () => ipcRenderer.invoke("theme:import"),
+  // 5.4: leitor de feeds (electron/feeds.cjs) e calendário (lembretes e assinatura ICS).
+  feedsResolve: (url) => ipcRenderer.invoke("feeds:resolve", { url }),
+  feedsRefresh: (options) => ipcRenderer.invoke("feeds:refresh", options ?? {}),
+  feedsItems: () => ipcRenderer.invoke("feeds:items"),
+  feedsContent: (feedUrl, id) => ipcRenderer.invoke("feeds:content", { feedUrl, id }),
+  feedsPage: (tabId) => ipcRenderer.invoke("feeds:page", { tabId }),
+  onFeedsUpdated: subscribe("agzos:feeds-updated"),
+  onFeedState: subscribe("agzos:feed-state"),
+  calendarFetch: (url) => ipcRenderer.invoke("calendar:fetch", { url }),
+  calendarNotify: (payload) => ipcRenderer.invoke("calendar:notify", payload),
   moveTabToWindow: (id, tab) => ipcRenderer.invoke("tab:move-to-window", { id, tab }),
   // 5.3: destacar guia/pilha e soltar em outra janela.
   moveTabsToWindow: (payload) => ipcRenderer.invoke("tabs:move-to-window", payload ?? {}),

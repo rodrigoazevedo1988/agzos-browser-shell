@@ -42,6 +42,8 @@ export const INTERNAL_PAGES: Record<string, string> = {
   "agzos://imagem": "Agzos Imagem",
   "agzos://conta": "Conta Agzos",
   "agzos://sessoes": "Sessões salvas",
+  "agzos://feeds": "Feeds",
+  "agzos://agenda": "Agenda",
 };
 
 /** Outros nomes que levam às mesmas páginas (como o chrome://settings). */
@@ -57,6 +59,9 @@ const INTERNAL_ALIASES: Record<string, string> = {
   "agzos://account": "agzos://conta",
   "agzos://perfis": "agzos://conta",
   "agzos://sessions": "agzos://sessoes",
+  "agzos://rss": "agzos://feeds",
+  "agzos://calendar": "agzos://agenda",
+  "agzos://calendario": "agzos://agenda",
 };
 
 export function resolveInput(raw: string, engine: EngineId): Entry | null {

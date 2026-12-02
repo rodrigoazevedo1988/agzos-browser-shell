@@ -215,6 +215,8 @@ describe("4.8 Fase 0: flags por bloco", () => {
       auto_hide_ui: true,
       toolbar_editor: true,
       theme_share: true,
+      feeds: true,
+      calendar: true,
     });
   });
 
