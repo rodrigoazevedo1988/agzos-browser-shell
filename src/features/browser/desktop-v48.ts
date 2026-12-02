@@ -18,7 +18,9 @@ export type FeatureFlagName =
   | "named_sessions"
   | "focus_tools"
   // 5.3: pilhas de guias.
-  | "tab_stacks";
+  | "tab_stacks"
+  // 5.4.0: navegação espacial (Shift+setas).
+  | "spatial_nav";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

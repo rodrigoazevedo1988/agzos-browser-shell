@@ -14,7 +14,13 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-const PANEL = Array.isArray(process.argv) && process.argv.includes("--agzos-surface=panel");
+const ARGV = Array.isArray(process.argv) ? process.argv : [];
+// 5.4.0: a página de um PWA instalado também carrega este preload, só pelos gestos de
+// trackpad (deslizar e pinça) e pelos botões laterais. Como no painel, sem Agzos Key,
+// Chromecast nem avisos de manifesto; e sem gestos desenhados (o menu de contexto do app
+// não fica segurado).
+const PWA = ARGV.includes("--agzos-surface=pwa");
+const PANEL = PWA || ARGV.includes("--agzos-surface=panel");
 
 // Só o quadro de cima cuida de gestos, PiP, tela cheia, PWA e visualizador de imagem. O
 // Agzos Key (login e formulários) roda em todo frame (nodeIntegrationInSubFrames nas
@@ -588,6 +594,96 @@ function installLoginWatch() {
 // não observa login neles.
 if (!PANEL) installLoginWatch();
 if (TOP) installGestures();
+if (TOP && !PANEL) installSpatialNav();
+
+// --- Navegação espacial (5.4.0, flag spatial_nav) -----------------------------------
+// Aqui só a tecla: o campo editável é visto na hora (Shift+setas continua selecionando
+// texto). Mover, destacar e abrir rodam no mundo isolado 4139 (electron/spatial-nav.cjs).
+
+function installSpatialNav() {
+  let config = { on: false, combos: {} };
+  let active = false;
+  const apply = (value) => {
+    if (!value || typeof value !== "object") return;
+    config = {
+      on: value.on === true,
+      combos: value.combos && typeof value.combos === "object" ? value.combos : {},
+    };
+    if (!config.on) active = false;
+  };
+  ipcRenderer
+    .invoke("spatial:get")
+    .then(apply)
+    .catch(() => {});
+  ipcRenderer.on("agzos:spatial-config", (_event, value) => apply(value));
+
+  const editableNow = () => {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+    return (
+      el instanceof HTMLInputElement &&
+      !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(el.type)
+    );
+  };
+  const comboOf = (event) => {
+    const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code || "");
+    const key = code ? (code[1] || code[2]).toLowerCase() : String(event.key || "").toLowerCase();
+    const parts = [];
+    if (event.ctrlKey || event.metaKey) parts.push("mod");
+    if (event.altKey) parts.push("alt");
+    if (event.shiftKey) parts.push("shift");
+    parts.push(key);
+    return parts.join("+");
+  };
+  const stop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!config.on || event.isComposing || !event.isTrusted) return;
+      if (active && event.key === "Escape") {
+        stop(event);
+        active = false;
+        send("agzos:spatial", { action: "exit" });
+        return;
+      }
+      if (editableNow()) return;
+      const combo = comboOf(event);
+      const dir = ["left", "right", "up", "down"].find((name) => config.combos[name] === combo);
+      if (dir) {
+        stop(event);
+        active = true;
+        send("agzos:spatial", { action: "move", dir });
+        return;
+      }
+      if (!active || event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      stop(event);
+      if (event.shiftKey) send("agzos:spatial", { action: "open" });
+      else {
+        active = false;
+        send("agzos:spatial", { action: "activate" });
+      }
+    },
+    true,
+  );
+  // Clique do usuário: sai do modo (o destaque some).
+  window.addEventListener(
+    "mousedown",
+    (event) => {
+      if (!active || !event.isTrusted) return;
+      active = false;
+      send("agzos:spatial", { action: "exit" });
+    },
+    true,
+  );
+}
 
 // --- Gestos (4.0) ---------------------------------------------------------------
 
@@ -606,10 +702,22 @@ function installGestures() {
     D: "draw-down",
     DR: "draw-down-right",
   };
+  // No PWA só deslizar, pinça e botões laterais: os demais ficam desligados sempre.
+  const PWA_OFF = {
+    draw: false,
+    rockerLeft: false,
+    rockerRight: false,
+    wheel: false,
+    altDraw: false,
+  };
+  const merge = (value) => {
+    if (!value || typeof value !== "object") return;
+    config = { ...config, ...value, ...(PWA ? PWA_OFF : {}) };
+  };
   let config = {
     swipe: true,
     pinch: true,
-    draw: true,
+    draw: !PWA,
     mouse: true,
     rockerLeft: false,
     rockerRight: false,
@@ -618,13 +726,9 @@ function installGestures() {
   };
   ipcRenderer
     .invoke("gestures:get")
-    .then((value) => {
-      if (value && typeof value === "object") config = { ...config, ...value };
-    })
+    .then(merge)
     .catch(() => {});
-  ipcRenderer.on("agzos:gestures-config", (_event, value) => {
-    if (value && typeof value === "object") config = { ...config, ...value };
-  });
+  ipcRenderer.on("agzos:gestures-config", (_event, value) => merge(value));
 
   const gesture = (name, extra) => send("agzos:gesture", { gesture: name, ...extra });
 

@@ -110,6 +110,8 @@ export type DesktopV47 = {
   }): Promise<{ ok: boolean; path?: string; canceled?: boolean }>;
   /** Atalhos configuráveis (ColorTools, PDF Tools, tema): o main repassa com foco na página. */
   setExtraShortcuts(combos: string[]): Promise<void>;
+  /** 5.4.0: combos da navegação espacial (o page-preload os usa fora de campos de texto). */
+  setSpatialNav?(config: { combos: Record<string, string> }): Promise<unknown>;
 
   pdfOpenDialog(
     maxMb: number,

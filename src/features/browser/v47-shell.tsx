@@ -23,6 +23,8 @@ import {
   FEATURE_SHORTCUTS,
   comboLabel,
   featureOfCombo,
+  isSpatialShortcut,
+  spatialCombos,
   themeIsDark,
   type FeaturePrefs,
   type FeatureShortcutId,
@@ -367,7 +369,9 @@ export function useV47Shell({
   const combos = useMemo(
     () => [
       ...new Set([
-        ...FEATURE_SHORTCUTS.map((item) => features.shortcuts[item.id]).filter(Boolean),
+        ...FEATURE_SHORTCUTS.filter((item) => !isSpatialShortcut(item.id))
+          .map((item) => features.shortcuts[item.id])
+          .filter(Boolean),
         ...extraKey.split(" ").filter(Boolean),
       ]),
     ],
@@ -376,6 +380,11 @@ export function useV47Shell({
   useEffect(() => {
     void desktop?.setExtraShortcuts(combos);
   }, [desktop, combos]);
+  // 5.4.0: navegação espacial: os combos vão ao main, que os repassa às páginas.
+  const spatialKey = JSON.stringify(spatialCombos(features.shortcuts));
+  useEffect(() => {
+    void desktop?.setSpatialNav?.({ combos: JSON.parse(spatialKey) as Record<string, string> });
+  }, [desktop, spatialKey]);
 
   /** Combo apertado (casca ou página): o recurso dele, se houver. */
   const featureForCombo = useCallback(

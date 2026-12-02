@@ -196,6 +196,7 @@ const {
 } = require("./pwa-mac.cjs");
 const winInstall = require("./win-install.cjs");
 const pwaChrome = require("./pwa-chrome.cjs");
+const { installSpatialNav } = require("./spatial-nav.cjs");
 const displayPicker = require("./display-picker.cjs");
 const videoWin = require("./video-window.cjs");
 const clipboardImage = require("./clipboard-image.cjs");
@@ -2766,6 +2767,7 @@ let gestureConfig = {
   rockerRight: false,
   wheel: false,
   altDraw: false,
+  swipeInverted: false,
 };
 
 function emitGesture(ctx, gesture, surface, extra = {}) {
@@ -2808,7 +2810,38 @@ function gestureTargets() {
     for (const entry of ctx.views.values()) list.push(entry.view.webContents);
     for (const entry of ctx.sidePanels.values()) list.push(entry.view.webContents);
   }
+  for (const win of pwaWindows.values()) list.push(pwaPageOf(win));
   return list.filter((contents) => contents && !contents.isDestroyed());
+}
+
+// 5.4.0: páginas de PWA → quem aplica o gesto nelas (preenchido em openPwaWindowHere).
+// O app não tem casca: deslizar/pinça agem só na página do app (pwaChrome.pageGesture).
+const pwaPageGestures = new WeakMap();
+/** 5.4.0: navegação espacial (electron/spatial-nav.cjs); criada no registerIpc. */
+let spatialNav = null;
+
+/**
+ * Canais dos gestos. Ficam fora do registerIpc porque o modo app do macOS (pwaHost) não
+ * registra o resto do IPC do navegador, e o PWA dele também recebe deslizar e pinça.
+ */
+let gestureIpcReady = false;
+function registerGestureIpc() {
+  if (gestureIpcReady) return;
+  gestureIpcReady = true;
+  ipcMain.handle("gestures:get", () => gestureConfig);
+  ipcMain.on("agzos:gesture", (event, payload) => {
+    if (!payload || typeof payload.gesture !== "string") return;
+    const extra =
+      payload.gesture === "pinch" ? { direction: payload.direction === -1 ? -1 : 1 } : {};
+    const pwaGesture = pwaPageGestures.get(event.sender);
+    if (pwaGesture) {
+      pwaGesture(pwaChrome.pageGesture(payload.gesture, gestureConfig, extra));
+      return;
+    }
+    const found = gestureSurface(event.sender);
+    if (!found) return;
+    emitGesture(found.ctx, payload.gesture, found.surface, extra);
+  });
 }
 
 // Adblock da página além da rede (que a session já filtra): scriptlets e CSS cosmético.
@@ -6943,7 +6976,22 @@ function registerIpc() {
       clipboard.writeText(text);
     }
   });
-  ipcMain.handle("gestures:get", () => gestureConfig);
+  registerGestureIpc();
+  // 5.4.0: navegação espacial (Shift+setas) nas guias.
+  spatialNav = installSpatialNav({
+    ipcMain,
+    flagOn: () => featureFlags().spatial_nav === true,
+    tabOf: (contents) => tabOfContents.get(contents.id) ?? null,
+    openTab: (where, url) => send(where.ctx, "agzos:open-request", { url, from: where.id }),
+    targets: () => {
+      const list = [];
+      for (const ctx of contexts.values()) {
+        for (const entry of ctx.views.values()) list.push(entry.view.webContents);
+      }
+      return list;
+    },
+    log: (error) => console.warn("[spatial-nav]", error?.message ?? error),
+  });
   ipcMain.handle("gestures:config", (_event, config) => {
     const value = config && typeof config === "object" ? config : {};
     gestureConfig = {
@@ -6956,15 +7004,10 @@ function registerIpc() {
       rockerRight: value.rockerRight === true,
       wheel: value.wheel === true,
       altDraw: value.altDraw === true,
+      // 5.4.0: só os PWAs leem (sem casca, o main aplica o deslizar direto na página).
+      swipeInverted: value.swipeInverted === true,
     };
     for (const contents of gestureTargets()) contents.send("agzos:gestures-config", gestureConfig);
-  });
-  ipcMain.on("agzos:gesture", (event, payload) => {
-    const found = gestureSurface(event.sender);
-    if (!found || !payload || typeof payload.gesture !== "string") return;
-    const extra =
-      payload.gesture === "pinch" ? { direction: payload.direction === -1 ? -1 : 1 } : {};
-    emitGesture(found.ctx, payload.gesture, found.surface, extra);
   });
   // Clique direito sem gesto: o page-preload segurou o menu; repete o clique para ele abrir.
   ipcMain.on("agzos:context-menu-replay", (event, payload) => {
@@ -7215,6 +7258,8 @@ function registerIpc() {
     // 4.8: DevTools desligado fecha os que estiverem abertos.
     if (!flags.devtools) devtoolsDocks.closeAll();
     broadcast("agzos:flags", flags);
+    // 5.4.0: as páginas ligam/desligam a navegação espacial na hora.
+    spatialNav?.broadcast();
     return flags;
   });
   ipcMain.handle("capabilities:get", () => runtimeCapabilities());
@@ -8987,6 +9032,11 @@ function openPwaWindowHere(id, url = null) {
       contextIsolation: true,
       nodeIntegration: false,
       plugins: true,
+      // 5.4.0: o preload das páginas só pelos gestos (deslizar, pinça, botões laterais).
+      // Sem ele o trackpad não fazia nada no app: o Chromium não tem voltar por
+      // deslizar nem zoom por pinça no Electron, quem detecta é o page-preload.
+      preload: PAGE_PRELOAD,
+      additionalArguments: ["--agzos-surface=pwa"],
     },
   });
   if (record.backgroundColor) view.setBackgroundColor(record.backgroundColor);
@@ -9371,7 +9421,23 @@ function openPwaWindowHere(id, url = null) {
     contents.setZoomLevel(pwaStore?.get(id)?.zoom ?? 0);
     pipActive = false;
   });
-  // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). Sem preload, sem pinça aqui.
+  // Gestos (5.4.0): o page-preload detecta; aqui só se aplica, na página do app.
+  const runPageGesture = (result) => {
+    if (!result || contents.isDestroyed()) return;
+    const history = contents.navigationHistory;
+    if (result.action === "back" && history.canGoBack()) history.goBack();
+    else if (result.action === "forward" && history.canGoForward()) history.goForward();
+    else if (result.action === "zoom")
+      setZoom(Math.min(8, Math.max(-8, contents.getZoomLevel() + result.delta)));
+  };
+  pwaPageGestures.set(contents, runPageGesture);
+  // Deslizar com três dedos no macOS (quando o sistema está assim) chega na janela.
+  win.on("swipe", (_event, direction) => {
+    if (direction === "right") runPageGesture(pwaChrome.pageGesture("swipe-right", gestureConfig));
+    else if (direction === "left")
+      runPageGesture(pwaChrome.pageGesture("swipe-left", gestureConfig));
+  });
+  // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). A pinça vem do preload.
   const wheelZoom = createWheelZoomGate();
   contents.on("zoom-changed", (_event, direction) => {
     if (!wheelZoom(direction)) return;
@@ -9865,6 +9931,7 @@ function startPwaHost() {
   );
   openStateDatabase();
   startPwaHostAdblock(host);
+  registerGestureIpc();
   // Sem banco, o app abre do mesmo jeito (posição e zoom valem só nesta execução).
   const memory = new Map();
   pwaStore = createPwaStore({

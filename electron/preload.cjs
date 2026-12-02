@@ -298,6 +298,7 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   clipboardWrite: (text) => ipcRenderer.invoke("clipboard:write", { text }),
   saveFile: (payload) => ipcRenderer.invoke("file:save-as", payload),
   setExtraShortcuts: (combos) => ipcRenderer.invoke("shortcuts:extra", { combos }),
+  setSpatialNav: (config) => ipcRenderer.invoke("spatial:config", config),
   onColorAction: subscribe("agzos:color-action"),
   // 4.7: PDF Tools.
   pdfOpenDialog: (maxMb) => ipcRenderer.invoke("pdf:open-dialog", { maxMb }),

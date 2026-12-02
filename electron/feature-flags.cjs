@@ -31,6 +31,8 @@ const FLAG_DEFAULTS = Object.freeze({
   focus_tools: true,
   // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
   tab_stacks: true,
+  // 5.4.0: navegação espacial (Shift+setas entre links e controles da página).
+  spatial_nav: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
