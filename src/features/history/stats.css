@@ -1,0 +1,170 @@
+/* 5.4.0: estatísticas do histórico. Só variáveis do tema: o .dark troca as cores. */
+.history-stats {
+  margin-top: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.history-stats-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+.history-stats-toggle svg {
+  width: 16px;
+  height: 16px;
+  color: var(--primary);
+}
+.history-stats-toggle span {
+  flex: 1;
+}
+.history-stats-toggle svg:last-child {
+  color: var(--muted-foreground);
+  transition: transform 0.15s ease;
+}
+.history-stats-toggle svg.open {
+  transform: rotate(180deg);
+}
+.history-stats-note {
+  margin: 10px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.history-stats-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 10px;
+}
+.history-stats-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.history-stats-summary > div {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+}
+.history-stats-summary dt {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.history-stats-summary dd {
+  margin: 4px 0 0;
+  color: var(--foreground);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.history-stats-summary small {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.history-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.history-stats-card {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  min-width: 0;
+}
+.history-stats-card.wide {
+  grid-column: 1 / -1;
+}
+.history-stats-card figcaption {
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.history-chart {
+  display: block;
+  width: 100%;
+  height: 150px;
+  overflow: visible;
+}
+.history-chart-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.history-chart-bar {
+  fill: color-mix(in oklab, var(--primary) 45%, transparent);
+}
+.history-chart-bar.peak {
+  fill: var(--primary);
+}
+.history-chart-bar:hover {
+  fill: var(--primary);
+}
+.history-chart-tick {
+  fill: var(--muted-foreground);
+  font-size: 10px;
+  text-anchor: middle;
+}
+.history-stats-domains {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-stats-domains li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.history-stats-domain {
+  overflow: hidden;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-stats-meter {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--muted);
+  overflow: hidden;
+}
+.history-stats-meter i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.history-stats-count {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.history-stats-count small {
+  color: var(--muted-foreground);
+}
+@media (max-width: 720px) {
+  .history-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}

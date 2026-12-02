@@ -28,6 +28,7 @@ const {
   listsFromEnv,
   COLLECT_DOM_SOURCE,
   AUTH_PATH_SOURCE,
+  cookieConfigOf,
 } = require("./adblock.cjs");
 const { createDownloadManager, uniquePath } = require("./downloads.cjs");
 const pageTheme = require("./page-theme.cjs");
@@ -2448,11 +2449,20 @@ function ensureScriptlets(contents, url, phase) {
 }
 
 let lastShieldConfig = "";
+// 5.4.0: últimas prefs do escudo vistas. Quem manda só uma parte (ex.: `adblock:config` sem
+// os avisos de cookies) não desfaz o resto; a flag `cookie_notices` reaplica daqui.
+let shieldPrefs = {};
 
 /** Aplica escudo/sites pausados; só mexe nos scriptlets quando algo mudou de fato. */
 function applyShieldConfig(prefs) {
-  const config = shieldConfigOf(prefs);
-  const key = JSON.stringify([config.enabled, [...config.pausedHosts].sort()]);
+  shieldPrefs = { ...shieldPrefs, ...(prefs && typeof prefs === "object" ? prefs : {}) };
+  const config = shieldConfigOf(shieldPrefs);
+  const key = JSON.stringify([
+    config.enabled,
+    [...config.pausedHosts].sort(),
+    config.cookies.enabled,
+    [...config.cookies.allowedHosts].sort(),
+  ]);
   adblock?.setConfig(config);
   if (key === lastShieldConfig) return;
   const first = lastShieldConfig === "";
@@ -7214,6 +7224,8 @@ function registerIpc() {
     const flags = featureFlags();
     // 4.8: DevTools desligado fecha os que estiverem abertos.
     if (!flags.devtools) devtoolsDocks.closeAll();
+    // 5.4.0: a flag dos avisos de cookies vale na hora.
+    if (name === "cookie_notices") applyShieldConfig({});
     broadcast("agzos:flags", flags);
     return flags;
   });
@@ -10041,6 +10053,8 @@ function shieldConfigOf(prefs) {
   return {
     enabled: prefs?.shield !== false,
     pausedHosts: Array.isArray(prefs?.pausedHosts) ? prefs.pausedHosts : [],
+    // 5.4.0: avisos de cookies (flag `cookie_notices` e a opção do usuário).
+    cookies: cookieConfigOf(prefs, featureFlags().cookie_notices),
   };
 }
 

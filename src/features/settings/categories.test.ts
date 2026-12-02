@@ -54,6 +54,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "sons-volume": "aparencia/sons",
   escudo: "privacidade/bloqueador",
   "sites-pausados": "privacidade/bloqueador",
+  "avisos-cookies": "privacidade/bloqueador",
   permissoes: "privacidade/permissoes",
   limpar: "privacidade/dados",
   widevine: "privacidade/conteudo-protegido",

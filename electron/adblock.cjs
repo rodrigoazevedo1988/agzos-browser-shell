@@ -3,6 +3,9 @@
 // CSS de ocultação e scriptlets) e "privacy" (EasyPrivacy + privacidade do uBO). As listas
 // são baixadas no primeiro uso e renovadas a cada 24 h, compiladas numa worker thread e guardadas
 // em cache em userData/adblock/.
+// 5.4.0: terceiro motor, "cookies" (EasyList Cookie + avisos de cookies do uBO), só com a
+// opção "Ocultar avisos de cookies" ligada; ele vale mesmo com o escudo desligado e tem as
+// próprias exceções por site (`cookies.allowedHosts`).
 const fs = require("node:fs");
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
@@ -45,12 +48,16 @@ const DEFAULT_LISTS = {
     "https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt",
     `${UBO}/privacy.txt`,
   ],
+  // 5.4.0: avisos de cookies (banners de consentimento), como o Vivaldi. Baixadas e
+  // compiladas só quando a opção está ligada.
+  cookies: [`${GHOSTERY}/easylist/easylist-cookie.txt`, `${UBO}/annoyances-cookies.txt`],
   // Código dos scriptlets e dos redirecionamentos (+js(...), $redirect=...).
   resources: `${GHOSTERY}/ublock-origin/resources.json`,
 };
-const CATEGORY_LABEL = { ads: "Anúncios", privacy: "Rastreadores" };
+const CATEGORY_LABEL = { ads: "Anúncios", privacy: "Rastreadores", cookies: "Avisos de cookies" };
 // Verifica rastreadores primeiro: o mesmo host costuma estar nas duas listas.
 const CATEGORY_ORDER = ["privacy", "ads"];
+const ALL_CATEGORIES = [...CATEGORY_ORDER, "cookies"];
 
 // resourceType do Electron → tipo de requisição do motor.
 const REQUEST_TYPES = {
@@ -185,6 +192,32 @@ function isAllowedSite(config, pageUrl) {
   return host !== null && config.pausedHosts.has(host);
 }
 
+/**
+ * 5.4.0: o motor de avisos de cookies vale nesta página? Opção ligada, http(s), fora do
+ * login e o site não está nas exceções. Independe do escudo de anúncios.
+ */
+function cookieNoticesApply(config, pageUrl) {
+  const cookies = config.cookies;
+  if (!cookies?.enabled) return false;
+  if (isAuthUrl(pageUrl)) return false;
+  const host = siteHostOf(pageUrl);
+  return host !== null && !cookies.allowedHosts.has(host);
+}
+
+/**
+ * 5.4.0: prefs da casca → config do motor de cookies. `cookieNotices` (padrão desligado) e
+ * `cookieNoticeHosts` (sites onde os avisos aparecem); a flag desligada desliga tudo.
+ */
+function cookieConfigOf(prefs, flagOn) {
+  const hosts = Array.isArray(prefs?.cookieNoticeHosts)
+    ? prefs.cookieNoticeHosts.filter((host) => typeof host === "string" && host.length > 0)
+    : [];
+  return {
+    enabled: flagOn !== false && prefs?.cookieNotices === true,
+    allowedHosts: [...new Set(hosts)],
+  };
+}
+
 function listsFromEnv(value) {
   if (!value) return DEFAULT_LISTS;
   try {
@@ -192,7 +225,7 @@ function listsFromEnv(value) {
     const pick = (key) =>
       Array.isArray(parsed[key]) ? parsed[key].filter((url) => typeof url === "string") : [];
     const resources = typeof parsed.resources === "string" ? parsed.resources : null;
-    return { ads: pick("ads"), privacy: pick("privacy"), resources };
+    return { ads: pick("ads"), privacy: pick("privacy"), cookies: pick("cookies"), resources };
   } catch {
     return DEFAULT_LISTS;
   }
@@ -225,7 +258,12 @@ function createAdblock({
   const cacheDir = path.join(userDataDir, "adblock");
   const metaFile = path.join(cacheDir, "meta.json");
   const engines = {};
-  const config = { enabled: true, pausedHosts: new Set() };
+  const config = {
+    enabled: true,
+    pausedHosts: new Set(),
+    cookies: { enabled: false, allowedHosts: new Set() },
+  };
+  let started = false;
   // tabId → { hosts: Map<"categoria|host", { host, category }>, count }
   const pages = new Map();
   const pendingEmits = new Map();
@@ -246,7 +284,7 @@ function createAdblock({
       const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
       if (meta.engineVersion !== vendor.ENGINE_VERSION || meta.listsKey !== listsKey) return false;
       const loaded = {};
-      for (const category of CATEGORY_ORDER) {
+      for (const category of ALL_CATEGORIES) {
         const file = path.join(cacheDir, `${category}.bin`);
         if (!fs.existsSync(file)) continue;
         loaded[category] = vendor.FiltersEngine.deserialize(new Uint8Array(fs.readFileSync(file)));
@@ -270,30 +308,41 @@ function createAdblock({
     });
   }
 
-  async function update() {
+  // Avisos de cookies ligados mas o motor ainda não existe (primeira vez que liga).
+  const cookiesMissing = () =>
+    config.cookies.enabled && !engines.cookies && (listUrls.cookies ?? []).length > 0;
+
+  /**
+   * `only: ["cookies"]` compila só o motor de cookies (ao ligar a opção) sem renovar os
+   * outros; sem `only` renova tudo o que está em uso.
+   */
+  async function update({ only = null } = {}) {
     if (!vendor) return false;
     if (updating) return updating;
     updating = (async () => {
       try {
+        const categories = only ?? (config.cookies.enabled ? ALL_CATEGORIES : CATEGORY_ORDER);
         const texts = {};
-        for (const category of CATEGORY_ORDER) {
+        for (const category of categories) {
           const urls = listUrls[category] ?? [];
           texts[category] = await Promise.all(urls.map((url) => fetchText(url)));
         }
         const resources = listUrls.resources ? await fetchText(listUrls.resources) : null;
         const compiled = await compile(texts, resources);
         fs.mkdirSync(cacheDir, { recursive: true });
-        for (const category of CATEGORY_ORDER) {
+        for (const category of categories) {
           if (!compiled[category]) continue;
           const bytes = new Uint8Array(compiled[category]);
           fs.writeFileSync(path.join(cacheDir, `${category}.bin`), bytes);
           engines[category] = vendor.FiltersEngine.deserialize(bytes);
         }
-        updatedAt = Date.now();
-        fs.writeFileSync(
-          metaFile,
-          JSON.stringify({ engineVersion: vendor.ENGINE_VERSION, listsKey, updatedAt }),
-        );
+        if (!only) {
+          updatedAt = Date.now();
+          fs.writeFileSync(
+            metaFile,
+            JSON.stringify({ engineVersion: vendor.ENGINE_VERSION, listsKey, updatedAt }),
+          );
+        }
         emitStats(statsInfo());
         onEnginesChanged();
         return true;
@@ -307,6 +356,10 @@ function createAdblock({
         updating = null;
       }
     })();
+    // A opção pode ter sido ligada durante uma atualização que não incluía os cookies.
+    void updating.then((ok) => {
+      if (ok && started && cookiesMissing()) void update({ only: ["cookies"] });
+    });
     return updating;
   }
 
@@ -314,8 +367,10 @@ function createAdblock({
   const stale = () => !updatedAt || Date.now() - updatedAt > MAX_AGE_MS;
 
   function start() {
+    started = true;
     const cached = loadCache();
     if (!cached || stale()) void update();
+    else if (cookiesMissing()) void update({ only: ["cookies"] });
     // Navegador fica aberto por dias: confere a idade das listas de hora em hora.
     ageTimer = setInterval(
       () => {
@@ -384,7 +439,11 @@ function createAdblock({
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
       if (!url.startsWith("ws://") && !url.startsWith("wss://")) return null;
     }
-    if (!vendor || isAllowedSite(config, pageUrl ?? sourceUrl ?? "")) return null;
+    if (!vendor) return null;
+    const page = pageUrl ?? sourceUrl ?? "";
+    const categories = isAllowedSite(config, page) ? [] : [...CATEGORY_ORDER];
+    if (engines.cookies && cookieNoticesApply(config, page)) categories.push("cookies");
+    if (!categories.length) return null;
     if (isAuthFlow(sourceUrl ?? "", url)) return null;
     if (isUnbreakRequest(url)) return null;
     const request = vendor.Request.fromRawDetails({
@@ -392,7 +451,7 @@ function createAdblock({
       type: requestTypeOf(resourceType),
       sourceUrl: sourceUrl || pageUrl || "",
     });
-    for (const category of CATEGORY_ORDER) {
+    for (const category of categories) {
       const engine = engines[category];
       if (!engine) continue;
       const result = engine.match(request);
@@ -408,16 +467,26 @@ function createAdblock({
   /** Scriptlets (+js) da página, para rodar no mundo da página antes dos scripts dela. */
   // Funções de scriptlet que o uBO roda no mundo isolado (replace-node-text, remove-node-
   // text…). No mundo da página elas batem nos Trusted Types do YouTube e falham caladas.
-  let isolatedCache = { engine: null, names: new Set() };
+  const isolatedCache = new WeakMap();
   function isolatedNames(engine) {
-    if (isolatedCache.engine === engine) return isolatedCache.names;
+    const cached = isolatedCache.get(engine);
+    if (cached) return cached;
     const names = new Set();
     for (const scriptlet of engine.resources?.scriptlets ?? []) {
       const match = /^function\s+([\w$]+)/.exec(scriptlet.body ?? "");
       if (match && scriptlet.executionWorld === "ISOLATED") names.add(match[1]);
     }
-    isolatedCache = { engine, names };
+    isolatedCache.set(engine, names);
     return names;
+  }
+
+  /** Motores cosméticos (CSS e scriptlets) que valem nesta página. */
+  function cosmeticEngines(pageUrl) {
+    if (!vendor || !/^https?:\/\//.test(pageUrl)) return [];
+    const list = [];
+    if (engines.ads && !isAllowedSite(config, pageUrl)) list.push(engines.ads);
+    if (engines.cookies && cookieNoticesApply(config, pageUrl)) list.push(engines.cookies);
+    return list;
   }
 
   /**
@@ -425,35 +494,32 @@ function createAdblock({
    * página) e `isolated` (mundo isolado, que enxerga o DOM mas não os scripts da página).
    */
   function scriptletsFor(pageUrl) {
-    const none = { main: [], isolated: [] };
-    const engine = engines.ads;
-    if (!engine || !vendor || !/^https?:\/\//.test(pageUrl) || isAllowedSite(config, pageUrl)) {
-      return none;
-    }
-    try {
-      const hostname = new URL(pageUrl).hostname;
-      const { scripts } = engine.getCosmeticsFilters({
-        url: pageUrl,
-        hostname,
-        domain: domainOf(hostname),
-        getBaseRules: false,
-        getInjectionRules: true,
-        getExtendedRules: false,
-        getRulesFromHostname: true,
-        getRulesFromDOM: false,
-      });
-      if (!Array.isArray(scripts) || !scripts.length) return none;
-      const isolated = isolatedNames(engine);
-      const result = { main: [], isolated: [] };
-      for (const script of scripts) {
-        // O scriptlet principal é o `;(function nome(...` no fim do texto gerado.
-        const name = /;\(function ([\w$]+)\(/.exec(script)?.[1];
-        (name && isolated.has(name) ? result.isolated : result.main).push(script);
+    const result = { main: [], isolated: [] };
+    for (const engine of cosmeticEngines(pageUrl)) {
+      try {
+        const hostname = new URL(pageUrl).hostname;
+        const { scripts } = engine.getCosmeticsFilters({
+          url: pageUrl,
+          hostname,
+          domain: domainOf(hostname),
+          getBaseRules: false,
+          getInjectionRules: true,
+          getExtendedRules: false,
+          getRulesFromHostname: true,
+          getRulesFromDOM: false,
+        });
+        if (!Array.isArray(scripts)) continue;
+        const isolated = isolatedNames(engine);
+        for (const script of scripts) {
+          // O scriptlet principal é o `;(function nome(...` no fim do texto gerado.
+          const name = /;\(function ([\w$]+)\(/.exec(script)?.[1];
+          (name && isolated.has(name) ? result.isolated : result.main).push(script);
+        }
+      } catch {
+        // Motor com problema nesta página: segue com os outros.
       }
-      return result;
-    } catch {
-      return none;
     }
+    return result;
   }
 
   /**
@@ -462,48 +528,66 @@ function createAdblock({
    * `base: false` pede só as regras do DOM (segunda passada, depois do load).
    */
   function cosmeticCss(pageUrl, dom = null, { base = true } = {}) {
-    const engine = engines.ads;
-    if (!engine || !vendor || isAllowedSite(config, pageUrl)) return "";
-    try {
-      const hostname = new URL(pageUrl).hostname;
-      const list = (value) =>
-        Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-      const { styles } = engine.getCosmeticsFilters({
-        url: pageUrl,
-        hostname,
-        domain: domainOf(hostname),
-        classes: list(dom?.classes),
-        ids: list(dom?.ids),
-        hrefs: list(dom?.hrefs),
-        getBaseRules: base,
-        getInjectionRules: false,
-        getExtendedRules: false,
-        getRulesFromHostname: base,
-        getRulesFromDOM: dom !== null,
-      });
-      return styles || "";
-    } catch {
-      return "";
+    const list = (value) =>
+      Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+    const parts = [];
+    for (const engine of cosmeticEngines(pageUrl)) {
+      try {
+        const hostname = new URL(pageUrl).hostname;
+        const { styles } = engine.getCosmeticsFilters({
+          url: pageUrl,
+          hostname,
+          domain: domainOf(hostname),
+          classes: list(dom?.classes),
+          ids: list(dom?.ids),
+          hrefs: list(dom?.hrefs),
+          getBaseRules: base,
+          getInjectionRules: false,
+          getExtendedRules: false,
+          getRulesFromHostname: base,
+          getRulesFromDOM: dom !== null,
+        });
+        if (styles) parts.push(styles);
+      } catch {
+        // Motor com problema nesta página: segue com os outros.
+      }
     }
+    return parts.join("\n");
   }
 
   return {
     start,
     update,
     decide,
-    /** O adblock mexe nesta página? (escudo ligado, site não pausado, não é login) */
-    appliesTo: (pageUrl) => Boolean(vendor) && !isAllowedSite(config, pageUrl),
+    /**
+     * O adblock mexe nesta página? (escudo ligado e site não pausado, ou avisos de cookies
+     * ligados e site sem exceção; nunca no login)
+     */
+    appliesTo: (pageUrl) =>
+      Boolean(vendor) &&
+      (!isAllowedSite(config, pageUrl) ||
+        (Boolean(engines.cookies) && cookieNoticesApply(config, pageUrl))),
     shouldBlock: (details) => decide(details) !== null,
     scriptletsFor,
     cosmeticCss,
     statsInfo,
     pageInfo,
     available: () => vendor !== null,
-    setConfig({ enabled, pausedHosts }) {
+    setConfig({ enabled, pausedHosts, cookies }) {
       if (typeof enabled === "boolean") config.enabled = enabled;
       if (Array.isArray(pausedHosts)) {
         config.pausedHosts = new Set(pausedHosts.filter((host) => typeof host === "string"));
       }
+      if (cookies && typeof cookies === "object") {
+        if (typeof cookies.enabled === "boolean") config.cookies.enabled = cookies.enabled;
+        if (Array.isArray(cookies.allowedHosts)) {
+          config.cookies.allowedHosts = new Set(
+            cookies.allowedHosts.filter((host) => typeof host === "string"),
+          );
+        }
+      }
+      // Ligou agora e o motor não existe: baixa e compila só as listas de cookies.
+      if (started && !updating && cookiesMissing()) void update({ only: ["cookies"] });
     },
     /** Navegação nova na aba: a contagem por página recomeça. */
     resetPage(tabId) {
@@ -559,6 +643,8 @@ module.exports = {
   requestTypeOf,
   siteHostOf,
   isAllowedSite,
+  cookieNoticesApply,
+  cookieConfigOf,
   isAuthFlow,
   isAuthUrl,
   isUnbreakRequest,

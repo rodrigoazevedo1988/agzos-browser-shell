@@ -18,7 +18,10 @@ export type FeatureFlagName =
   | "named_sessions"
   | "focus_tools"
   // 5.3: pilhas de guias.
-  | "tab_stacks";
+  | "tab_stacks"
+  // 5.4.0: avisos de cookies e estatísticas do histórico.
+  | "cookie_notices"
+  | "history_stats";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

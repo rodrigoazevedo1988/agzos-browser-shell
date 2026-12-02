@@ -281,6 +281,14 @@ test("1.6: histórico registra as visitas, pesquisa e apaga (aba anônima fica d
   await expect(history.locator(".library-row")).toHaveCount(2);
   await expect(history.getByText(/^Hoje/)).toBeVisible();
   await expect(history.getByText("segredo-anonimo")).toHaveCount(0);
+  // 5.4.0: estatísticas (visitas por dia/hora e sites do topo), só com as visitas normais.
+  const stats = history.getByRole("region", { name: "Estatísticas do histórico" });
+  await expect(
+    stats.getByRole("img", { name: "Visitas por dia nos últimos 30 dias" }),
+  ).toBeVisible();
+  await expect(stats.getByRole("img", { name: "Visitas por hora do dia" })).toBeVisible();
+  await expect(stats.locator(".history-stats-summary dd").first()).toHaveText("2");
+  await expect(stats.locator(".history-stats-domain")).toHaveText(["github.com", "linear.app"]);
   await history.getByLabel("Pesquisar no histórico").fill("linear");
   await expect(history.locator(".library-row")).toHaveCount(1);
   await history.getByLabel(/^Remover .* do histórico$/).click();
@@ -289,6 +297,7 @@ test("1.6: histórico registra as visitas, pesquisa e apaga (aba anônima fica d
   await history.getByLabel("Período para limpar").selectOption("all");
   await history.getByRole("button", { name: "Limpar histórico" }).click();
   await expect(history.getByText("Seu histórico está vazio.")).toBeVisible();
+  await expect(stats.getByText("Nenhuma visita nos últimos 30 dias.")).toBeVisible();
 });
 
 test("1.6: omnibox sugere histórico, favoritos e abas; autocompleta o domínio", async ({

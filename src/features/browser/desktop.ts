@@ -597,7 +597,13 @@ export type DesktopBridge = DesktopExtras & {
   ): Promise<void>;
   findStop(id: number): Promise<void>;
   toggleFullscreen(): Promise<void>;
-  adblockConfig(config: { shield: boolean; pausedHosts: string[] }): Promise<void>;
+  /** 5.4.0: `cookieNotices`/`cookieNoticeHosts` só quando mudam (o main guarda o resto). */
+  adblockConfig(config: {
+    shield: boolean;
+    pausedHosts: string[];
+    cookieNotices?: boolean;
+    cookieNoticeHosts?: string[];
+  }): Promise<void>;
   adblockStats(): Promise<AdblockStats>;
   adblockUpdate(): Promise<{ ok: boolean }>;
   downloadsList(): Promise<DownloadRecord[]>;

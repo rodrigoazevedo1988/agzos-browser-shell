@@ -4,7 +4,7 @@ The desktop shell wraps the current mocked interface without adding accounts or 
 
 Since 1.5 the main process also runs:
 
-- `adblock.cjs` + `adblock-worker.cjs`: real ad/tracker blocking with `@ghostery/adblocker` (EasyList, EasyPrivacy, EasyList Brasil), compiled in a worker thread and cached in `userData/adblock/`. The engine is bundled into `adblocker.vendor.cjs` by `bun run desktop:build` (no `node_modules` in the app). Blocking uses only `onBeforeRequest`; the Chrome-identity handlers keep `onBeforeSendHeaders`/`onHeadersReceived` (one listener per event per session).
+- `adblock.cjs` + `adblock-worker.cjs`: real ad/tracker blocking with `@ghostery/adblocker` (EasyList, EasyPrivacy, EasyList Brasil), compiled in a worker thread and cached in `userData/adblock/`. The engine is bundled into `adblocker.vendor.cjs` by `bun run desktop:build` (no `node_modules` in the app). Blocking uses only `onBeforeRequest`; the Chrome-identity handlers keep `onBeforeSendHeaders`/`onHeadersReceived` (one listener per event per session). 5.4.0: a third engine, `cookies` (EasyList Cookie + uBO cookie notices), compiled only when the user turns on "Ocultar avisos de cookies" (flag `cookie_notices`, pref `cookieNotices`, per-site exceptions in `cookieNoticeHosts`); it works with the shield off and never touches login pages or `isUnbreakRequest`.
 - `downloads.cjs`: `will-download` for every session, unique names in the Downloads folder, progress events, history in SQLite (private-tab downloads stay in memory).
 - `zoom.cjs`: Chrome zoom steps; per-host zoom persisted in `site_settings`.
 

@@ -245,10 +245,12 @@ export function useDesktopSync({
     if (desktop && switcherOpen) void desktop.captureTab(activeRef.current);
   }, [desktop, switcherOpen]);
 
-  const { shield, pausedHosts } = state.prefs;
+  const { shield, pausedHosts, cookieNotices, cookieNoticeHosts } = state.prefs;
   useEffect(() => {
-    if (desktop && state.hydrated) void desktop.adblockConfig({ shield, pausedHosts });
-  }, [desktop, state.hydrated, shield, pausedHosts]);
+    if (desktop && state.hydrated) {
+      void desktop.adblockConfig({ shield, pausedHosts, cookieNotices, cookieNoticeHosts });
+    }
+  }, [desktop, state.hydrated, shield, pausedHosts, cookieNotices, cookieNoticeHosts]);
 
   // Barra de busca fechada (Esc, ✕ ou troca de aba) → limpa os destaques daquela aba.
   const findTab = state.find?.id ?? null;

@@ -201,6 +201,8 @@ describe("migração da 1.3", () => {
         stackMode: "two-level",
         railCollapsed: true,
         pausedHosts: ["x.com"],
+        cookieNotices: false,
+        cookieNoticeHosts: [],
         castOrigins: ["https://flix.rsolutionsbr.com"],
         passkeys: "click",
         bookmarksBar: true,
