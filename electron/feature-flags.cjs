@@ -31,6 +31,9 @@ const FLAG_DEFAULTS = Object.freeze({
   focus_tools: true,
   // 5.3: pilhas de guias (empilhar, duas barras ou acordeão).
   tab_stacks: true,
+  // 5.4: leitor de feeds RSS/Atom/YouTube (agzos://feeds) e calendário local (agzos://agenda).
+  feeds: true,
+  calendar: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

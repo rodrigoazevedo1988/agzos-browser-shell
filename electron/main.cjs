@@ -113,6 +113,7 @@ const { generateKey, keygenBinary, listKeys } = require("./ssh-keys.cjs");
 const { applyGpuFlags, watchGpuCrashes, setGpuEnabled, gpuStatus } = require("./gpu-flags.cjs");
 const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-tabs.cjs");
 const focusTools = require("./focus.cjs");
+const feedsLib = require("./feeds.cjs");
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
@@ -2853,7 +2854,10 @@ function wireView(view) {
     void contents.loadURL(target).catch(() => {});
   });
   contents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) forgetPwa(contents);
+    if (details.isMainFrame && !details.isSameDocument) {
+      forgetPwa(contents);
+      forgetFeeds(contents);
+    }
   });
   wireAdblockPage(contents);
   // Tela dividida (2.0): clicar na página do outro pane faz dela a guia ativa.
@@ -5286,6 +5290,115 @@ function autofillChanged(result) {
   return result;
 }
 
+// --- 5.4: leitor de feeds e calendário ------------------------------------------------
+
+/** webContents.id da guia → feeds que a página anuncia (<link rel=alternate>). */
+const feedLinks = new Map();
+const feedWired = new WeakSet();
+let feedService = null;
+
+function feedFetch(url, init) {
+  return net.fetch(url, init).catch((error) => {
+    console.log(`Agzos: feeds: net.fetch falhou (${error?.message}); usando o fetch do Node.`);
+    return fetch(url, init);
+  });
+}
+
+function emitFeeds(contents) {
+  const where = tabOfContents.get(contents.id);
+  if (!where) return;
+  send(where.ctx, "agzos:feed-state", { tabId: where.id, feeds: feedLinks.get(contents.id) ?? [] });
+}
+
+function forgetFeeds(contents) {
+  if (!feedLinks.delete(contents.id)) return;
+  emitFeeds(contents);
+}
+
+function registerFeedsIpc() {
+  feedService = feedsLib.createFeedService({
+    fetchImpl: feedFetch,
+    getMeta: (key) => database?.getMeta(key) ?? null,
+    setMeta: (key, value) => database?.setMeta(key, value),
+    loadSection: () => {
+      try {
+        return database?.loadState().feeds ?? null;
+      } catch {
+        return null;
+      }
+    },
+    emit: (payload) => broadcast("agzos:feeds-updated", payload),
+    enabled: () => featureFlags().feeds,
+    log: (message) => console.log(`Agzos: ${message}`),
+  });
+  if (!pwaHost) feedService.start();
+
+  // A page-preload (mundo isolado, só lê o <head>) manda os <link rel=alternate> da página.
+  ipcMain.on("agzos:feed-detect", (event, payload = {}) => {
+    const contents = event.sender;
+    if (!tabOfContents.has(contents.id) || isPrivateContents(contents)) return;
+    if (!featureFlags().feeds) return;
+    if (!feedWired.has(contents)) {
+      feedWired.add(contents);
+      const id = contents.id;
+      contents.once("destroyed", () => feedLinks.delete(id));
+    }
+    const feeds = feedsLib.cleanDetected(payload.feeds, contents.getURL());
+    const before = JSON.stringify(feedLinks.get(contents.id) ?? []);
+    if (feeds.length) feedLinks.set(contents.id, feeds);
+    else feedLinks.delete(contents.id);
+    if (JSON.stringify(feeds) !== before) emitFeeds(contents);
+  });
+  ipcMain.handle("feeds:page", (event, { tabId } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    return contents ? (feedLinks.get(contents.id) ?? []) : [];
+  });
+  ipcMain.handle("feeds:resolve", (event, { url } = {}) => {
+    if (!ctxOfEvent(event)) return { ok: false, error: "window" };
+    return feedService.resolve(url);
+  });
+  ipcMain.handle("feeds:refresh", (event, { urls, force } = {}) => {
+    if (!ctxOfEvent(event)) return { ok: false, updated: 0 };
+    const list = Array.isArray(urls) ? urls.filter((url) => typeof url === "string") : null;
+    return feedService.refresh({ urls: list, force: force === true });
+  });
+  ipcMain.handle("feeds:items", (event) => {
+    if (!ctxOfEvent(event) || !featureFlags().feeds) return { feeds: {}, items: [] };
+    return feedService.items();
+  });
+  ipcMain.handle("feeds:content", (event, { feedUrl, id } = {}) => {
+    if (!ctxOfEvent(event) || typeof feedUrl !== "string" || typeof id !== "string") return null;
+    return feedService.content(feedUrl, id);
+  });
+
+  // Calendário: assinatura ICS por URL (só leitura, a casca interpreta) e lembretes, um aviso
+  // por ocorrência venha de quantas janelas vier.
+  ipcMain.handle("calendar:fetch", async (event, { url } = {}) => {
+    if (!ctxOfEvent(event) || !featureFlags().calendar) return { ok: false, error: "disabled" };
+    const target = feedsLib.normalizeInput(
+      typeof url === "string" ? url.replace(/^webcals?:\/\//i, "https://") : "",
+    );
+    if (!target) return { ok: false, error: "url" };
+    const result = await feedsLib.fetchLimited(feedFetch, target, {
+      maxBytes: 3 * 1024 * 1024,
+      accept: "text/calendar, text/plain;q=0.5, */*;q=0.1",
+    });
+    if (!result.ok) return { ok: false, error: result.error };
+    if (!/BEGIN:VCALENDAR/i.test(result.text ?? "")) return { ok: false, error: "parse" };
+    return { ok: true, url: result.url, text: result.text };
+  });
+  const notifyCalendar = focusTools.createFocusNotifier({
+    show: ({ title, body }) => {
+      if (!Notification.isSupported()) return;
+      new Notification({ title, body }).show();
+    },
+  });
+  ipcMain.handle("calendar:notify", (event, payload) => {
+    if (!ctxOfEvent(event) || !featureFlags().calendar) return { first: false };
+    return notifyCalendar(payload);
+  });
+}
+
 function registerIpc() {
   // 5.1: media:* e o protocolo agzos-media:// da sessão padrão (a casca).
   media.installMedia({
@@ -6389,6 +6502,8 @@ function registerIpc() {
     );
     return { paused: await focusTools.pauseMediaIn(pages) };
   });
+
+  registerFeedsIpc();
 
   // "Mover para nova janela": o WebContentsView muda de janela sem recarregar a página.
   ipcMain.handle("tab:move-to-window", (event, { id, tab } = {}) => {

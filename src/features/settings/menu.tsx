@@ -26,6 +26,8 @@ import {
   SquareTerminal,
   Layers,
   Timer,
+  Rss,
+  CalendarDays,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -50,6 +52,8 @@ export type AppMenuAction =
   | "terminal.toggle"
   | "sessions.open"
   | "focus.toggle"
+  | "feeds.open"
+  | "calendar.open"
   | "settings.open"
   | "account.open"
   // 5.3.0: Senhas e preenchimento automático (seções do Agzos Key e as configurações).
@@ -109,6 +113,8 @@ export function AppMenu({
   historyPeriods = [],
   sessions = false,
   focus = false,
+  feeds = false,
+  calendar = false,
   onAction,
   onReopenClosed,
   onOpenUrl,
@@ -134,6 +140,9 @@ export function AppMenu({
   /** 5.3: Sessões salvas e Foco (flags named_sessions e focus_tools). */
   sessions?: boolean;
   focus?: boolean;
+  /** 5.4: Feeds e Agenda (flags feeds e calendar). */
+  feeds?: boolean;
+  calendar?: boolean;
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
@@ -269,6 +278,8 @@ export function AppMenu({
         icon: Timer,
         hidden: !focus,
       },
+      { action: "feeds.open", label: "Feeds", icon: Rss, hidden: !feeds },
+      { action: "calendar.open", label: "Agenda", icon: CalendarDays, hidden: !calendar },
     ],
   ];
   const footer: Item[] = [

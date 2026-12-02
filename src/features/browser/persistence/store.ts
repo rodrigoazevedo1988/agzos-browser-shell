@@ -45,7 +45,7 @@ export function syncPayloadOf(sections: Record<string, unknown>): SyncPayload {
 
 export const STATE_KEY = "agzos-state";
 /** Seções com leitura e gravação próprias: a gravação da casca não as apaga (web). */
-const OWN_SECTIONS = ["media", "savedSessions", "focus"] as const;
+const OWN_SECTIONS = ["media", "savedSessions", "focus", "feeds", "calendar"] as const;
 
 export function createLocalStore(storage: StorageLike): BrowserStore {
   return {

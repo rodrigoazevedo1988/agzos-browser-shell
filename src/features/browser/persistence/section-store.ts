@@ -5,7 +5,7 @@
 import { desktopBridge } from "../desktop";
 import { STATE_KEY } from "./store";
 
-export type OwnSection = "savedSessions" | "focus";
+export type OwnSection = "savedSessions" | "focus" | "feeds" | "calendar";
 
 export async function loadSection(key: OwnSection): Promise<unknown> {
   try {

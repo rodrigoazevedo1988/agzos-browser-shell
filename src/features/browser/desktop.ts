@@ -5,6 +5,7 @@ import type { DesktopCast } from "@/features/cast/bridge";
 import type { DesktopFlix } from "@/features/flix/bridge";
 import type { DesktopYtdlp } from "@/features/ytdlp/bridge";
 import type { DesktopEditor } from "@/features/editor/bridge";
+import type { DesktopFeeds } from "@/features/feeds/bridge";
 import type { DesktopFormFill, FormFillTabEvent } from "@/features/key/form-fill";
 import type { GestureConfig, GestureId } from "@/features/gestures/gestures";
 import type { OverlayPayload } from "./overlay/bridge";
@@ -545,7 +546,8 @@ type DesktopExtras = DesktopV47 &
   DesktopYtdlp &
   DesktopFlix &
   DesktopCast &
-  DesktopEditor;
+  DesktopEditor &
+  DesktopFeeds;
 
 export type DesktopBridge = DesktopExtras & {
   attachTab(

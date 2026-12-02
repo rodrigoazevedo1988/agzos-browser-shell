@@ -82,6 +82,10 @@ export type CommandId =
   | "focus.toggle"
   | "focus.timer"
   | "focus.pause"
+  | "feeds.open"
+  | "feeds.panel"
+  | "calendar.open"
+  | "calendar.panel"
   | "ports.open"
   | "scratchpad.open"
   | "scratchpad.capture"
@@ -260,6 +264,13 @@ export type CommandContext = {
     notice: (text: string) => void;
     /** 5.3: flag tab_stacks (no web vale sempre). */
     stacksEnabled: () => boolean;
+    /** 5.4: flags feeds e calendar; páginas agzos://feeds e agzos://agenda e os painéis. */
+    feedsEnabled?: () => boolean;
+    calendarEnabled?: () => boolean;
+    openFeeds?: () => void;
+    toggleFeedsPanel?: () => void;
+    openAgenda?: () => void;
+    toggleAgendaPanel?: () => void;
   };
 };
 
@@ -1226,6 +1237,34 @@ export const commands: Command[] = [
     visible: ({ ui }) => ui.focusEnabled(),
     enabled: ({ ui }) => ui.focusEnabled(),
     run: ({ ui }) => ui.togglePauseMode(),
+  },
+  {
+    id: "feeds.open",
+    label: "Feeds (RSS, Atom, YouTube e podcasts)",
+    visible: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    run: ({ ui }) => ui.openFeeds?.(),
+  },
+  {
+    id: "feeds.panel",
+    label: "Painel de feeds",
+    visible: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.feedsEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleFeedsPanel?.(),
+  },
+  {
+    id: "calendar.open",
+    label: "Agenda (calendário)",
+    visible: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    run: ({ ui }) => ui.openAgenda?.(),
+  },
+  {
+    id: "calendar.panel",
+    label: "Painel da agenda (próximos eventos)",
+    visible: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.calendarEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleAgendaPanel?.(),
   },
   {
     id: "control.open",
