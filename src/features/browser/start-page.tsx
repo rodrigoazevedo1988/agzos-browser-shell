@@ -70,11 +70,7 @@ export function StartPage({
 
   return (
     <div
-      className={cn(
-        "start-page",
-        background && "has-bg",
-        showDashboard && "dashboard-mode",
-      )}
+      className={cn("start-page", background && "has-bg", showDashboard && "dashboard-mode")}
       style={
         background
           ? {
