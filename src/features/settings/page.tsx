@@ -36,7 +36,7 @@ import { Toggle } from "@/features/ui/toggle";
 import { DEFAULT_GESTURES, GESTURES, type GesturePrefs } from "@/features/gestures/gestures";
 import { ChainsSettings, type ChainRuntime } from "@/features/chains/editor";
 import type { CommandChain } from "@/features/chains/model";
-import { FEATURE_SHORTCUTS } from "@/features/browser/feature-prefs";
+import { FEATURE_SHORTCUTS, isSpatialShortcut } from "@/features/browser/feature-prefs";
 import {
   CATEGORIES,
   DEFAULT_CATEGORY,
@@ -63,6 +63,7 @@ import { TranslateSettings } from "./translate-rows";
 import { DevtoolsSettings } from "./v48-rows";
 import { DefaultBrowserSetting } from "./default-browser-row";
 import { TabStacksSettings } from "./v53-rows";
+import { SpatialNavSettings } from "./v54-rows";
 import { FlixSettings } from "./flix-rows";
 import { desktopBridge } from "@/features/browser/desktop";
 import { AiKeySettings, GestureRow, GpuSettings, TerminalShellSelect } from "./v4-rows";
@@ -161,6 +162,9 @@ export type Row = {
 };
 
 /** Atalhos do registro de comandos (a lista nunca fica desatualizada). */
+/** Atalhos das ferramentas; os da navegação espacial têm a linha própria. */
+const TOOL_SHORTCUTS = FEATURE_SHORTCUTS.filter((item) => !isSpatialShortcut(item.id));
+
 function shortcutRows(isMac: boolean): Row[] {
   return commands
     .filter(
@@ -1114,7 +1118,7 @@ export function buildSettingsRows(
       category: "atalhos",
       group: "atalhos-teclado",
       label: "Atalhos das ferramentas",
-      keywords: `atalho teclado ferramentas ${FEATURE_SHORTCUTS.map((item) => item.label).join(" ")}`,
+      keywords: `atalho teclado ferramentas ${TOOL_SHORTCUTS.map((item) => item.label).join(" ")}`,
       node: (
         <div className="settings-block">
           <span className="settings-block row">
@@ -1126,10 +1130,27 @@ export function buildSettingsRows(
               Abrir Ferramentas
             </Button>
           </span>
-          {FEATURE_SHORTCUTS.map((item) => (
+          {TOOL_SHORTCUTS.map((item) => (
             <ShortcutField key={item.id} id={item.id} {...featureProps} />
           ))}
         </div>
+      ),
+    },
+    {
+      // 5.4.0: navegação espacial (flag spatial_nav).
+      id: "navegacao-espacial",
+      category: "atalhos",
+      group: "atalhos-teclado",
+      label: "Navegação espacial",
+      keywords:
+        "navegação espacial shift setas teclado foco links vivaldi acessibilidade spatial navigation",
+      node: (
+        <SpatialNavSettings
+          desktop={featureProps.desktop}
+          features={prefs.features}
+          setFeatures={featureProps.setFeatures}
+          isMac={props.isMac}
+        />
       ),
     },
   );

@@ -376,6 +376,7 @@ describe("gestos 5.3.0: rocker, roda e Alt", () => {
       rockerRight: false,
       wheel: false,
       altDraw: false,
+      swipeInverted: false,
     });
     const on = parseGestures({
       "rocker-left": { on: true },

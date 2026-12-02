@@ -221,6 +221,8 @@ export type GestureConfig = {
   wheel: boolean;
   /** 5.3.0: Alt + arrastar (botão esquerdo) desenha os traços. */
   altDraw: boolean;
+  /** 5.4.0: deslizar invertido (direita avança): os PWAs, sem casca, seguem a escolha. */
+  swipeInverted: boolean;
 };
 
 export function gestureConfigOf(prefs: GesturePrefs): GestureConfig {
@@ -234,6 +236,9 @@ export function gestureConfigOf(prefs: GesturePrefs): GestureConfig {
     rockerRight: Boolean(gestureAction(prefs, "rocker-right")),
     wheel: Boolean(gestureAction(prefs, "wheel-up") || gestureAction(prefs, "wheel-down")),
     altDraw: draw && prefs["alt-draw"].on,
+    swipeInverted:
+      gestureAction(prefs, "swipe-right") === "forward" ||
+      gestureAction(prefs, "swipe-left") === "back",
   };
 }
 

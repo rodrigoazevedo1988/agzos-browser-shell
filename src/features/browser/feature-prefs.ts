@@ -14,7 +14,18 @@ export type UiTheme = "light" | "dark" | "browser";
 export type AutoCopy = "hex" | "rgb" | "hsl" | "off";
 
 export type FeatureShortcutId =
-  "colors.eyedropper" | "colors.panel" | "pdf.open" | "page-theme.toggle" | "page.translate";
+  | "colors.eyedropper"
+  | "colors.panel"
+  | "pdf.open"
+  | "page-theme.toggle"
+  | "page.translate"
+  // 5.4.0: navegação espacial (flag spatial_nav). Não são comandos da casca: o main manda
+  // os combos ao page-preload, que só os usa fora de campos de texto.
+  | SpatialShortcutId;
+
+export type SpatialDirection = "left" | "right" | "up" | "down";
+export type SpatialShortcutId = `spatial.${SpatialDirection}`;
+export const SPATIAL_DIRECTIONS: SpatialDirection[] = ["left", "right", "up", "down"];
 
 export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback: string }[] = [
   { id: "colors.eyedropper", label: "ColorTools: conta-gotas", fallback: "alt+shift+c" },
@@ -23,7 +34,23 @@ export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback
   { id: "pdf.open", label: "PDF Tools: abrir", fallback: "mod+alt+p" },
   { id: "page-theme.toggle", label: "Tema da página: Dark/Lightning", fallback: "alt+shift+d" },
   { id: "page.translate", label: "Traduzir página / mostrar original", fallback: "alt+shift+t" },
+  { id: "spatial.left", label: "Navegação espacial: esquerda", fallback: "shift+arrowleft" },
+  { id: "spatial.right", label: "Navegação espacial: direita", fallback: "shift+arrowright" },
+  { id: "spatial.up", label: "Navegação espacial: acima", fallback: "shift+arrowup" },
+  { id: "spatial.down", label: "Navegação espacial: abaixo", fallback: "shift+arrowdown" },
 ];
+
+export const isSpatialShortcut = (id: FeatureShortcutId): id is SpatialShortcutId =>
+  id.startsWith("spatial.");
+
+/** Combos das quatro direções para o main (spatial:config). */
+export function spatialCombos(
+  shortcuts: Record<FeatureShortcutId, string>,
+): Record<SpatialDirection, string> {
+  return Object.fromEntries(
+    SPATIAL_DIRECTIONS.map((dir) => [dir, shortcuts[`spatial.${dir}`] ?? ""]),
+  ) as Record<SpatialDirection, string>;
+}
 
 export type FeaturePrefs = {
   downloadsTheme: UiTheme;
@@ -68,7 +95,9 @@ export const defaultFeaturePrefs: FeaturePrefs = {
 };
 
 const MODIFIERS = ["mod", "alt", "shift"] as const;
-const COMBO = /^(?:(?:mod|alt|shift)\+){1,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|[[\];',./`=-])$/;
+const COMBO =
+  /^(?:(?:mod|alt|shift)\+){1,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|arrow(?:left|right|up|down)|[[\];',./`=-])$/;
+const ARROW = /^arrow(?:left|right|up|down)$/;
 
 /** Combo válido: ao menos um modificador e uma tecla, na ordem mod+alt+shift+tecla. */
 export function cleanCombo(value: unknown): string | null {
@@ -81,8 +110,8 @@ export function cleanCombo(value: unknown): string | null {
   // Só modificadores conhecidos, cada um uma vez.
   if (!mods.length || parts.length !== mods.length) return null;
   const combo = [...mods, key].join("+");
-  // Só Shift + letra digitaria uma maiúscula.
-  if (mods.length === 1 && mods[0] === "shift") return null;
+  // Só Shift + letra digitaria uma maiúscula (Shift + seta não digita nada).
+  if (mods.length === 1 && mods[0] === "shift" && !ARROW.test(key)) return null;
   return COMBO.test(combo) ? combo : null;
 }
 
@@ -106,11 +135,19 @@ export function comboOfEvent(event: {
   return cleanCombo(parts.join("+"));
 }
 
+const ARROW_LABELS: Record<string, string> = {
+  arrowleft: "←",
+  arrowright: "→",
+  arrowup: "↑",
+  arrowdown: "↓",
+};
+
 /** "mod+alt+p" → "Ctrl+Alt+P" (ou "⌘⌥P" no Mac). */
 export function comboLabel(combo: string, mac: boolean): string {
   if (!combo) return "Desligado";
   const parts = combo.split("+");
-  const key = parts.pop()!.toUpperCase();
+  const last = parts.pop()!;
+  const key = ARROW_LABELS[last] ?? last.toUpperCase();
   const names = mac
     ? { mod: "⌘", alt: "⌥", shift: "⇧" }
     : { mod: "Ctrl+", alt: "Alt+", shift: "Shift+" };
@@ -138,8 +175,9 @@ export function featureOfCombo(
   shortcuts: FeaturePrefs["shortcuts"],
   combo: string,
 ): FeatureShortcutId | null {
+  // A navegação espacial não é comando da casca: quem trata é o page-preload.
   const found = FEATURE_SHORTCUTS.find(
-    (item) => shortcuts[item.id] && shortcuts[item.id] === combo,
+    (item) => !isSpatialShortcut(item.id) && shortcuts[item.id] && shortcuts[item.id] === combo,
   );
   return found?.id ?? null;
 }

@@ -646,7 +646,8 @@ describe("4.7: atalhos configuráveis e Configurações > Recursos", () => {
     );
     for (const item of FEATURE_SHORTCUTS)
       if (item.fallback) expect(fixed.has(item.fallback), item.id).toBe(false);
-    for (const item of FEATURE_SHORTCUTS)
+    // 5.4.0: a navegação espacial não é comando da casca (o page-preload trata a tecla).
+    for (const item of FEATURE_SHORTCUTS.filter((entry) => !entry.id.startsWith("spatial.")))
       expect(
         commands.some((command) => command.id === item.id),
         item.id,
