@@ -435,3 +435,14 @@
     grid-column: auto;
   }
 }
+
+/* 5.4: link dentro do texto vazio dos widgets Feeds e Agenda. */
+.dash-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

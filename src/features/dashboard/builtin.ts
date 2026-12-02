@@ -1,7 +1,15 @@
-// 5.4 Painel: widgets que vêm com o navegador. Os reservados `feeds` e `calendar` são
-// registrados pela sessão líder depois do merge do bloco F (ver o topo de widgets.ts).
+// 5.4 Painel: widgets que vêm com o navegador. `feeds` e `calendar` leem o contrato F ↔ D
+// (latestFeedItems/upcomingEvents) e são lazy como os outros.
 
-import { CalendarClock, CheckSquare, Globe, NotebookPen, Timer } from "lucide-react";
+import {
+  CalendarClock,
+  CalendarDays,
+  CheckSquare,
+  Globe,
+  NotebookPen,
+  Rss,
+  Timer,
+} from "lucide-react";
 import { lazy } from "react";
 
 import { registerWidget } from "./widgets";
@@ -46,5 +54,20 @@ export function registerBuiltinWidgets(): void {
     icon: Timer,
     component: lazy(() => import("./widgets/focus")),
     sizes: [1],
+  });
+  registerWidget({
+    id: "feeds",
+    title: "Feeds",
+    icon: Rss,
+    component: lazy(() => import("./widgets/feeds")),
+    sizes: [1, 2],
+    defaultSize: 2,
+  });
+  registerWidget({
+    id: "calendar",
+    title: "Agenda",
+    icon: CalendarDays,
+    component: lazy(() => import("./widgets/calendar")),
+    sizes: [1, 2],
   });
 }
