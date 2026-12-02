@@ -27,6 +27,8 @@ import { batchProgress } from "@/features/downloads/format";
 import { DownloadsPanel } from "@/features/downloads/panel";
 import { categoriesOf } from "@/features/dial/dial";
 import { LinkDialog } from "@/features/dial/link-dialog";
+import { DashboardContext } from "@/features/dashboard/context";
+import { DashboardView } from "@/features/dashboard/view";
 import { DialPage } from "@/features/dial/page";
 import { HistoryPage } from "@/features/history/page";
 import { KeyPanel, type KeySection } from "@/features/key/panel";
@@ -1604,6 +1606,10 @@ export function AgzosBrowser() {
     hydrated: state.hydrated,
     setPrefs,
   });
+  // 5.4: Painel na página inicial (flag dashboard; na web, sempre). Os widgets do Foco
+  // respeitam a flag focus_tools.
+  const dashboardOn = !desktop || (v48.flags?.dashboard ?? true);
+  const focusOn = !desktop || (v48.flags?.focus_tools ?? true);
   // 4.7: API interna agzos.downloads (só na casca, nunca nas páginas).
   useEffect(() => {
     if (!desktop) return;
@@ -3571,6 +3577,28 @@ export function AgzosBrowser() {
                   onRequestAddLink={() => setLinkDialog("home")}
                   onRemoveLink={(url) => dispatch({ type: "links/remove", url })}
                   onOpenDial={() => openInternal(DIAL_URL, "Discador")}
+                  homeDashboard={
+                    dashboardOn ? (
+                      <DashboardContext.Provider
+                        value={{
+                          notes: state.notes,
+                          dial: state.dial,
+                          openUrl: openAddress,
+                          openNote: (note) => {
+                            openAddress(note.url);
+                            setPrefs({ notesOpen: true });
+                          },
+                          focusEnabled: focusOn,
+                        }}
+                      >
+                        <DashboardView
+                          layout={prefs.dashboard}
+                          onChange={(dashboard) => setPrefs({ dashboard })}
+                        />
+                      </DashboardContext.Provider>
+                    ) : undefined
+                  }
+                  onHomeMode={(homeMode) => setPrefs({ homeMode })}
 
                   internal={(pageUrl) =>
                     pageUrl === HISTORY_URL ? (

@@ -20,6 +20,7 @@ import { parseChains } from "@/features/chains/model";
 import { isChainCommand } from "@/features/chains/step";
 import { clampTerminalHeight } from "@/features/terminal/model";
 import { parseTerminalSettings } from "@/features/terminal/config";
+import { parseDashboard, parseHomeMode } from "@/features/dashboard/layout";
 import type { HydratePayload } from "../store/reducer";
 import {
   BOOKMARKS_URL,
@@ -454,6 +455,9 @@ export function parsePrefs(value: unknown): Prefs {
       : defaultPrefs.terminalCwd,
     statusBar: bool("statusBar"),
     toolbarLayout: parseToolbarLayout(raw["toolbarLayout"]),
+    // 5.4 Painel: ids desconhecidos somem; os reservados (feeds, calendar) ficam.
+    homeMode: parseHomeMode(raw["homeMode"]),
+    dashboard: parseDashboard(raw["dashboard"]),
   };
 }
 

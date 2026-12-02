@@ -1310,3 +1310,69 @@ test("5.4: ocultar a interface: Ctrl+F11, borda de cima mostra, Ctrl+L foca a ba
   await expect(toolbar).toBeVisible();
   await expect(page.locator(".side-bar")).toBeVisible();
 });
+
+test("5.4: Painel na página inicial com widgets que se adicionam, removem, movem e alargam", async ({
+  page,
+}) => {
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "agzos-state",
+      JSON.stringify({
+        focus: {
+          tasks: [{ id: "t1", text: "Enviar proposta", done: false, createdAt: 1 }],
+        },
+      }),
+    ),
+  );
+  await reload(page);
+  const modes = page.getByRole("radiogroup", { name: "Página inicial" });
+  await expect(modes.getByRole("radio", { name: "Discagem" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await modes.getByRole("radio", { name: "Painel" }).click();
+  const board = page.getByRole("region", { name: "Painel" });
+  const cards = board.locator(".dash-card[data-widget]");
+  await expect(cards).toHaveCount(5);
+  const order = () =>
+    cards.evaluateAll((items) => items.map((item) => item.getAttribute("data-widget")));
+  expect(await order()).toEqual(["clock", "tasks", "notes", "sites", "focus"]);
+  await expect(board.locator(".dash-clock-time")).toHaveText(/^\d{2}:\d{2}$/);
+
+  // Tarefa do Foco marcada no Painel fica gravada.
+  await board.getByRole("checkbox", { name: "Enviar proposta" }).check();
+
+  // Remover e adicionar de volta (vai para o fim).
+  await board.getByRole("button", { name: "Remover Relógio do Painel" }).click();
+  await expect(cards).toHaveCount(4);
+  await board.getByRole("button", { name: "Adicionar widget" }).click();
+  await board
+    .getByRole("group", { name: "Widgets para adicionar" })
+    .getByRole("button", { name: "Relógio" })
+    .click();
+  expect(await order()).toEqual(["tasks", "notes", "sites", "focus", "clock"]);
+
+  // Largura: uma ou duas colunas.
+  await board.getByRole("button", { name: "Usar duas colunas para Notas" }).click();
+  await expect(board.locator('[data-widget="notes"]')).toHaveAttribute("data-size", "2");
+
+  // Teclado: Ctrl+Shift+← na alça troca com o vizinho.
+  await board.getByRole("button", { name: /^Mover Relógio/ }).focus();
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  expect(await order()).toEqual(["tasks", "notes", "sites", "clock", "focus"]);
+
+  // Arrastar: soltar sobre o primeiro card ocupa o lugar dele.
+  await board.locator('[data-widget="sites"]').dragTo(board.locator('[data-widget="tasks"]'));
+  await expect.poll(order).toEqual(["sites", "tasks", "notes", "clock", "focus"]);
+
+  // Modo, layout e tarefa ficam gravados.
+  await reload(page);
+  await expect(page.getByRole("radio", { name: "Painel" })).toHaveAttribute("aria-checked", "true");
+  await expect.poll(order).toEqual(["sites", "tasks", "notes", "clock", "focus"]);
+  await expect(board.locator('[data-widget="notes"]')).toHaveAttribute("data-size", "2");
+  await expect(board.getByRole("checkbox", { name: "Enviar proposta" })).toBeChecked();
+
+  await page.getByRole("radio", { name: "Discagem" }).click();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Adicionar atalho" })).toBeVisible();
+});

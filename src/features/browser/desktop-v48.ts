@@ -29,7 +29,9 @@ export type FeatureFlagName =
   | "theme_share"
   // 5.4: leitor de feeds e calendário.
   | "feeds"
-  | "calendar";
+  | "calendar"
+  // 5.4: Painel na página inicial.
+  | "dashboard";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

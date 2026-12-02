@@ -29,6 +29,11 @@ import { DEFAULT_TERMINAL, type TerminalSettings } from "@/features/terminal/con
 import { defaultFeaturePrefs, type FeaturePrefs } from "../feature-prefs";
 import { emptyColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { defaultToolbarLayout, type ToolbarLayout } from "../toolbar-layout";
+import {
+  DEFAULT_DASHBOARD,
+  type DashboardLayout,
+  type HomeMode,
+} from "@/features/dashboard/layout";
 
 export const HOME_URL = "agzos://inicio";
 export const HISTORY_URL = "agzos://historico";
@@ -167,6 +172,10 @@ export type Prefs = {
   statusBar: boolean;
   /** 5.4: ordem dos botões da barra de endereço e da barra lateral (toolbar-layout.ts). */
   toolbarLayout: ToolbarLayout;
+  /** 5.4: página inicial com a discagem ou o Painel de widgets (flag dashboard). */
+  homeMode: HomeMode;
+  /** 5.4: widgets do Painel na ordem do usuário, com a largura (1 ou 2 colunas). */
+  dashboard: DashboardLayout;
 };
 
 /** Mesma lista de electron/hibernate.cjs (o primeiro é o padrão). */
@@ -226,6 +235,8 @@ export const defaultPrefs: Prefs = {
   features: defaultFeaturePrefs,
   statusBar: false,
   toolbarLayout: defaultToolbarLayout(),
+  homeMode: "dial",
+  dashboard: DEFAULT_DASHBOARD,
 };
 
 export type ViewNav = { canBack: boolean; canForward: boolean };
