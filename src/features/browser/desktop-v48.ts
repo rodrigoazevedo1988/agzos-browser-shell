@@ -20,7 +20,11 @@ export type FeatureFlagName =
   // 5.3: pilhas de guias.
   | "tab_stacks"
   // 5.4.0: navegação espacial (Shift+setas).
-  | "spatial_nav";
+  | "spatial_nav"
+  // 5.4: barra de status, ocultar a interface e barras de ferramentas editáveis.
+  | "status_bar"
+  | "auto_hide_ui"
+  | "toolbar_editor";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

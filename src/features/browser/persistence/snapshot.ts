@@ -1,4 +1,5 @@
 import { parseFeaturePrefs } from "../feature-prefs";
+import { parseToolbarLayout } from "../toolbar-layout";
 import { emptyColorLibrary, parseColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { parseBookmarks } from "../bookmarks";
 import { parseClosedEntry } from "../closed-tabs";
@@ -445,6 +446,8 @@ export function parsePrefs(value: unknown): Prefs {
     terminalCwd: isString(raw["terminalCwd"])
       ? raw["terminalCwd"].slice(0, 1024)
       : defaultPrefs.terminalCwd,
+    statusBar: bool("statusBar"),
+    toolbarLayout: parseToolbarLayout(raw["toolbarLayout"]),
   };
 }
 

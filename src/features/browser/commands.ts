@@ -158,7 +158,11 @@ export type CommandId =
   | "key.cards"
   | "key.addresses"
   | "key.documents"
-  | "autofill.settings";
+  | "autofill.settings"
+  // 5.4: barra de status, ocultar a interface e personalizar a barra.
+  | "ui.statusbar"
+  | "ui.autohide"
+  | "ui.customize";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -260,6 +264,15 @@ export type CommandContext = {
     notice: (text: string) => void;
     /** 5.3: flag tab_stacks (no web vale sempre). */
     stacksEnabled: () => boolean;
+    /** 5.4: flags status_bar, auto_hide_ui e toolbar_editor (sem a função: desligado). */
+    statusBarEnabled?: () => boolean;
+    toggleStatusBar?: () => void;
+    autoHideEnabled?: () => boolean;
+    /** Interface oculta agora nesta janela (o rótulo do comando muda). */
+    uiHidden?: () => boolean;
+    toggleAutoHide?: () => void;
+    toolbarEditorEnabled?: () => boolean;
+    customizeToolbar?: () => void;
   };
 };
 
@@ -1203,6 +1216,29 @@ export const commands: Command[] = [
     visible: ({ ui }) => ui.sessionsEnabled(),
     enabled: ({ ui, state }) => ui.sessionsEnabled() && state.tabs.some((tab) => !tab.private),
     run: ({ ui }) => ui.saveSession(),
+  },
+  {
+    id: "ui.statusbar",
+    label: ({ state }) =>
+      state.prefs.statusBar ? "Ocultar a barra de status" : "Mostrar a barra de status",
+    visible: ({ ui }) => ui.statusBarEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.statusBarEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleStatusBar?.(),
+  },
+  {
+    // Atalho configurável (Configurações → Atalhos; padrão Ctrl+F11): fica em feature-prefs.
+    id: "ui.autohide",
+    label: ({ ui }) => (ui.uiHidden?.() ? "Mostrar a interface" : "Ocultar a interface"),
+    visible: ({ ui }) => ui.autoHideEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.autoHideEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleAutoHide?.(),
+  },
+  {
+    id: "ui.customize",
+    label: "Personalizar barra de ferramentas",
+    visible: ({ ui }) => ui.toolbarEditorEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.toolbarEditorEnabled?.() ?? false,
+    run: ({ ui }) => ui.customizeToolbar?.(),
   },
   {
     id: "focus.toggle",

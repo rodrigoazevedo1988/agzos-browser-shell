@@ -1215,3 +1215,98 @@ test("5.3: Foco roda um ciclo curto do Pomodoro, guarda tarefas e o modo pausa c
   await pause.getByRole("button", { name: "Voltar ao navegador" }).click();
   await expect(pause).toHaveCount(0);
 });
+
+// 5.4 bloco U: barra de status, personalizar a barra e ocultar a interface.
+async function barMenu(page: Page, item: RegExp) {
+  await page.locator(".toolbar .nav-actions").click({ button: "right", position: { x: 2, y: 2 } });
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
+test("5.4: barra de status pelo menu da barra, com guias e relógio", async ({ page }) => {
+  await expect(page.locator(".status-bar")).toHaveCount(0);
+  await barMenu(page, /^Mostrar a barra de status/);
+  const bar = page.locator(".status-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText("1 guia");
+  await expect(bar.locator(".status-clock")).toHaveText(/^\d{2}:\d{2}$/);
+  // Na web não há zoom por guia: o slider fica desligado.
+  await expect(bar.getByLabel("Zoom da guia")).toBeDisabled();
+  await page.keyboard.press("Control+t");
+  await expect(bar).toContainText("2 guias");
+  // A barra fica embaixo da página, sem cobrir nada.
+  const viewport = await page.locator(".browser-body").boundingBox();
+  const status = await bar.boundingBox();
+  expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(status!.y + 1);
+  await reload(page);
+  await expect(page.locator(".status-bar")).toBeVisible();
+  await barMenu(page, /^Ocultar a barra de status/);
+  await expect(page.locator(".status-bar")).toHaveCount(0);
+});
+
+test("5.4: personalizar a barra: remover, mover, devolver e restaurar o padrão", async ({
+  page,
+}) => {
+  await barMenu(page, /^Personalizar barra de ferramentas/);
+  const editor = page.getByRole("region", { name: "Personalizar barra de ferramentas" });
+  await expect(editor).toBeVisible();
+  const end = page.getByRole("list", { name: "Botões depois do endereço" });
+  const start = page.getByRole("list", { name: "Botões antes do endereço" });
+  // Remove o Agzos AI pela ficha e devolve pela faixa do editor.
+  await end.locator('[data-tb-item="ai"]').hover();
+  await page.getByRole("button", { name: "Remover Agzos AI" }).click();
+  await expect(end.locator('[data-tb-item="ai"]')).toHaveCount(0);
+  await editor.getByRole("listitem", { name: "Adicionar Agzos AI" }).click();
+  await expect(end.locator('[data-tb-item="ai"]')).toHaveCount(1);
+  // Teclado: Voltar anda para a direita; arrastar põe o Início antes do endereço.
+  await start.locator('[data-tb-item="back"] .tb-chip-main').focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(start.locator("[data-tb-item]").first()).toHaveAttribute("data-tb-item", "forward");
+  await editor
+    .locator('[data-tb-removed="home"]')
+    .dragTo(start.locator('[data-tb-item="forward"]'), { targetPosition: { x: 2, y: 10 } });
+  await expect(start.locator("[data-tb-item]").first()).toHaveAttribute("data-tb-item", "home");
+  await editor.getByRole("button", { name: "Concluir" }).click();
+  await expect(editor).toHaveCount(0);
+  // Fora do editor, a barra segue a ordem nova (e ela fica salva).
+  const nav = page.locator(".toolbar .nav-actions button");
+  await expect(nav.first()).toHaveAccessibleName("Página inicial");
+  await reload(page);
+  await expect(nav.first()).toHaveAccessibleName("Página inicial");
+  await expect(nav.nth(1)).toHaveAccessibleName("Avançar");
+  await barMenu(page, /^Personalizar barra de ferramentas/);
+  await page.getByRole("button", { name: "Restaurar padrão" }).click();
+  await page.getByRole("button", { name: "Concluir" }).click();
+  await expect(nav.first()).toHaveAccessibleName("Voltar");
+});
+
+test("5.4: ocultar a interface: Ctrl+F11, borda de cima mostra, Ctrl+L foca a barra", async ({
+  page,
+}) => {
+  const toolbar = page.locator(".toolbar");
+  await page.mouse.move(700, 450);
+  await page.keyboard.press("Control+F11");
+  await expect(toolbar).toBeHidden();
+  await expect(page.locator(".side-bar")).toBeHidden();
+  // Encostar na borda de cima mostra; sair da faixa esconde de novo.
+  await page.mouse.move(700, 1);
+  await expect(toolbar).toBeVisible();
+  await page.mouse.move(700, 60);
+  await expect(toolbar).toBeVisible();
+  await page.mouse.move(700, 500);
+  await expect(toolbar).toBeHidden();
+  // Borda esquerda: a barra lateral.
+  await page.mouse.move(0, 450);
+  await expect(page.locator(".side-bar")).toBeVisible();
+  await page.mouse.move(700, 450);
+  await expect(page.locator(".side-bar")).toBeHidden();
+  // Ctrl+L mostra a barra com o foco no endereço; ao sair do campo ela some.
+  await page.keyboard.press("Control+l");
+  await expect(toolbar).toBeVisible();
+  await expect(omnibox(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.locator(".browser-body").click({ position: { x: 600, y: 300 } });
+  await expect(toolbar).toBeHidden();
+  await page.keyboard.press("Control+F11");
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator(".side-bar")).toBeVisible();
+});

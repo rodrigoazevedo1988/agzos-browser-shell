@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const webPort = 4173;
+// E2E_WEB_PORT: outra porta quando a 4173 já está em uso (ex.: outra cópia do repo).
+const webPort = Number(process.env["E2E_WEB_PORT"]) || 4173;
 
 export default defineConfig({
   testDir: "e2e",
