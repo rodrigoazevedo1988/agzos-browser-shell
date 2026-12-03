@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpenText,
+  Eraser,
   Download,
   Cast,
   FileVideo,
@@ -73,6 +74,11 @@ export type ToolbarProps = {
   siteKey: { saved: boolean; open: boolean; onToggle: () => void } | null;
   /** 4.6: modo leitura (caderno na barra de URL): só quando a página tem artigo legível. */
   reader?: { active: boolean; onToggle: () => void } | null;
+  /**
+   * 5.5 (flag reader_clean): página limpa do site (anúncios e distrações escondidos). Só
+   * aparece em artigo ou com a página limpa ligada; `hidden` = blocos escondidos agora.
+   */
+  cleanPage?: { active: boolean; hidden: number; onToggle: () => void } | null;
   /**
    * 4.7: tema da página (por domínio): lua quando está em Lightning (Dark disponível), sol
    * quando está em Dark (voltar ao Lightning).
@@ -552,6 +558,26 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
                 aria-pressed={props.reader.active}
               >
                 <BookOpenText />
+              </button>
+            )}
+            {props.cleanPage && (
+              <button
+                type="button"
+                className={cn(
+                  "omnibox-action",
+                  "clean-page-button",
+                  props.cleanPage.active && "on",
+                )}
+                onClick={props.cleanPage.onToggle}
+                title={
+                  props.cleanPage.active
+                    ? `Página limpa ligada neste site (${props.cleanPage.hidden} blocos escondidos). Clique para desligar.`
+                    : "Página limpa: esconder anúncios e distrações deste site"
+                }
+                aria-label="Página limpa"
+                aria-pressed={props.cleanPage.active}
+              >
+                <Eraser />
               </button>
             )}
             {props.cast && (

@@ -7,6 +7,7 @@ import type { DesktopFlix } from "@/features/flix/bridge";
 import type { DesktopYtdlp } from "@/features/ytdlp/bridge";
 import type { DesktopEditor } from "@/features/editor/bridge";
 import type { DesktopFeeds } from "@/features/feeds/bridge";
+import type { DesktopReaderClean, ReaderCleanTabEvent } from "@/features/reader/bridge";
 import type { DesktopFormFill, FormFillTabEvent } from "@/features/key/form-fill";
 import type { GestureConfig, GestureId } from "@/features/gestures/gestures";
 import type { OverlayPayload } from "./overlay/bridge";
@@ -91,7 +92,8 @@ export type DesktopTabEvent =
   | { type: "download-navigation"; id: number; urls: string[] }
   | { type: "thumbnail"; id: number; dataUrl: string }
   /** 4.6: a página (nesta URL) tem artigo para o modo leitura. */
-  | { type: "readable"; id: number; url: string; readable: boolean }
+  | { type: "readable"; id: number; url: string; readable: boolean; auto?: boolean }
+  | ReaderCleanTabEvent
   | V47TabEvent
   | V54TabEvent
   | TranslateTabEvent
@@ -475,6 +477,10 @@ export type ReaderArticle = {
   words: number;
   minutes: number;
   blocks: ReaderBlock[];
+  /** 5.5: data de publicação legível ("3 de dezembro de 2026") ou "". */
+  date?: string;
+  /** 5.5: o site não entregou o texto inteiro (barreira de assinante). */
+  restricted?: boolean;
 };
 export type CaptureLayer = { dataUrl: string; x: number; y: number; width: number; height: number };
 export type CapturedRequest = {
@@ -550,7 +556,8 @@ type DesktopExtras = DesktopV47 &
   DesktopFlix &
   DesktopCast &
   DesktopEditor &
-  DesktopFeeds;
+  DesktopFeeds &
+  DesktopReaderClean;
 
 export type DesktopBridge = DesktopExtras & {
   attachTab(

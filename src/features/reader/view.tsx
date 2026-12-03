@@ -1,4 +1,4 @@
-import { BookOpen, Minus, Plus, X } from "lucide-react";
+import { BookOpen, Check, Minus, Plus, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -101,12 +101,15 @@ export function ReaderView({
   onFontSize,
   onExit,
   onOpenUrl,
+  autoReader = null,
 }: {
   article: ReaderArticle;
   fontSize: number;
   onFontSize: (size: number) => void;
   onExit: () => void;
   onOpenUrl: (url: string) => void;
+  /** 5.5 (flag reader_clean): "Sempre abrir em leitura neste site" (domínio registrável). */
+  autoReader?: { on: boolean; domain: string; onToggle: () => void } | null;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -142,6 +145,18 @@ export function ReaderView({
         >
           <Plus />
         </Button>
+        {autoReader && (
+          <Button
+            variant={autoReader.on ? "secondary" : "ghost"}
+            size="sm"
+            className="reader-auto"
+            aria-pressed={autoReader.on}
+            title={`Abrir os artigos de ${autoReader.domain} direto no modo leitura`}
+            onClick={autoReader.onToggle}
+          >
+            {autoReader.on ? <Check /> : <BookOpen />} Sempre em leitura neste site
+          </Button>
+        )}
         <Button variant="outline" size="sm" onClick={onExit}>
           <X /> Sair do modo leitura
         </Button>
@@ -163,7 +178,17 @@ export function ReaderView({
           style={{ fontSize: `${fontSize}px` }}
         >
           <h1>{article.title}</h1>
-          {article.byline && <p className="reader-byline">{article.byline}</p>}
+          {(article.byline || article.date) && (
+            <p className="reader-byline">
+              {[article.byline, article.date].filter(Boolean).join(" · ")}
+            </p>
+          )}
+          {article.restricted && (
+            <p className="reader-restricted" role="note">
+              Conteúdo restrito a assinantes neste site. O modo leitura mostra só o trecho que a
+              página entregou.
+            </p>
+          )}
           {article.blocks.map((block, index) => (
             <Block key={index} block={block} onLink={onOpenUrl} />
           ))}
