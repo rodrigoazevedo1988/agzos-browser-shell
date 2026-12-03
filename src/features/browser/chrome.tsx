@@ -109,6 +109,7 @@ import { PdfHelpPage } from "@/features/pdf/help";
 import { comboLabel, comboOfHotkey } from "./feature-prefs";
 import { useTranslateShell, type TranslatePanelKind } from "@/features/translate/use-translate";
 import { useCastShell, type CastPanelKind } from "@/features/cast/use-cast";
+import { useCookieEditorShell, type CookiePanelKind } from "@/features/cookies/use-cookie-editor";
 import { useFlixShell } from "@/features/flix/use-flix";
 import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
@@ -280,7 +281,8 @@ type Panel =
   | "translation"
   | "ytdlp"
   | "reload"
-  | "cast";
+  | "cast"
+  | "cookies";
 
 /** Grant do Agzos Imagem na URL agzos://imagem?grant=… (5.0.3). */
 function imageGrantOf(url: string): string | null {
@@ -1557,6 +1559,18 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.5: editor de cookies da guia ativa (flag cookie_editor).
+  const cookieEditor = useCookieEditorShell({
+    desktop,
+    enabled: v48.flags?.cookie_editor ?? true,
+    panel,
+    setPanel: (kind: CookiePanelKind | null) => {
+      panelRef.current = kind ?? (panelRef.current === "cookies" ? null : panelRef.current);
+      setPanel((currentPanel) => kind ?? (currentPanel === "cookies" ? null : currentPanel));
+    },
+    activeTabId: activeTab.id,
+    activeUrl: current.url,
+  });
   // 5.4: painel lateral de Feeds ou da Agenda (divide o lado direito com os outros).
   const [dailyDock, setDailyDock] = useState<DailyDock>(null);
   // 5.3: Sessões salvas e Foco.
@@ -1649,6 +1663,11 @@ export function AgzosBrowser() {
   // 4.5: Ferramentas da página inicial, do Discador e da barra. Mira e modo leitura usam a
   // guia de site aberta (ou a última de site, se a atual for a página inicial).
   const runTool = (id: ToolId) => {
+    // 5.5: o editor de cookies abre na guia ativa (sem site, o painel diz o que fazer).
+    if (id === "cookies.editor") {
+      cookieEditor.toggle();
+      return;
+    }
     if (id === "page.inspect" || id === "page.reader" || id === "devtools.toggle") {
       const target =
         current.kind === "page"
@@ -1906,6 +1925,8 @@ export function AgzosBrowser() {
       toggleDownloads: () => toggleDownloadsManager(),
       eyedropper: (tabId) => v47.eyedropper(tabId),
       toggleColors: () => v47.toggleColors(),
+      toggleCookies: () => cookieEditor.toggle(),
+      cookiesEnabled: () => cookieEditor.enabled,
       openPdfTools: () => openPdfTools(),
       openImagem: (grant) => openImagem(grant ?? null),
       togglePageTheme: (tabId) => v47.togglePageTheme(tabId),
@@ -2905,6 +2926,10 @@ export function AgzosBrowser() {
                       void desktop.permissionsReset(origin).then(refreshPermissions);
                     },
                     onResetZoom: () => void desktop?.zoom(activeTab.id, 0),
+                    // 5.5: atalho para o editor de cookies do site.
+                    ...(cookieEditor.enabled && current.kind === "page"
+                      ? { onCookies: () => cookieEditor.toggle() }
+                      : {}),
                     // 5.4.0: avisos de cookies por site (flag cookie_notices + opção global).
                     cookieNotices:
                       desktop &&
@@ -3076,7 +3101,7 @@ export function AgzosBrowser() {
   const extMenuInfo = extMenu ? extensionList.find((item) => item.dir === extMenu.dir) : null;
   const activeHost = current.kind === "page" ? hostOf(current.url) : null;
   // Tradução e yt-dlp (um por vez) ficam na frente dos painéis da casca.
-  const shellSpec = translate.spec ?? ytdlp.spec ?? castShell.spec;
+  const shellSpec = translate.spec ?? ytdlp.spec ?? castShell.spec ?? cookieEditor.spec;
   const panelSpec: PanelSpec | null = shellSpec
     ? shellSpec
     : panel === "colors" && v47.colorsSpec
@@ -3088,6 +3113,7 @@ export function AgzosBrowser() {
               left: toolsAnchor.left,
               top: toolsAnchor.top,
               mac: isMac,
+              hidden: cookieEditor.enabled ? [] : ["cookies.editor"],
               onRun: (id) => runTool(id),
               onClose: closePanel,
             },

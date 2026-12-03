@@ -34,7 +34,9 @@ export type FeatureFlagName =
   | "dashboard"
   // 5.4.0: avisos de cookies e estatísticas do histórico.
   | "cookie_notices"
-  | "history_stats";
+  | "history_stats"
+  // 5.5: editor de cookies nativo.
+  | "cookie_editor";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

@@ -166,7 +166,9 @@ export type CommandId =
   // 5.4: barra de status, ocultar a interface e personalizar a barra.
   | "ui.statusbar"
   | "ui.autohide"
-  | "ui.customize";
+  | "ui.customize"
+  // 5.5: editor de cookies da guia (flag cookie_editor).
+  | "cookies.editor";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -226,6 +228,9 @@ export type CommandContext = {
     /** 4.7: ColorTools (conta-gotas na guia e o painel), PDF Tools e tema da página. */
     eyedropper: (tabId: number) => void;
     toggleColors: () => void;
+    /** 5.5: editor de cookies da guia ativa (flag cookie_editor). */
+    toggleCookies?: () => void;
+    cookiesEnabled?: () => boolean;
     openPdfTools: () => void;
     /** 5.0.3: Agzos Imagem (agzos://imagem), vazio ou com a imagem de um grant. */
     openImagem: (grant?: string | null) => void;
@@ -1095,6 +1100,14 @@ export const commands: Command[] = [
     label: "ColorTools (paleta, gradiente e histórico)",
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }) => ui.toggleColors(),
+  },
+  // 5.5: atalho configurável (Configurações > Recursos).
+  {
+    id: "cookies.editor",
+    label: "Editor de cookies",
+    enabled: onDesktopPage,
+    visible: ({ desktop, ui }) => desktop !== null && (ui.cookiesEnabled?.() ?? false),
+    run: ({ ui }) => ui.toggleCookies?.(),
   },
   {
     id: "pdf.open",

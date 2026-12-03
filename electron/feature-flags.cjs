@@ -49,6 +49,8 @@ const FLAG_DEFAULTS = Object.freeze({
   cookie_notices: true,
   // 5.4.0: estatísticas visuais na página do histórico.
   history_stats: true,
+  // 5.5: editor de cookies nativo da guia (como a extensão Cookie-Editor).
+  cookie_editor: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
