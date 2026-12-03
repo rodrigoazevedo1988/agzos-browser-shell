@@ -387,9 +387,55 @@ function pageGesture(gesture, config = {}, extra = {}) {
   return null;
 }
 
+/**
+ * Gesto que o sistema entrega à janela do app (5.5.0), no nome dos gestos da página:
+ * `swipe` (macOS: "right" volta, como nas guias) e `app-command` (Windows/Linux:
+ * browser-backward/forward, de botões laterais e de drivers de touchpad). Senão null.
+ */
+function systemGesture(kind, value) {
+  if (kind === "swipe") {
+    if (value === "right") return "swipe-right";
+    if (value === "left") return "swipe-left";
+    return null;
+  }
+  if (kind === "app-command") {
+    if (value === "browser-backward") return "mouse-back";
+    if (value === "browser-forward") return "mouse-forward";
+    return null;
+  }
+  return null;
+}
+
+/** Janela em que o mesmo voltar/avançar vindo de outro caminho conta como o mesmo gesto. */
+const GESTURE_DEDUPE_MS = 600;
+
+/**
+ * Trava de um voltar/avançar por gesto (5.5.0). O botão lateral do mouse chega pela página
+ * (mouseup 3/4) e pelo sistema (app-command); sem a trava o app voltava duas páginas. Só
+ * descarta a mesma ação vinda de OUTRO caminho dentro da janela: dois cliques seguidos no
+ * mesmo botão continuam voltando duas vezes. Zoom sempre passa (a pinça dá vários passos).
+ * Devolve `(result, source) => boolean` (true = aplicar).
+ */
+function createGestureGate(now = Date.now, windowMs = GESTURE_DEDUPE_MS) {
+  let last = null;
+  return (result, source = "page") => {
+    if (!result || typeof result.action !== "string") return false;
+    if (result.action !== "back" && result.action !== "forward") return true;
+    const time = now();
+    const repeated =
+      last && last.action === result.action && last.source !== source && time - last.at < windowMs;
+    if (repeated) return false;
+    last = { action: result.action, source, at: time };
+    return true;
+  };
+}
+
 module.exports = {
   BAR_HEIGHT,
   PINCH_ZOOM_STEP,
+  GESTURE_DEDUPE_MS,
+  createGestureGate,
+  systemGesture,
   pageGesture,
   titleBarOverlay,
   windowFrame,
