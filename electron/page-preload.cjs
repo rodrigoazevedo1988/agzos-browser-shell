@@ -593,7 +593,8 @@ function installLoginWatch() {
 // Painéis laterais (WhatsApp, Discord…) carregam este preload só pelos gestos: o Agzos Key
 // não observa login neles.
 if (!PANEL) installLoginWatch();
-if (TOP) installGestures();
+// 5.5.0: em todo quadro que tem o preload (guias e PWAs com nodeIntegrationInSubFrames).
+installGestures(TOP);
 if (TOP && !PANEL) installSpatialNav();
 
 // --- Navegação espacial (5.4.0, flag spatial_nav) -----------------------------------
@@ -687,10 +688,14 @@ function installSpatialNav() {
 
 // --- Gestos (4.0) ---------------------------------------------------------------
 
-function installGestures() {
+/** `top`: quadro de cima (todos os gestos); nos iframes, só roda, pinça e botões laterais. */
+function installGestures(top) {
   // Mesmos limites de src/features/gestures/gestures.ts.
   const SWIPE_DISTANCE = 160;
   const SWIPE_GAP_MS = 220;
+  const SWIPE_RATIO = 1.5;
+  const SWIPE_VERTICAL = 4;
+  const ROOT_SLACK = 24;
   const PINCH_STEP = 45;
   const STROKE_SEGMENT = 36;
   const WHEEL_TAB_STEP = 50;
@@ -730,33 +735,58 @@ function installGestures() {
     .catch(() => {});
   ipcRenderer.on("agzos:gestures-config", (_event, value) => merge(value));
 
-  const gesture = (name, extra) => send("agzos:gesture", { gesture: name, ...extra });
+  const gesture = (name, extra) => {
+    log("gesto", name, extra || "");
+    send("agzos:gesture", { gesture: name, ...extra });
+  };
 
-  // Digitando num campo (tecla há pouco) ou selecionando texto: nada de gesto.
+  // Diagnóstico (5.5.0): no DevTools da página, `localStorage.agzosGestureDebug = "1"` e
+  // recarregar mostra no console o que o detector viu (roda, motivo de não disparar).
+  let debug = false;
+  try {
+    debug = window.localStorage.getItem("agzosGestureDebug") === "1";
+  } catch {
+    debug = false;
+  }
+  function log(...args) {
+    if (debug) console.info("[agzos gestos]", ...args);
+  }
+
+  // Digitando num campo (tecla há pouco) ou selecionando texto: nada de gesto. Sem
+  // instanceof: o listener também roda em documentos de iframes (outro realm).
   let lastKeyAt = 0;
-  window.addEventListener("keydown", () => (lastKeyAt = Date.now()), true);
+  const onKeyAny = () => (lastKeyAt = Date.now());
   function editable(el) {
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-    if (!el) return false;
+    if (!el || el.nodeType !== 1) return false;
     if (el.isContentEditable) return true;
-    if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
     return (
-      el instanceof HTMLInputElement &&
-      !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(el.type)
+      tag === "INPUT" &&
+      !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(
+        String(el.type || "").toLowerCase(),
+      )
     );
   }
-  const typing = () => Date.now() - lastKeyAt < 1500 && editable(document.activeElement);
+  const typing = (doc = document) =>
+    Date.now() - lastKeyAt < 1500 && editable(doc && doc.activeElement);
   const selecting = () => {
     const selection = window.getSelection ? window.getSelection() : null;
     return Boolean(selection && !selection.isCollapsed && String(selection).trim());
   };
 
-  // Deslizar: só quando ninguém no caminho do cursor ainda rola para aquele lado.
+  // Deslizar: só quando ninguém no caminho do cursor ainda rola para aquele lado. A raiz
+  // com sobra de até ROOT_SLACK px não conta: no Windows a barra de rolagem clássica faz
+  // `100vw` passar da largura e travava o deslizar para a frente em muitos sites.
   function scrollsHorizontally(target, deltaX) {
-    for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    for (let el = target && target.nodeType === 1 ? target : null; el; el = el.parentElement) {
       if (el.scrollWidth <= el.clientWidth + 1) continue;
-      const overflow = getComputedStyle(el).overflowX;
-      const root = el === document.scrollingElement || el === document.documentElement;
+      const doc = el.ownerDocument;
+      const root = el === doc.scrollingElement || el === doc.documentElement;
+      if (root && el.scrollWidth - el.clientWidth <= ROOT_SLACK) continue;
+      const view = doc.defaultView || window;
+      const overflow = view.getComputedStyle(el).overflowX;
       if (!root && overflow !== "auto" && overflow !== "scroll") continue;
       if (deltaX < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) {
         return true;
@@ -765,67 +795,122 @@ function installGestures() {
     return false;
   }
 
+  // Mesma regra de createSwipeTracker (src/features/gestures/gestures.ts): soma o deltaX
+  // dos eventos horizontais; evento diagonal (ruído do trackpad no começo e no fim do
+  // movimento) é ignorado; só rolagem vertical de verdade zera a soma.
   let swipeTotal = 0;
   let swipeLast = 0;
   let swipeFired = false;
   let pinchTotal = 0;
-  window.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.ctrlKey) {
-        if (!config.pinch || event.deltaMode !== 0) return;
-        // Ctrl+roda de mouse (passos inteiros, de qualquer tamanho) é do Chromium, que avisa
-        // zoom-changed; pinça vem em deltas fracionários. Assim cada passo sai de um lugar só.
-        if (Number.isInteger(event.deltaY)) return;
-        // Página que trata a pinça (mapas, editores) fica com ela.
-        setTimeout(() => {
-          if (event.defaultPrevented) return;
-          pinchTotal += event.deltaY;
-          if (Math.abs(pinchTotal) < PINCH_STEP) return;
-          gesture("pinch", { direction: pinchTotal < 0 ? 1 : -1 });
-          pinchTotal = 0;
-        }, 0);
-        return;
-      }
-      if (!config.swipe) return;
-      const now = Date.now();
-      if (now - swipeLast > SWIPE_GAP_MS) {
-        swipeTotal = 0;
-        swipeFired = false;
-      }
-      swipeLast = now;
-      if (swipeFired) return;
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) {
-        swipeTotal = 0;
-        return;
-      }
-      if (typing() || scrollsHorizontally(event.target, event.deltaX)) {
-        swipeTotal = 0;
-        return;
-      }
+  function onWheel(event) {
+    if (event.ctrlKey) {
+      if (!config.pinch || event.deltaMode !== 0) return;
+      // Ctrl+roda de mouse (passos inteiros, de qualquer tamanho) é do Chromium, que avisa
+      // zoom-changed; pinça vem em deltas fracionários. Assim cada passo sai de um lugar só.
+      if (Number.isInteger(event.deltaY)) return;
+      // Página que trata a pinça (mapas, editores) fica com ela.
       setTimeout(() => {
-        if (event.defaultPrevented || swipeFired) return;
-        swipeTotal += event.deltaX;
-        if (Math.abs(swipeTotal) < SWIPE_DISTANCE) return;
-        swipeFired = true;
-        gesture(swipeTotal < 0 ? "swipe-right" : "swipe-left");
+        if (event.defaultPrevented) return log("pinça: a página tratou");
+        pinchTotal += event.deltaY;
+        if (Math.abs(pinchTotal) < PINCH_STEP) return;
+        gesture("pinch", { direction: pinchTotal < 0 ? 1 : -1 });
+        pinchTotal = 0;
       }, 0);
-    },
-    { capture: true, passive: true },
-  );
+      return;
+    }
+    if (!config.swipe) return;
+    const now = Date.now();
+    if (now - swipeLast > SWIPE_GAP_MS) {
+      swipeTotal = 0;
+      swipeFired = false;
+    }
+    swipeLast = now;
+    if (swipeFired) return;
+    const dx = Math.abs(event.deltaX);
+    const dy = Math.abs(event.deltaY);
+    if (dx <= dy * SWIPE_RATIO) {
+      if (dy >= SWIPE_VERTICAL && dy > dx) swipeTotal = 0;
+      return;
+    }
+    const doc = event.target && event.target.ownerDocument;
+    if (typing(doc) || scrollsHorizontally(event.target, event.deltaX)) {
+      log("deslizar: rolagem horizontal ou digitando", event.deltaX);
+      swipeTotal = 0;
+      return;
+    }
+    setTimeout(() => {
+      if (event.defaultPrevented) return log("deslizar: a página tratou a roda");
+      if (swipeFired) return;
+      swipeTotal += event.deltaX;
+      log("roda", event.deltaX, event.deltaY, "soma", Math.round(swipeTotal));
+      if (Math.abs(swipeTotal) < SWIPE_DISTANCE) return;
+      swipeFired = true;
+      gesture(swipeTotal < 0 ? "swipe-right" : "swipe-left");
+    }, 0);
+  }
 
   // Botões laterais (XButton1/XButton2 = button 3/4).
-  window.addEventListener(
-    "mouseup",
-    (event) => {
-      if (event.button !== 3 && event.button !== 4) return;
-      if (!config.mouse) return;
-      event.preventDefault();
-      if (typing()) return;
-      gesture(event.button === 3 ? "mouse-back" : "mouse-forward");
-    },
-    true,
-  );
+  function onSideButton(event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    if (!config.mouse) return;
+    event.preventDefault();
+    if (typing(event.target && event.target.ownerDocument)) return;
+    gesture(event.button === 3 ? "mouse-back" : "mouse-forward");
+  }
+
+  // Roda, pinça e botões laterais valem em todo quadro (5.5.0): um app cuja tela é um
+  // iframe (o HTML do Apps Script, apps "embrulhados") manda a roda para o documento do
+  // iframe, e o quadro de cima nunca via nada. Cada documento tem um dono (marca no
+  // mundo isolado, como no Agzos Key): o preload do próprio quadro ou, nos iframes
+  // about:blank sem preload, o quadro que os contém. document.open() apaga os listeners:
+  // o dono arma de novo a cada segundo (o mesmo listener não duplica).
+  const GESTURE_MARK = "__agzosGestureWatch";
+  const GESTURE_TOKEN = Math.random().toString(36).slice(2);
+  function own(doc) {
+    if (!doc) return false;
+    if (doc[GESTURE_MARK]) return doc[GESTURE_MARK] === GESTURE_TOKEN;
+    try {
+      Object.defineProperty(doc, GESTURE_MARK, { value: GESTURE_TOKEN, configurable: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function armDocument(doc) {
+    const win = doc && doc.defaultView;
+    if (!win || !own(doc)) return;
+    win.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    win.addEventListener("mouseup", onSideButton, true);
+    win.addEventListener("keydown", onKeyAny, true);
+  }
+  function armFrames(doc, depth) {
+    if (!doc || depth > 4) return;
+    for (const frame of doc.querySelectorAll("iframe, frame")) {
+      let child = null;
+      try {
+        child = frame.contentDocument;
+      } catch {
+        child = null;
+      }
+      if (!child || !child.defaultView) continue;
+      armDocument(child);
+      armFrames(child, depth + 1);
+    }
+  }
+  armDocument(document);
+  setInterval(() => {
+    if (document.hidden) return;
+    try {
+      armDocument(document);
+      armFrames(document, 0);
+    } catch {
+      // Quadro saindo: na próxima volta.
+    }
+  }, 1000);
+
+  // Daqui para baixo, só o quadro de cima: gestos desenhados, rocker e roda com o botão
+  // direito precisam das coordenadas da página inteira e seguram o menu de contexto.
+  if (!top) return;
 
   // Gesto desenhado com o botão direito. O menu de contexto espera o botão subir: no
   // macOS e no Linux ele abriria no mousedown; sem gesto, o main repete o clique direito.

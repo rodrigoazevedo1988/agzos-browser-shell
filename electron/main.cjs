@@ -9262,6 +9262,10 @@ function openPwaWindowHere(id, url = null) {
       // deslizar nem zoom por pinça no Electron, quem detecta é o page-preload.
       preload: PAGE_PRELOAD,
       additionalArguments: ["--agzos-surface=pwa"],
+      // 5.5.0: o preload também nos iframes. Apps cuja tela é um iframe (HTML do Apps
+      // Script, apps embrulhados) recebem a roda e a pinça no documento do iframe; só com
+      // o quadro de cima, o deslizar e a pinça nunca disparavam nesses apps.
+      nodeIntegrationInSubFrames: true,
     },
   });
   if (record.backgroundColor) view.setBackgroundColor(record.backgroundColor);
@@ -9647,8 +9651,11 @@ function openPwaWindowHere(id, url = null) {
     pipActive = false;
   });
   // Gestos (5.4.0): o page-preload detecta; aqui só se aplica, na página do app.
-  const runPageGesture = (result) => {
-    if (!result || contents.isDestroyed()) return;
+  // 5.5.0: o mesmo gesto pode chegar por dois caminhos (o botão lateral vem da página e do
+  // sistema, app-command); a trava deixa passar uma navegação por gesto.
+  const gestureGate = pwaChrome.createGestureGate();
+  const runPageGesture = (result, source = "page") => {
+    if (!result || contents.isDestroyed() || !gestureGate(result, source)) return;
     const history = contents.navigationHistory;
     if (result.action === "back" && history.canGoBack()) history.goBack();
     else if (result.action === "forward" && history.canGoForward()) history.goForward();
@@ -9656,12 +9663,17 @@ function openPwaWindowHere(id, url = null) {
       setZoom(Math.min(8, Math.max(-8, contents.getZoomLevel() + result.delta)));
   };
   pwaPageGestures.set(contents, runPageGesture);
-  // Deslizar com três dedos no macOS (quando o sistema está assim) chega na janela.
-  win.on("swipe", (_event, direction) => {
-    if (direction === "right") runPageGesture(pwaChrome.pageGesture("swipe-right", gestureConfig));
-    else if (direction === "left")
-      runPageGesture(pwaChrome.pageGesture("swipe-left", gestureConfig));
-  });
+  // Caminhos do sistema, além do detector da página (5.5.0): o deslizar de três dedos do
+  // macOS (ou de dois, com "Deslizar com dois ou três dedos") chega na janela como swipe;
+  // no Windows, botões laterais e drivers de touchpad que mapeiam o deslizar para
+  // voltar/avançar chegam como app-command (WM_APPCOMMAND), que a janela do app não ouvia.
+  const systemGesture = (kind, value) =>
+    runPageGesture(
+      pwaChrome.pageGesture(pwaChrome.systemGesture(kind, value), gestureConfig),
+      kind,
+    );
+  win.on("swipe", (_event, direction) => systemGesture("swipe", direction));
+  win.on("app-command", (_event, command) => systemGesture("app-command", command));
   // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). A pinça vem do preload.
   const wheelZoom = createWheelZoomGate();
   contents.on("zoom-changed", (_event, direction) => {
@@ -9680,6 +9692,10 @@ function openPwaWindowHere(id, url = null) {
     if ((mod && key === "r") || key === "f5") run(() => contents.reload());
     else if (input.alt && key === "arrowleft") run(() => contents.navigationHistory.goBack());
     else if (input.alt && key === "arrowright") run(() => contents.navigationHistory.goForward());
+    // Teclas Voltar/Avançar (VK_BROWSER_BACK/FORWARD): teclados e gestos de touchpad
+    // configurados como "Navegar para trás/para a frente" no Windows.
+    else if (key === "browserback") run(() => runPageGesture({ action: "back" }, "key"));
+    else if (key === "browserforward") run(() => runPageGesture({ action: "forward" }, "key"));
     else if (mod && (key === "=" || key === "+"))
       run(() => setZoom(Math.min(8, contents.getZoomLevel() + 0.5)));
     else if (mod && key === "-") run(() => setZoom(Math.max(-8, contents.getZoomLevel() - 0.5)));
