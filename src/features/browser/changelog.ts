@@ -7,6 +7,15 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.2",
+    date: "2026-12-03",
+    items: [
+      "Corrigido: na barra horizontal, passar o mouse numa guia de um grupo não faz mais a guia crescer e empurrar as outras, então o clique cai na guia certa.",
+      "Corrigido: recolher um grupo não expande mais o grupo vizinho; dá para recolher ou expandir todos.",
+      "Corrigido: na barra vertical recolhida, o nível de volume (ex.: 50%) não fica mais por cima do ícone da guia; ele aparece na dica e o selo muda de cor.",
+    ],
+  },
+  {
     version: "5.5.1",
     date: "2026-12-03",
     items: [
