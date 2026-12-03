@@ -66,10 +66,13 @@ export function useV55Groups({
   stateRef.current = state;
 
   // Pilhas (5.3) viram grupos ao ler (sessão restaurada, pilha vinda de outra janela).
+  // Só depois de as flags chegarem: antes disso `groupsV2` vale o padrão (true) e uma pilha
+  // adotada por uma janela nova viraria grupo mesmo com `tab_groups_v2` desligada.
+  const flagsKnown = !desktop || flags !== null;
   const hasStacks = state.groups.some(isStack);
   useEffect(() => {
-    if (groupsV2 && hasStacks) dispatch({ type: "groups/from-stacks" });
-  }, [groupsV2, hasStacks, dispatch]);
+    if (flagsKnown && groupsV2 && hasStacks) dispatch({ type: "groups/from-stacks" });
+  }, [flagsKnown, groupsV2, hasStacks, dispatch]);
 
   const [saved, setSaved] = useState<SavedTabGroup[]>([]);
   useEffect(() => {
