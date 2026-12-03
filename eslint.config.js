@@ -15,6 +15,8 @@ export default tseslint.config(
       "tmp-*",
       ".tmp-real",
       "electron/adblocker.vendor.cjs",
+      // Gerado por scripts/paywall-rules.mjs (dados do Burlesco); não se edita à mão.
+      "electron/paywall-rules.cjs",
       "electron/argon2.vendor.cjs",
       "electron/anthropic.vendor.cjs",
     ],

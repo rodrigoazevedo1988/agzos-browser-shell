@@ -345,19 +345,38 @@ function readerPageScript(helpers, options) {
         .map((item) => item.trim().split(/\s+/))
         .filter((item) => item[0] && !item[0].startsWith("data:"));
       if (list.length) {
-        list.sort((a, b) => (Number(b[1]?.replace(/\D/g, "")) || 0) - (Number(a[1]?.replace(/\D/g, "")) || 0));
+        list.sort(
+          (a, b) =>
+            (Number(b[1]?.replace(/\D/g, "")) || 0) - (Number(a[1]?.replace(/\D/g, "")) || 0),
+        );
         src = list[0][0];
       }
     }
     // Pixel de rastreio e afins: endereço data: minúsculo, 1x1, avatar e ícone.
-    if (clean && /^data:/i.test(src) && !/^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=]{4000,}/.test(src))
+    if (
+      clean &&
+      /^data:/i.test(src) &&
+      !/^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=]{4000,}/.test(src)
+    )
       src = "";
     const width = img.naturalWidth || img.width || 0;
     const height = img.naturalHeight || img.height || 0;
     const placeholder = Boolean(lazy) && width <= 2;
     if (!src) return;
     if (clean && !placeholder && ((width && width < 80) || (height && height < 60))) return;
-    if (clean && /(^|[/._-])(avatar|sprite|logo|icon|favicon|badge|selo|pixel|tracker|1x1|spacer)([/._-]|$)/i.test(new URL(src, document.baseURI).pathname))
+    // URL inválida em src/srcset jogava exceção aqui e derrubava a extração inteira.
+    let path = "";
+    try {
+      path = new URL(src, document.baseURI).pathname;
+    } catch {
+      return;
+    }
+    if (
+      clean &&
+      /(^|[/._-])(avatar|sprite|logo|icon|favicon|badge|selo|pixel|tracker|1x1|spacer)([/._-]|$)/i.test(
+        path,
+      )
+    )
       return;
     blocks.push({ kind: "image", src: absolute(src), alt: img.alt || "", caption });
   };

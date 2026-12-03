@@ -7,6 +7,14 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.4",
+    date: "2026-12-03",
+    items: [
+      "Corrigido: no Windows, o Agzos volta a sair com a assinatura do Widevine. Netflix, Globoplay, Disney+ e outros vídeos com DRM voltam a tocar (a 5.5.3 saiu sem a assinatura).",
+      "Corrigido: na leitura limpa, uma imagem com endereço inválido na página não derruba mais a extração do artigo inteiro.",
+    ],
+  },
+  {
     version: "5.5.3",
     date: "2026-12-03",
     items: [

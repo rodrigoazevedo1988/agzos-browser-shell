@@ -14,7 +14,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const ROOT = process.argv[2] ? path.resolve(process.argv[2]) : fs.mkdtempSync(path.join(os.tmpdir(), "agzos-burlesco-"));
+const ROOT = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : fs.mkdtempSync(path.join(os.tmpdir(), "agzos-burlesco-"));
 const RULES = path.join(ROOT, "rules");
 const BASE = "https://raw.githubusercontent.com/burlesco/burlesco/master/";
 // Sites do Burlesco master (rules/*.js). `oestadodespaulo` é o Estadão e `folhadespaulo`
@@ -93,9 +95,8 @@ fs.mkdirSync(RULES, { recursive: true });
 
   const clean = (value) => JSON.parse(JSON.stringify(value ?? null));
   const list = (value) => (Array.isArray(value) ? value : value ? [value] : []);
-  const unique = (items) => [...new Set(items.map((item) => JSON.stringify(item)))].map((item) =>
-    JSON.parse(item),
-  );
+  const unique = (items) =>
+    [...new Set(items.map((item) => JSON.stringify(item)))].map((item) => JSON.parse(item));
 
   function dedent(src) {
     const [first, ...rest] = src.split("\n");
@@ -124,7 +125,10 @@ fs.mkdirSync(RULES, { recursive: true });
       name: String(rule.name || id),
       matches: clean(rule.matches),
       blockRequests: unique(
-        list(rule.blockRequests).concat(list(userscript.blockRequests), list(firefox.blockRequests)),
+        list(rule.blockRequests).concat(
+          list(userscript.blockRequests),
+          list(firefox.blockRequests),
+        ),
       ),
       setRequestHeader: unique(
         list(rule.setRequestHeader).concat(
@@ -150,7 +154,8 @@ fs.mkdirSync(RULES, { recursive: true });
     rules.push(
       Object.fromEntries(
         Object.entries(merged).filter(
-          ([, value]) => value !== null && value !== false && !(Array.isArray(value) && !value.length),
+          ([, value]) =>
+            value !== null && value !== false && !(Array.isArray(value) && !value.length),
         ),
       ),
     );
@@ -178,7 +183,13 @@ fs.mkdirSync(RULES, { recursive: true });
   console.log("regras:", rules.length);
   console.log("bytes:", fs.statSync("electron/paywall-rules.cjs").size);
   for (const key of ["siteStart", "siteIdle", "privilegedStart", "privilegedIdle"]) {
-    console.log(key + ":", rules.filter((rule) => rule[key]).map((rule) => rule.id).join(", "));
+    console.log(
+      key + ":",
+      rules
+        .filter((rule) => rule[key])
+        .map((rule) => rule.id)
+        .join(", "),
+    );
   }
   if (!process.argv[2]) fs.rmSync(ROOT, { recursive: true, force: true });
 })();
