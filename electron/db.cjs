@@ -130,6 +130,8 @@ const STATE_SECTIONS = [
   // 5.4: feeds (assinaturas, pastas e lidos; os itens ficam no meta feedCache) e agenda.
   "feeds",
   "calendar",
+  // 5.5: grupos de abas salvos (fechados pelo "Fechar grupo", reabertos pelo menu).
+  "tabGroups",
 ];
 const MAX_STATE_BYTES = 2 * 1024 * 1024;
 

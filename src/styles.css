@@ -4,6 +4,7 @@
 @import "./styles-v47.css";
 @import "./styles-v53.css";
 @import "./styles-v54u.css";
+@import "./styles-v55-groups.css";
 @import "./styles-themes.css";
 @import "./styles-v54-feeds.css";
 @import "./styles-v54-dashboard.css";
@@ -9542,8 +9543,22 @@ button.download-name:hover {
   font-weight: 600;
   text-decoration: underline;
 }
-.omnibox-action.reader-button.on {
+.omnibox-action.reader-button.on,
+.omnibox-action.clean-page-button.on {
   color: var(--primary);
+}
+/* 5.5: leitura limpa (aviso de assinante, data e "sempre em leitura neste site"). */
+.reader-restricted {
+  margin: 0 0 1.6em;
+  padding: 0.7em 0.9em;
+  border-left: 3px solid var(--primary);
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+  font-family: "Manrope", "Segoe UI", sans-serif;
+  font-size: 0.8em;
+}
+.reader-auto {
+  white-space: nowrap;
 }
 
 /* 4.6: barra lateral com largura do usuário. Medidas vêm do SideBar (--side-*). */

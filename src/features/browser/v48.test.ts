@@ -220,6 +220,11 @@ describe("4.8 Fase 0: flags por bloco", () => {
       dashboard: true,
       cookie_notices: true,
       history_stats: true,
+      cookie_editor: true,
+      reader_clean: true,
+      volume_boost: true,
+      tab_groups_v2: true,
+      tab_rename: true,
     });
   });
 

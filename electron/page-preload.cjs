@@ -593,7 +593,8 @@ function installLoginWatch() {
 // Painéis laterais (WhatsApp, Discord…) carregam este preload só pelos gestos: o Agzos Key
 // não observa login neles.
 if (!PANEL) installLoginWatch();
-if (TOP) installGestures();
+// 5.5.0: em todo quadro que tem o preload (guias e PWAs com nodeIntegrationInSubFrames).
+installGestures(TOP);
 if (TOP && !PANEL) installSpatialNav();
 
 // --- Navegação espacial (5.4.0, flag spatial_nav) -----------------------------------
@@ -687,10 +688,14 @@ function installSpatialNav() {
 
 // --- Gestos (4.0) ---------------------------------------------------------------
 
-function installGestures() {
+/** `top`: quadro de cima (todos os gestos); nos iframes, só roda, pinça e botões laterais. */
+function installGestures(top) {
   // Mesmos limites de src/features/gestures/gestures.ts.
   const SWIPE_DISTANCE = 160;
   const SWIPE_GAP_MS = 220;
+  const SWIPE_RATIO = 1.5;
+  const SWIPE_VERTICAL = 4;
+  const ROOT_SLACK = 24;
   const PINCH_STEP = 45;
   const STROKE_SEGMENT = 36;
   const WHEEL_TAB_STEP = 50;
@@ -730,33 +735,58 @@ function installGestures() {
     .catch(() => {});
   ipcRenderer.on("agzos:gestures-config", (_event, value) => merge(value));
 
-  const gesture = (name, extra) => send("agzos:gesture", { gesture: name, ...extra });
+  const gesture = (name, extra) => {
+    log("gesto", name, extra || "");
+    send("agzos:gesture", { gesture: name, ...extra });
+  };
 
-  // Digitando num campo (tecla há pouco) ou selecionando texto: nada de gesto.
+  // Diagnóstico (5.5.0): no DevTools da página, `localStorage.agzosGestureDebug = "1"` e
+  // recarregar mostra no console o que o detector viu (roda, motivo de não disparar).
+  let debug = false;
+  try {
+    debug = window.localStorage.getItem("agzosGestureDebug") === "1";
+  } catch {
+    debug = false;
+  }
+  function log(...args) {
+    if (debug) console.info("[agzos gestos]", ...args);
+  }
+
+  // Digitando num campo (tecla há pouco) ou selecionando texto: nada de gesto. Sem
+  // instanceof: o listener também roda em documentos de iframes (outro realm).
   let lastKeyAt = 0;
-  window.addEventListener("keydown", () => (lastKeyAt = Date.now()), true);
+  const onKeyAny = () => (lastKeyAt = Date.now());
   function editable(el) {
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-    if (!el) return false;
+    if (!el || el.nodeType !== 1) return false;
     if (el.isContentEditable) return true;
-    if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
     return (
-      el instanceof HTMLInputElement &&
-      !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(el.type)
+      tag === "INPUT" &&
+      !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(
+        String(el.type || "").toLowerCase(),
+      )
     );
   }
-  const typing = () => Date.now() - lastKeyAt < 1500 && editable(document.activeElement);
+  const typing = (doc = document) =>
+    Date.now() - lastKeyAt < 1500 && editable(doc && doc.activeElement);
   const selecting = () => {
     const selection = window.getSelection ? window.getSelection() : null;
     return Boolean(selection && !selection.isCollapsed && String(selection).trim());
   };
 
-  // Deslizar: só quando ninguém no caminho do cursor ainda rola para aquele lado.
+  // Deslizar: só quando ninguém no caminho do cursor ainda rola para aquele lado. A raiz
+  // com sobra de até ROOT_SLACK px não conta: no Windows a barra de rolagem clássica faz
+  // `100vw` passar da largura e travava o deslizar para a frente em muitos sites.
   function scrollsHorizontally(target, deltaX) {
-    for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    for (let el = target && target.nodeType === 1 ? target : null; el; el = el.parentElement) {
       if (el.scrollWidth <= el.clientWidth + 1) continue;
-      const overflow = getComputedStyle(el).overflowX;
-      const root = el === document.scrollingElement || el === document.documentElement;
+      const doc = el.ownerDocument;
+      const root = el === doc.scrollingElement || el === doc.documentElement;
+      if (root && el.scrollWidth - el.clientWidth <= ROOT_SLACK) continue;
+      const view = doc.defaultView || window;
+      const overflow = view.getComputedStyle(el).overflowX;
       if (!root && overflow !== "auto" && overflow !== "scroll") continue;
       if (deltaX < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) {
         return true;
@@ -765,67 +795,122 @@ function installGestures() {
     return false;
   }
 
+  // Mesma regra de createSwipeTracker (src/features/gestures/gestures.ts): soma o deltaX
+  // dos eventos horizontais; evento diagonal (ruído do trackpad no começo e no fim do
+  // movimento) é ignorado; só rolagem vertical de verdade zera a soma.
   let swipeTotal = 0;
   let swipeLast = 0;
   let swipeFired = false;
   let pinchTotal = 0;
-  window.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.ctrlKey) {
-        if (!config.pinch || event.deltaMode !== 0) return;
-        // Ctrl+roda de mouse (passos inteiros, de qualquer tamanho) é do Chromium, que avisa
-        // zoom-changed; pinça vem em deltas fracionários. Assim cada passo sai de um lugar só.
-        if (Number.isInteger(event.deltaY)) return;
-        // Página que trata a pinça (mapas, editores) fica com ela.
-        setTimeout(() => {
-          if (event.defaultPrevented) return;
-          pinchTotal += event.deltaY;
-          if (Math.abs(pinchTotal) < PINCH_STEP) return;
-          gesture("pinch", { direction: pinchTotal < 0 ? 1 : -1 });
-          pinchTotal = 0;
-        }, 0);
-        return;
-      }
-      if (!config.swipe) return;
-      const now = Date.now();
-      if (now - swipeLast > SWIPE_GAP_MS) {
-        swipeTotal = 0;
-        swipeFired = false;
-      }
-      swipeLast = now;
-      if (swipeFired) return;
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) {
-        swipeTotal = 0;
-        return;
-      }
-      if (typing() || scrollsHorizontally(event.target, event.deltaX)) {
-        swipeTotal = 0;
-        return;
-      }
+  function onWheel(event) {
+    if (event.ctrlKey) {
+      if (!config.pinch || event.deltaMode !== 0) return;
+      // Ctrl+roda de mouse (passos inteiros, de qualquer tamanho) é do Chromium, que avisa
+      // zoom-changed; pinça vem em deltas fracionários. Assim cada passo sai de um lugar só.
+      if (Number.isInteger(event.deltaY)) return;
+      // Página que trata a pinça (mapas, editores) fica com ela.
       setTimeout(() => {
-        if (event.defaultPrevented || swipeFired) return;
-        swipeTotal += event.deltaX;
-        if (Math.abs(swipeTotal) < SWIPE_DISTANCE) return;
-        swipeFired = true;
-        gesture(swipeTotal < 0 ? "swipe-right" : "swipe-left");
+        if (event.defaultPrevented) return log("pinça: a página tratou");
+        pinchTotal += event.deltaY;
+        if (Math.abs(pinchTotal) < PINCH_STEP) return;
+        gesture("pinch", { direction: pinchTotal < 0 ? 1 : -1 });
+        pinchTotal = 0;
       }, 0);
-    },
-    { capture: true, passive: true },
-  );
+      return;
+    }
+    if (!config.swipe) return;
+    const now = Date.now();
+    if (now - swipeLast > SWIPE_GAP_MS) {
+      swipeTotal = 0;
+      swipeFired = false;
+    }
+    swipeLast = now;
+    if (swipeFired) return;
+    const dx = Math.abs(event.deltaX);
+    const dy = Math.abs(event.deltaY);
+    if (dx <= dy * SWIPE_RATIO) {
+      if (dy >= SWIPE_VERTICAL && dy > dx) swipeTotal = 0;
+      return;
+    }
+    const doc = event.target && event.target.ownerDocument;
+    if (typing(doc) || scrollsHorizontally(event.target, event.deltaX)) {
+      log("deslizar: rolagem horizontal ou digitando", event.deltaX);
+      swipeTotal = 0;
+      return;
+    }
+    setTimeout(() => {
+      if (event.defaultPrevented) return log("deslizar: a página tratou a roda");
+      if (swipeFired) return;
+      swipeTotal += event.deltaX;
+      log("roda", event.deltaX, event.deltaY, "soma", Math.round(swipeTotal));
+      if (Math.abs(swipeTotal) < SWIPE_DISTANCE) return;
+      swipeFired = true;
+      gesture(swipeTotal < 0 ? "swipe-right" : "swipe-left");
+    }, 0);
+  }
 
   // Botões laterais (XButton1/XButton2 = button 3/4).
-  window.addEventListener(
-    "mouseup",
-    (event) => {
-      if (event.button !== 3 && event.button !== 4) return;
-      if (!config.mouse) return;
-      event.preventDefault();
-      if (typing()) return;
-      gesture(event.button === 3 ? "mouse-back" : "mouse-forward");
-    },
-    true,
-  );
+  function onSideButton(event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    if (!config.mouse) return;
+    event.preventDefault();
+    if (typing(event.target && event.target.ownerDocument)) return;
+    gesture(event.button === 3 ? "mouse-back" : "mouse-forward");
+  }
+
+  // Roda, pinça e botões laterais valem em todo quadro (5.5.0): um app cuja tela é um
+  // iframe (o HTML do Apps Script, apps "embrulhados") manda a roda para o documento do
+  // iframe, e o quadro de cima nunca via nada. Cada documento tem um dono (marca no
+  // mundo isolado, como no Agzos Key): o preload do próprio quadro ou, nos iframes
+  // about:blank sem preload, o quadro que os contém. document.open() apaga os listeners:
+  // o dono arma de novo a cada segundo (o mesmo listener não duplica).
+  const GESTURE_MARK = "__agzosGestureWatch";
+  const GESTURE_TOKEN = Math.random().toString(36).slice(2);
+  function own(doc) {
+    if (!doc) return false;
+    if (doc[GESTURE_MARK]) return doc[GESTURE_MARK] === GESTURE_TOKEN;
+    try {
+      Object.defineProperty(doc, GESTURE_MARK, { value: GESTURE_TOKEN, configurable: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function armDocument(doc) {
+    const win = doc && doc.defaultView;
+    if (!win || !own(doc)) return;
+    win.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    win.addEventListener("mouseup", onSideButton, true);
+    win.addEventListener("keydown", onKeyAny, true);
+  }
+  function armFrames(doc, depth) {
+    if (!doc || depth > 4) return;
+    for (const frame of doc.querySelectorAll("iframe, frame")) {
+      let child = null;
+      try {
+        child = frame.contentDocument;
+      } catch {
+        child = null;
+      }
+      if (!child || !child.defaultView) continue;
+      armDocument(child);
+      armFrames(child, depth + 1);
+    }
+  }
+  armDocument(document);
+  setInterval(() => {
+    if (document.hidden) return;
+    try {
+      armDocument(document);
+      armFrames(document, 0);
+    } catch {
+      // Quadro saindo: na próxima volta.
+    }
+  }, 1000);
+
+  // Daqui para baixo, só o quadro de cima: gestos desenhados, rocker e roda com o botão
+  // direito precisam das coordenadas da página inteira e seguram o menu de contexto.
+  if (!top) return;
 
   // Gesto desenhado com o botão direito. O menu de contexto espera o botão subir: no
   // macOS e no Linux ele abriria no mousedown; sem gesto, o main repete o clique direito.
@@ -1173,7 +1258,8 @@ function installFileActions() {
 /**
  * Visualizador de imagem (4.1.1): imagem aberta direto numa guia (http ou arquivo local)
  * ganha zoom no cursor, arrastar, girar, espelhar, ajustes de cor, fundo, informações,
- * tela cheia e o modo canvas (desenhar, retângulo, seta, texto, desfazer, exportar PNG).
+ * tela cheia e o modo de anotação (caneta, retângulo, seta, texto, desfazer, exportar PNG).
+ * 5.5: copiar, salvar e editar com aviso; dicas próprias (não o title nativo).
  */
 function installImageViewer() {
   const start = () => {
@@ -1190,10 +1276,108 @@ function installImageViewer() {
   } else start();
 }
 
+// --- 5.5 (bloco I): aviso curto na página e bytes de imagens blob: -------------------
+
+/**
+ * Aviso curto no rodapé da guia ("Imagem salva em Downloads", "Imagem copiada"), num
+ * shadow root fechado. O main manda só o texto e, para "Mostrar na pasta", um id; o caminho
+ * nunca chega à página.
+ */
+let toastHost = null;
+function pageToast({ text, tone, id, action } = {}) {
+  if (typeof text !== "string" || !text) return;
+  if (!toastHost || !toastHost.host.isConnected) {
+    const host = document.createElement("div");
+    host.style.cssText =
+      "position:fixed;left:0;right:0;bottom:24px;z-index:2147483647;display:flex;justify-content:center;pointer-events:none";
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `
+<style>
+:host { all: initial; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border-radius: 12px; background: rgba(24,23,22,.94); color: #f4f2ef; font: 13px/1.35 system-ui, sans-serif; box-shadow: 0 8px 28px rgba(0,0,0,.35); opacity: 0; transform: translateY(8px); transition: opacity .18s, transform .18s; }
+.toast.show { opacity: 1; transform: none; }
+.toast.error { background: rgba(120,24,20,.96); }
+.text { overflow-wrap: anywhere; }
+button { flex: none; font: 600 13px/1 system-ui, sans-serif; color: #ff8a73; background: rgba(255,255,255,.1); border: 0; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+button:hover { background: rgba(255,255,255,.18); }
+button[hidden] { display: none; }
+</style>
+<div class="toast" role="status" aria-live="polite"><span class="text"></span><button type="button" hidden></button></div>`;
+    toastHost = {
+      host,
+      box: root.querySelector(".toast"),
+      text: root.querySelector(".text"),
+      button: root.querySelector("button"),
+      id: "",
+      timer: 0,
+    };
+    toastHost.button.addEventListener("click", (event) => {
+      if (!event.isTrusted || !toastHost.id) return;
+      send("agzos:page-toast-action", { id: toastHost.id });
+      toastHost.box.classList.remove("show");
+    });
+    toastHost.box.addEventListener("pointerenter", () => clearTimeout(toastHost.timer));
+    toastHost.box.addEventListener("pointerleave", () => hideToastLater(2500));
+    (document.body ?? document.documentElement).appendChild(host);
+  }
+  toastHost.text.textContent = text.slice(0, 300);
+  toastHost.id = typeof id === "string" ? id : "";
+  toastHost.button.hidden = !toastHost.id || !action;
+  toastHost.button.textContent = typeof action === "string" ? action.slice(0, 40) : "";
+  toastHost.box.classList.toggle("error", tone === "error");
+  // No visualizador, acima da barra de anotações.
+  toastHost.host.style.bottom = document.querySelector("[data-agzos-viewer]") ? "96px" : "24px";
+  toastHost.host.dataset.agzosToast = tone === "error" ? "error" : "ok";
+  requestAnimationFrame(() => toastHost.box.classList.add("show"));
+  hideToastLater(tone === "error" ? 7000 : 5000);
+}
+function hideToastLater(ms) {
+  clearTimeout(toastHost.timer);
+  toastHost.timer = setTimeout(() => toastHost.box.classList.remove("show"), ms);
+}
+
+if (!PANEL && TOP) {
+  ipcRenderer.on("agzos:page-toast", (_event, payload) => {
+    try {
+      pageToast(payload);
+    } catch {
+      // Página sem DOM (descarregando): o aviso some.
+    }
+  });
+  // O blob só existe na origem da página: lido aqui e devolvido ao main, com limite.
+  ipcRenderer.on("agzos:image-blob", async (_event, { id, url } = {}) => {
+    let bytes = null;
+    try {
+      if (typeof url === "string" && url.startsWith("blob:")) {
+        const blob = await (await fetch(url)).blob();
+        if (blob.size > 0 && blob.size <= 60 * 1024 * 1024) {
+          bytes = new Uint8Array(await blob.arrayBuffer());
+        }
+      }
+    } catch {
+      bytes = null;
+    }
+    send("agzos:image-blob-reply", { id, bytes });
+  });
+}
+
+const VIEWER_BACKGROUNDS = [
+  ["dark", "Escuro"],
+  ["light", "Claro"],
+  ["checker", "Xadrez"],
+];
+
 function buildImageViewer(image, original, type) {
-  const name = decodeURIComponent(location.pathname.split("/").pop() || "imagem");
+  const rawName = location.protocol === "data:" ? "" : location.pathname.split("/").pop() || "";
+  let name = "imagem";
+  try {
+    name = decodeURIComponent(rawName) || "imagem";
+  } catch {
+    name = rawName || "imagem";
+  }
   const host = document.createElement("div");
-  host.style.cssText = "position:fixed;inset:0;z-index:2147483647";
+  host.style.cssText = "position:fixed;inset:0;z-index:2147483646";
+  host.dataset.agzosViewer = "";
   const root = host.attachShadow({ mode: "closed" });
   original.style.display = "none";
   document.body.style.margin = "0";
@@ -1209,89 +1393,122 @@ function buildImageViewer(image, original, type) {
 .stage[data-bg="checker"] { background: repeating-conic-gradient(#3a3a3a 0% 25%, #2a2a2a 0% 50%) 0 0 / 24px 24px; }
 .stage.drag { cursor: grabbing; }
 .stage.draw { cursor: crosshair; }
+.stage.draw[data-tool="text"] { cursor: text; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.bar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 2px; align-items: center; padding: 4px; border-radius: 12px; background: rgba(24,23,22,.88); color: #eee; box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: opacity .2s; max-width: calc(100% - 24px); overflow-x: auto; }
+.bar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; align-items: center; padding: 4px; border-radius: 12px; background: rgba(24,23,22,.9); color: #eee; box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: opacity .2s; width: max-content; max-width: calc(100% - 24px); }
 .bar.idle { opacity: 0; pointer-events: none; }
+.bar[hidden] { display: none; }
 .bar.canvas-bar { top: auto; bottom: 12px; }
 button, select { color: inherit; background: transparent; border: 0; border-radius: 8px; padding: 6px 8px; cursor: pointer; white-space: nowrap; }
-button:hover, button.on { background: rgba(255,255,255,.14); }
+button:hover:not(:disabled), button.on { background: rgba(255,255,255,.14); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #ff8a73; outline-offset: 1px; }
 button.on { color: #ff8a73; }
-.sep { width: 1px; height: 20px; background: rgba(255,255,255,.18); margin: 0 4px; }
+button:disabled { opacity: .4; cursor: default; }
+button.busy { opacity: .6; cursor: progress; }
+select { background: rgba(255,255,255,.06); }
+select option { background: #222; color: #eee; }
+.sep { flex: none; width: 1px; height: 20px; background: rgba(255,255,255,.18); margin: 0 4px; }
 .zoom { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
-.panel { position: absolute; right: 12px; top: 64px; width: 240px; padding: 12px; border-radius: 12px; background: rgba(24,23,22,.94); color: #eee; display: grid; gap: 10px; }
+.hint { padding: 0 8px; color: #bbb; white-space: nowrap; }
+.panel { position: absolute; right: 12px; top: 64px; width: 260px; padding: 12px; border-radius: 12px; background: rgba(24,23,22,.94); color: #eee; display: grid; gap: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
 .panel[hidden] { display: none; }
-.panel label { display: grid; gap: 4px; }
-.panel input[type=range] { width: 100%; }
+.panel h2 { margin: 0; font-weight: 600; }
+.panel label { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+.panel label input { grid-column: 1 / -1; }
+.panel output { color: #aaa; font-variant-numeric: tabular-nums; }
+.panel input[type=range] { width: 100%; accent-color: #ff8a73; }
+.panel .reset-filters { justify-self: start; background: rgba(255,255,255,.08); }
 .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; }
 .panel dt { color: #aaa; }
 .panel dd { margin: 0; word-break: break-all; }
 input[type=color] { width: 28px; height: 28px; border: 0; background: none; padding: 0; cursor: pointer; }
+.tip { position: absolute; z-index: 3; max-width: 280px; padding: 6px 9px; border-radius: 8px; background: #f4f2ef; color: #1b1a19; font-size: 12px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.3); opacity: 0; transition: opacity .12s; }
+.tip.show { opacity: 1; }
+.text-entry { position: absolute; z-index: 2; min-width: 160px; padding: 4px 6px; border-radius: 6px; border: 1px dashed rgba(255,255,255,.7); background: rgba(0,0,0,.35); outline: none; }
 </style>
 <div class="stage" data-bg="dark"><canvas></canvas></div>
-<div class="bar" role="toolbar" aria-label="Visualizador de imagem">
-  <button data-act="out" title="Diminuir (−)">−</button>
-  <button data-act="fit" class="zoom" title="Ajustar à tela (0)">100%</button>
-  <button data-act="in" title="Aumentar (+)">+</button>
-  <button data-act="actual" title="Tamanho real (1)">1:1</button>
+<div class="bar main-bar" role="toolbar" aria-label="Visualizador de imagem">
+  <button data-act="out" data-tip="Diminuir o zoom (−)">−</button>
+  <button data-act="fit" class="zoom" data-tip="Ajustar à tela (0). O número é o zoom atual">100%</button>
+  <button data-act="in" data-tip="Aumentar o zoom (+)">+</button>
+  <button data-act="actual" data-tip="Tamanho real, 100 % (1)">1:1</button>
   <span class="sep"></span>
-  <button data-act="rotl" title="Girar à esquerda (Shift+R)">⟲</button>
-  <button data-act="rotr" title="Girar à direita (R)">⟳</button>
-  <button data-act="fliph" title="Espelhar na horizontal (H)">⇋</button>
-  <button data-act="flipv" title="Espelhar na vertical (V)">⇵</button>
+  <button data-act="rotl" data-tip="Girar à esquerda (Shift+R)">⟲</button>
+  <button data-act="rotr" data-tip="Girar à direita (R)">⟳</button>
+  <button data-act="fliph" data-tip="Espelhar na horizontal (H)">⇋</button>
+  <button data-act="flipv" data-tip="Espelhar na vertical (V)">⇵</button>
   <span class="sep"></span>
-  <button data-act="adjust" title="Ajustes de cor">Ajustes</button>
-  <button data-act="bg" title="Fundo: escuro, claro ou xadrez (B)">Fundo</button>
-  <button data-act="info" title="Informações (I)">Info</button>
-  <button data-act="canvas" title="Modo canvas: desenhar e anotar (C)">Canvas</button>
-  <button data-act="edit" title="Editar no Agzos Imagem">Editar</button>
-  <button data-act="full" title="Tela cheia (F)">⛶</button>
-  <button data-act="reset" title="Desfazer giros, zoom e ajustes">Restaurar</button>
+  <button data-act="adjust" data-tip="Brilho, contraste, saturação e cores (J)">Ajustes</button>
+  <button data-act="bg" class="bg" data-tip="Trocar o fundo: escuro, claro ou xadrez (B)">Fundo: Escuro</button>
+  <button data-act="info" data-tip="Nome, dimensões, tipo e endereço da imagem (I)">Info</button>
+  <button data-act="canvas" data-tip="Anotar: caneta, marca-texto, retângulo, seta e texto (C)">Anotar</button>
+  <span class="sep"></span>
+  <button data-act="copy" data-tip="Copiar a imagem como está na tela, com giros, cores e anotações">Copiar</button>
+  <button data-act="save" data-tip="Salvar o arquivo original no computador (S)">Salvar</button>
+  <button data-act="edit" data-tip="Abrir no Agzos Imagem: camadas, recorte e filtros (E)">Editar</button>
+  <button data-act="full" data-tip="Tela cheia (F)">⛶</button>
+  <button data-act="reset" data-tip="Voltar ao zoom, giro, espelho e cores originais (as anotações ficam)">Restaurar</button>
 </div>
-<div class="bar canvas-bar" role="toolbar" aria-label="Canvas" hidden>
-  <button data-tool="pen" class="on" title="Caneta">Caneta</button>
-  <button data-tool="marker" title="Marca-texto">Marca-texto</button>
-  <button data-tool="rect" title="Retângulo">Retângulo</button>
-  <button data-tool="arrow" title="Seta">Seta</button>
-  <button data-tool="text" title="Texto">Texto</button>
+<div class="bar canvas-bar" role="toolbar" aria-label="Anotações" hidden>
+  <button data-tool="pen" class="on" data-tip="Caneta: desenho livre (P)">Caneta</button>
+  <button data-tool="marker" data-tip="Marca-texto: traço largo e transparente (M)">Marca-texto</button>
+  <button data-tool="rect" data-tip="Retângulo: arraste para desenhar (Q)">Retângulo</button>
+  <button data-tool="arrow" data-tip="Seta: arraste do início até a ponta (A)">Seta</button>
+  <button data-tool="text" data-tip="Texto: clique na imagem e escreva; Enter confirma (T)">Texto</button>
   <span class="sep"></span>
-  <input type="color" value="#ff3b30" title="Cor" />
-  <select title="Espessura"><option value="2">Fina</option><option value="5" selected>Média</option><option value="10">Grossa</option></select>
+  <input type="color" value="#ff3b30" aria-label="Cor" data-tip="Cor da anotação" />
+  <select aria-label="Espessura" data-tip="Espessura do traço e tamanho do texto"><option value="2">Fina</option><option value="5" selected>Média</option><option value="10">Grossa</option></select>
   <span class="sep"></span>
-  <button data-act="undo" title="Desfazer (Ctrl+Z)">Desfazer</button>
-  <button data-act="clear" title="Apagar as anotações">Limpar</button>
-  <button data-act="export" title="Salvar a imagem com as anotações (PNG)">Exportar PNG</button>
-  <button data-act="canvas" title="Sair do canvas (Esc)">Sair</button>
+  <button data-act="undo" data-tip="Desfazer a última anotação (Ctrl+Z)" disabled>Desfazer</button>
+  <button data-act="clear" data-tip="Apagar todas as anotações (dá para desfazer)" disabled>Limpar</button>
+  <button data-act="export" data-tip="Salvar uma cópia em PNG com giros, cores e anotações">Exportar PNG</button>
+  <button data-act="canvas" data-tip="Concluir as anotações (Esc); elas continuam na imagem">Concluir</button>
 </div>
-<div class="panel" data-panel="adjust" hidden>
-  <label>Brilho <input type="range" data-filter="brightness" min="0" max="200" value="100" /></label>
-  <label>Contraste <input type="range" data-filter="contrast" min="0" max="200" value="100" /></label>
-  <label>Saturação <input type="range" data-filter="saturate" min="0" max="200" value="100" /></label>
-  <label>Tons de cinza <input type="range" data-filter="grayscale" min="0" max="100" value="0" /></label>
-  <label>Inverter <input type="range" data-filter="invert" min="0" max="100" value="0" /></label>
+<div class="panel" data-panel="adjust" role="dialog" aria-label="Ajustes de cor" hidden>
+  <h2>Ajustes de cor</h2>
+  <label>Brilho <output data-out="brightness">100%</output><input type="range" data-filter="brightness" min="0" max="200" value="100" /></label>
+  <label>Contraste <output data-out="contrast">100%</output><input type="range" data-filter="contrast" min="0" max="200" value="100" /></label>
+  <label>Saturação <output data-out="saturate">100%</output><input type="range" data-filter="saturate" min="0" max="200" value="100" /></label>
+  <label>Tons de cinza <output data-out="grayscale">0%</output><input type="range" data-filter="grayscale" min="0" max="100" value="0" /></label>
+  <label>Inverter cores <output data-out="invert">0%</output><input type="range" data-filter="invert" min="0" max="100" value="0" /></label>
+  <button class="reset-filters" data-act="resetFilters" data-tip="Volta todos os ajustes de cor ao original">Zerar ajustes</button>
 </div>
-<div class="panel" data-panel="info" hidden><dl></dl></div>`;
+<div class="panel" data-panel="info" role="dialog" aria-label="Informações da imagem" hidden><h2>Informações</h2><dl></dl></div>
+<div class="tip" role="tooltip"></div>`;
 
   const stage = root.querySelector(".stage");
   const canvas = root.querySelector("canvas");
-  const bar = root.querySelector(".bar");
+  const bar = root.querySelector(".main-bar");
   const canvasBar = root.querySelector(".canvas-bar");
   const zoomLabel = root.querySelector(".zoom");
   const color = root.querySelector("input[type=color]");
   const width = root.querySelector("select");
+  const tip = root.querySelector(".tip");
   const g = canvas.getContext("2d");
   const W = image.naturalWidth;
   const H = image.naturalHeight;
-  const filters = { brightness: 100, contrast: 100, saturate: 100, grayscale: 0, invert: 0 };
+  const DEFAULT_FILTERS = {
+    brightness: 100,
+    contrast: 100,
+    saturate: 100,
+    grayscale: 0,
+    invert: 0,
+  };
+  const filters = { ...DEFAULT_FILTERS };
   const view = { scale: 1, x: 0, y: 0, rot: 0, fx: 1, fy: 1 };
   const shapes = [];
+  // Desfazer: cada passo é "add" (uma anotação) ou "clear" (com as que foram apagadas).
+  const history = [];
   let mode = "view";
   let tool = "pen";
-  let backgrounds = ["dark", "light", "checker"];
+  let background = 0;
+  let textEntry = null;
 
   const filterText = () =>
     `brightness(${filters.brightness}%) contrast(${filters.contrast}%) saturate(${filters.saturate}%) grayscale(${filters.grayscale}%) invert(${filters.invert}%)`;
   const rotated = () => view.rot % 180 !== 0;
   const size = () => ({ w: stage.clientWidth, h: stage.clientHeight });
+  const button = (act) => root.querySelector(`.main-bar [data-act="${act}"]`);
 
   function fitScale(upscale) {
     const { w, h } = size();
@@ -1319,6 +1536,7 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
       .transformPoint(new DOMPoint(clientX - rect.left, clientY - rect.top));
     return { x: point.x + W / 2, y: point.y + H / 2 };
   }
+  const textSize = (strokeWidth) => Math.max(14, strokeWidth * 6);
 
   function drawShapes(context) {
     for (const shape of shapes) {
@@ -1335,6 +1553,7 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
       if (shape.tool === "pen" || shape.tool === "marker") {
         context.beginPath();
         shape.points.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+        if (shape.points.length === 1) context.lineTo(shape.points[0].x + 0.1, shape.points[0].y);
         context.stroke();
       } else if (shape.tool === "rect") {
         const [a, b] = shape.points;
@@ -1352,12 +1571,54 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
         context.lineTo(b.x - head * Math.cos(angle + 0.45), b.y - head * Math.sin(angle + 0.45));
         context.stroke();
       } else if (shape.tool === "text") {
-        context.font = `${Math.max(14, shape.width * 6)}px system-ui, sans-serif`;
+        // Texto escrito com a imagem girada/espelhada fica legível como foi escrito.
+        const [origin] = shape.points;
+        context.translate(origin.x, origin.y);
+        context.scale(shape.fx ?? 1, shape.fy ?? 1);
+        context.rotate((-(shape.rot ?? 0) * Math.PI) / 180);
+        context.translate(-origin.x, -origin.y);
+        context.font = `${textSize(shape.width)}px system-ui, sans-serif`;
         context.textBaseline = "top";
-        context.fillText(shape.text, shape.points[0].x, shape.points[0].y);
+        String(shape.text)
+          .split("\n")
+          .forEach((line, index) =>
+            context.fillText(
+              line,
+              shape.points[0].x,
+              shape.points[0].y + index * textSize(shape.width) * 1.2,
+            ),
+          );
       }
       context.restore();
     }
+  }
+
+  function syncButtons() {
+    zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
+    button("actual").classList.toggle("on", Math.abs(view.scale - 1) < 0.001);
+    button("fliph").classList.toggle("on", view.fx < 0);
+    button("flipv").classList.toggle("on", view.fy < 0);
+    button("canvas").classList.toggle("on", mode === "canvas");
+    button("adjust").classList.toggle("on", !root.querySelector('[data-panel="adjust"]').hidden);
+    button("info").classList.toggle("on", !root.querySelector('[data-panel="info"]').hidden);
+    button("full").classList.toggle("on", Boolean(document.fullscreenElement));
+    button("bg").textContent = `Fundo: ${VIEWER_BACKGROUNDS[background][1]}`;
+    root.querySelector('[data-act="undo"]').disabled = history.length === 0;
+    root.querySelector('[data-act="clear"]').disabled = shapes.length === 0;
+    for (const item of root.querySelectorAll("[data-tool]"))
+      item.classList.toggle("on", item.dataset.tool === tool);
+    stage.dataset.tool = tool;
+    host.dataset.state = JSON.stringify({
+      mode,
+      tool,
+      zoom: Math.round(view.scale * 100),
+      rot: view.rot,
+      fx: view.fx,
+      fy: view.fy,
+      bg: VIEWER_BACKGROUNDS[background][0],
+      shapes: shapes.length,
+      filters: { ...filters },
+    });
   }
 
   function draw() {
@@ -1378,7 +1639,7 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
     g.filter = "none";
     g.translate(-W / 2, -H / 2);
     drawShapes(g);
-    zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
+    syncButtons();
   }
 
   function zoomAt(factor, clientX, clientY) {
@@ -1394,11 +1655,12 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
 
   function showInfo() {
     const dl = root.querySelector('[data-panel="info"] dl');
+    const address = location.protocol === "data:" ? "imagem embutida (data:)" : location.href;
     const rows = [
       ["Nome", name],
       ["Dimensões", `${W} × ${H} px`],
       ["Tipo", type.replace("image/", "").toUpperCase()],
-      ["Endereço", location.href.split("?")[0]],
+      ["Endereço", address.split("?")[0].slice(0, 300)],
     ];
     dl.textContent = "";
     for (const [term, value] of rows) {
@@ -1410,63 +1672,169 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
     }
   }
 
-  async function exportPng() {
+  /** PNG da imagem como está (giros, espelhos, cores e anotações), em bytes. */
+  async function renderPng() {
     const out = document.createElement("canvas");
     out.width = rotated() ? H : W;
     out.height = rotated() ? W : H;
     const context = out.getContext("2d");
-    context.translate(out.width / 2, out.height / 2);
-    context.rotate((view.rot * Math.PI) / 180);
-    context.scale(view.fx, view.fy);
-    let source = image;
-    const paint = () => {
+    const paint = (source) => {
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.clearRect(0, 0, out.width, out.height);
+      context.translate(out.width / 2, out.height / 2);
+      context.rotate((view.rot * Math.PI) / 180);
+      context.scale(view.fx, view.fy);
       context.filter = filterText();
       context.drawImage(source, -W / 2, -H / 2);
       context.filter = "none";
       context.translate(-W / 2, -H / 2);
       drawShapes(context);
     };
-    paint();
-    let blob = await new Promise((resolve) => {
-      try {
-        out.toBlob(resolve, "image/png");
-      } catch {
-        resolve(null);
-      }
-    });
+    const toBlob = () =>
+      new Promise((resolve) => {
+        try {
+          out.toBlob(resolve, "image/png");
+        } catch {
+          resolve(null);
+        }
+      });
+    paint(image);
+    let blob = await toBlob();
     if (!blob) {
       // Imagem de outra origem (file://): o main entrega os bytes desta própria página.
       const bytes = await ipcRenderer.invoke("agzos:image-bytes").catch(() => null);
-      if (!bytes) return;
-      source = await createImageBitmap(new Blob([bytes]));
-      context.setTransform(1, 0, 0, 1, 0, 0);
-      context.clearRect(0, 0, out.width, out.height);
-      context.translate(out.width / 2, out.height / 2);
-      context.rotate((view.rot * Math.PI) / 180);
-      context.scale(view.fx, view.fy);
-      paint();
-      blob = await new Promise((resolve) => out.toBlob(resolve, "image/png"));
+      if (!bytes) return null;
+      paint(await createImageBitmap(new Blob([bytes])));
+      blob = await toBlob();
     }
-    if (!blob) return;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${name.replace(/\.[^.]+$/, "")}-editada.png`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   }
 
-  function toggleCanvas() {
-    mode = mode === "canvas" ? "view" : "canvas";
+  /** Botão ocupado enquanto o main trabalha; o aviso do resultado vem do main. */
+  async function busy(act, job) {
+    const target = button(act) ?? root.querySelector(`[data-act="${act}"]`);
+    if (target?.classList.contains("busy")) return;
+    target?.classList.add("busy");
+    try {
+      await job();
+    } catch {
+      pageToast({ text: "Não foi possível concluir a ação.", tone: "error" });
+    } finally {
+      target?.classList.remove("busy");
+    }
+  }
+  const viewer = (payload) => ipcRenderer.invoke("agzos:image-viewer", payload);
+  async function withPng(action) {
+    const bytes = await renderPng();
+    if (!bytes) {
+      pageToast({ text: "Não foi possível gerar o PNG desta imagem.", tone: "error" });
+      return;
+    }
+    await viewer({ action, bytes, name });
+  }
+
+  function setMode(next) {
+    commitText();
+    mode = next;
     canvasBar.hidden = mode !== "canvas";
     stage.classList.toggle("draw", mode === "canvas");
-    root.querySelector('[data-act="canvas"]').classList.toggle("on", mode === "canvas");
+    if (mode === "canvas") bar.classList.remove("idle");
+    else wake();
+    draw();
   }
+  const toggleCanvas = () => setMode(mode === "canvas" ? "view" : "canvas");
 
   function togglePanel(nameOf) {
     for (const panel of root.querySelectorAll(".panel")) {
       panel.hidden = panel.dataset.panel !== nameOf || !panel.hidden;
     }
     if (nameOf === "info") showInfo();
+    placePanels();
+    syncButtons();
+  }
+
+  /** Painéis logo abaixo da barra de cima (que quebra em duas linhas em janela estreita). */
+  function placePanels() {
+    const top = `${Math.round(bar.getBoundingClientRect().bottom + 8)}px`;
+    for (const panel of root.querySelectorAll(".panel")) panel.style.top = top;
+  }
+
+  function setFilters(values) {
+    Object.assign(filters, values);
+    for (const input of root.querySelectorAll("[data-filter]")) {
+      input.value = filters[input.dataset.filter];
+      root.querySelector(`[data-out="${input.dataset.filter}"]`).textContent =
+        `${filters[input.dataset.filter]}%`;
+    }
+  }
+
+  function addShape(shape) {
+    shapes.push(shape);
+    history.push({ type: "add", shape });
+  }
+
+  /** Texto: campo na posição do clique; Enter confirma, Shift+Enter quebra, Esc cancela. */
+  function openTextEntry(clientX, clientY) {
+    commitText();
+    const point = toImage(clientX, clientY);
+    const field = document.createElement("textarea");
+    field.className = "text-entry";
+    field.rows = 1;
+    field.setAttribute("aria-label", "Texto da anotação");
+    field.placeholder = "Escreva e tecle Enter";
+    const rect = stage.getBoundingClientRect();
+    field.style.left = `${clientX - rect.left}px`;
+    field.style.top = `${clientY - rect.top}px`;
+    field.style.color = color.value;
+    field.style.font = `${Math.max(13, textSize(Number(width.value)) * view.scale)}px system-ui, sans-serif`;
+    textEntry = {
+      field,
+      point,
+      color: color.value,
+      width: Number(width.value),
+      rot: view.rot,
+      fx: view.fx,
+      fy: view.fy,
+    };
+    field.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        commitText();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        cancelText();
+      }
+    });
+    field.addEventListener("blur", () => commitText());
+    root.appendChild(field);
+    setTimeout(() => field.focus(), 0);
+  }
+  function commitText() {
+    if (!textEntry) return;
+    const { field, point } = textEntry;
+    const text = field.value.trim();
+    const entry = textEntry;
+    textEntry = null;
+    field.remove();
+    if (text) {
+      addShape({
+        tool: "text",
+        color: entry.color,
+        width: entry.width,
+        points: [point],
+        text,
+        rot: entry.rot,
+        fx: entry.fx,
+        fy: entry.fy,
+      });
+    }
+    draw();
+  }
+  function cancelText() {
+    if (!textEntry) return;
+    textEntry.field.remove();
+    textEntry = null;
   }
 
   const actions = {
@@ -1493,81 +1861,136 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
     adjust: () => togglePanel("adjust"),
     info: () => togglePanel("info"),
     bg: () => {
-      backgrounds = [...backgrounds.slice(1), backgrounds[0]];
-      stage.dataset.bg = backgrounds[0];
+      background = (background + 1) % VIEWER_BACKGROUNDS.length;
+      stage.dataset.bg = VIEWER_BACKGROUNDS[background][0];
+      syncButtons();
     },
     canvas: toggleCanvas,
     full: () =>
       document.fullscreenElement ? void document.exitFullscreen() : void host.requestFullscreen(),
+    resetFilters: () => {
+      setFilters(DEFAULT_FILTERS);
+      draw();
+    },
     reset: () => {
-      Object.assign(filters, {
-        brightness: 100,
-        contrast: 100,
-        saturate: 100,
-        grayscale: 0,
-        invert: 0,
-      });
-      for (const input of root.querySelectorAll("[data-filter]"))
-        input.value = filters[input.dataset.filter];
+      setFilters(DEFAULT_FILTERS);
       view.rot = 0;
       view.fx = 1;
       view.fy = 1;
       center(fitScale(false));
     },
     undo: () => {
-      shapes.pop();
+      const step = history.pop();
+      if (!step) return;
+      if (step.type === "add") {
+        const index = shapes.lastIndexOf(step.shape);
+        if (index >= 0) shapes.splice(index, 1);
+      } else if (step.type === "clear") {
+        shapes.push(...step.shapes);
+      }
       draw();
     },
     clear: () => {
-      shapes.length = 0;
+      if (!shapes.length) return;
+      history.push({ type: "clear", shapes: shapes.splice(0) });
       draw();
     },
-    export: () => void exportPng(),
-    // 5.0.3: abre o arquivo no Agzos Imagem (o main confere que é a página de um arquivo).
-    edit: () => void ipcRenderer.invoke("imagem:edit-file").catch(() => false),
+    export: () => void busy("export", () => withPng("export")),
+    copy: () => void busy("copy", () => withPng("copy")),
+    save: () => void busy("save", () => viewer({ action: "save" })),
+    // 5.5: site ou arquivo; o main baixa pela session da guia e avisa se não der.
+    edit: () => void busy("edit", () => viewer({ action: "edit" })),
+  };
+
+  const chooseTool = (next) => {
+    commitText();
+    tool = next;
+    syncButtons();
   };
 
   root.addEventListener("click", (event) => {
-    const button = event.target instanceof Element ? event.target.closest("button") : null;
-    if (!button) return;
-    if (button.dataset.act) actions[button.dataset.act]?.();
-    if (button.dataset.tool) {
-      tool = button.dataset.tool;
-      for (const item of root.querySelectorAll("[data-tool]"))
-        item.classList.toggle("on", item === button);
-    }
+    const target = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!target || target.disabled) return;
+    hideTip();
+    if (target.dataset.act) actions[target.dataset.act]?.();
+    if (target.dataset.tool) chooseTool(target.dataset.tool);
   });
   root.addEventListener("input", (event) => {
     const input = event.target;
     if (input?.dataset?.filter) {
-      filters[input.dataset.filter] = Number(input.value);
+      setFilters({ [input.dataset.filter]: Number(input.value) });
       draw();
     }
   });
 
+  // Dicas do app (não o title nativo): aparecem depois de um instante, abaixo da barra de
+  // cima e acima da de anotações.
+  let tipTimer = 0;
+  let tipFor = null;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tipFor = null;
+    tip.classList.remove("show");
+    delete host.dataset.tip;
+  }
+  function showTip(target) {
+    const text = target.dataset.tip;
+    if (!text) return;
+    tipFor = target;
+    tip.textContent = text;
+    const rect = target.getBoundingClientRect();
+    const box = tip.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(8, rect.left + rect.width / 2 - box.width / 2),
+      window.innerWidth - box.width - 8,
+    );
+    // Abaixo da barra de cima inteira (ela pode ter duas linhas) e acima da de anotações.
+    const owner = (target.closest(".bar, .panel") ?? target).getBoundingClientRect();
+    const below = !target.closest(".canvas-bar");
+    tip.style.left = `${left}px`;
+    tip.style.top = below ? `${owner.bottom + 6}px` : `${owner.top - box.height - 6}px`;
+    tip.classList.add("show");
+    host.dataset.tip = text;
+  }
+  root.addEventListener("pointerover", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("[data-tip]") : null;
+    if (!target || target === tipFor) return;
+    hideTip();
+    tipFor = target;
+    tipTimer = setTimeout(() => showTip(target), 450);
+  });
+  root.addEventListener("pointerout", (event) => {
+    const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (tipFor && next && tipFor.contains(next)) return;
+    hideTip();
+  });
+  root.addEventListener("focusin", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("[data-tip]") : null;
+    if (target && target.matches(":focus-visible")) showTip(target);
+  });
+  root.addEventListener("focusout", hideTip);
+
   let drag = null;
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
+    if (mode === "canvas" && tool === "text") {
+      event.preventDefault();
+      openTextEntry(event.clientX, event.clientY);
+      return;
+    }
+    commitText();
     stage.setPointerCapture(event.pointerId);
     if (mode === "canvas") {
       const point = toImage(event.clientX, event.clientY);
-      if (tool === "text") {
-        const text = window.prompt("Texto da anotação:");
-        if (text)
-          shapes.push({
-            tool,
-            color: color.value,
-            width: Number(width.value),
-            points: [point],
-            text,
-          });
-        draw();
-        return;
-      }
-      drag = {
-        shape: { tool, color: color.value, width: Number(width.value), points: [point, point] },
+      const shape = {
+        tool,
+        color: color.value,
+        width: Number(width.value),
+        points: tool === "pen" || tool === "marker" ? [point] : [point, point],
       };
-      shapes.push(drag.shape);
+      drag = { shape };
+      addShape(shape);
+      draw();
       return;
     }
     drag = { x: event.clientX, y: event.clientY, vx: view.x, vy: view.y };
@@ -1612,11 +2035,17 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
     bar.classList.remove("idle");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (mode === "view" && !bar.matches(":hover")) bar.classList.add("idle");
+      if (mode === "view" && !bar.matches(":hover") && !root.querySelector(".panel:not([hidden])"))
+        bar.classList.add("idle");
     }, 2500);
   }
 
+  document.addEventListener("fullscreenchange", () => syncButtons());
+
   window.addEventListener("keydown", (event) => {
+    if (textEntry) return;
+    // Foco num campo da barra (cor, espessura): as letras não viram atalho.
+    if (root.activeElement?.matches("input, select, textarea")) return;
     if (event.ctrlKey || event.metaKey || event.altKey) {
       if (
         (event.ctrlKey || event.metaKey) &&
@@ -1638,22 +2067,41 @@ input[type=color] { width: 28px; height: 28px; border: 0; background: none; padd
       R: "rotl",
       h: "fliph",
       v: "flipv",
+      j: "adjust",
       b: "bg",
       i: "info",
       c: "canvas",
+      s: "save",
+      e: "edit",
       f: "full",
     };
-    if (event.key === "Escape" && mode === "canvas") {
-      toggleCanvas();
+    const tools = { p: "pen", m: "marker", q: "rect", a: "arrow", t: "text" };
+    if (event.key === "Escape") {
+      if (mode === "canvas") {
+        setMode("view");
+        return;
+      }
+      if (root.querySelector(".panel:not([hidden])")) {
+        togglePanel("");
+        return;
+      }
+    }
+    if (mode === "canvas" && tools[event.key]) {
+      event.preventDefault();
+      chooseTool(tools[event.key]);
       return;
     }
     const act = keys[event.key];
     if (act) {
       event.preventDefault();
+      wake();
       actions[act]();
     }
   });
-  new ResizeObserver(() => draw()).observe(stage);
+  new ResizeObserver(() => {
+    draw();
+    placePanels();
+  }).observe(stage);
   document.title = `${name} (${W}×${H})`;
   center(fitScale(false));
   wake();

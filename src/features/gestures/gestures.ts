@@ -259,6 +259,13 @@ export function isGestureId(value: unknown): value is GestureId {
 export const SWIPE_DISTANCE = 160;
 /** Pausa (ms) que encerra um movimento do trackpad. */
 export const SWIPE_GAP_MS = 220;
+/** Evento conta como horizontal quando |deltaX| > |deltaY| × SWIPE_RATIO. */
+export const SWIPE_RATIO = 1.5;
+/**
+ * 5.5.0: só rolagem vertical de verdade (|deltaY| ≥ este valor e maior que o horizontal)
+ * zera a soma; evento diagonal menor é ruído do trackpad e só é ignorado.
+ */
+export const SWIPE_VERTICAL = 4;
 /** Pinça acumulada (deltaY) por passo de zoom. */
 export const PINCH_STEP = 45;
 /** Segmento mínimo (px) de um traço do gesto desenhado. */
@@ -271,6 +278,9 @@ export const WHEEL_TAB_GAP_MS = 90;
 /**
  * Deslizar com dois dedos: soma o deltaX dos eventos de roda predominantemente
  * horizontais; ao passar do limite dispara uma vez e trava até o movimento acabar.
+ * 5.5.0: trackpads de verdade mandam eventos diagonais pequenos no começo e no fim do
+ * movimento (deltaX 3, deltaY 2); antes cada um zerava a soma e o deslizar raramente
+ * chegava ao limite. Agora são ignorados; só rolagem vertical zera.
  * deltaX < 0 (conteúdo indo para a esquerda = dedos para a direita) → "swipe-right".
  */
 export function createSwipeTracker(now: () => number = Date.now) {
@@ -286,8 +296,10 @@ export function createSwipeTracker(now: () => number = Date.now) {
       }
       last = time;
       if (fired) return null;
-      if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.5) {
-        total = 0;
+      const dx = Math.abs(deltaX);
+      const dy = Math.abs(deltaY);
+      if (dx <= dy * SWIPE_RATIO) {
+        if (dy >= SWIPE_VERTICAL && dy > dx) total = 0;
         return null;
       }
       total += deltaX;

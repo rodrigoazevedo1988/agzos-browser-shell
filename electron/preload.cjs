@@ -261,6 +261,14 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   onTunnel: subscribe("agzos:tunnel"),
   inspectorToggle: (id) => ipcRenderer.invoke("inspector:toggle", { id }),
   readerExtract: (id) => ipcRenderer.invoke("reader:extract", { id }),
+  // 5.5 (flag reader_clean): leitura automática e página limpa por site.
+  readerCleanGet: (tabId) => ipcRenderer.invoke("reader-clean:get", { tabId }),
+  readerCleanSet: (tabId, patch) =>
+    ipcRenderer.invoke("reader-clean:set", {
+      tabId,
+      reader: patch?.reader,
+      page: patch?.page,
+    }),
   captureTake: (mode) => ipcRenderer.invoke("capture:take", { mode }),
   captureCopy: (dataUrl) => ipcRenderer.invoke("capture:copy", { dataUrl }),
   captureSave: (dataUrl) => ipcRenderer.invoke("capture:save", { dataUrl }),
@@ -428,6 +436,19 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   castControl: (sessionId, action, value) =>
     ipcRenderer.invoke("cast:control", { sessionId, action, value }),
   onCastSessions: subscribe("agzos:cast-sessions"),
+  // 5.5: editor de cookies da guia (electron/cookie-editor.cjs). Só o id da guia vai.
+  cookies: (op, payload) =>
+    ["list", "save", "remove", "clear", "copy", "export", "import"].includes(op)
+      ? ipcRenderer.invoke(`cookies:${op}`, payload)
+      : Promise.resolve({ ok: false, error: "op" }),
+  // 5.5: volume por guia (electron/volume.cjs); alvo = webContents.id da guia ou do PWA.
+  volumeList: () => ipcRenderer.invoke("volume:list"),
+  volumeGet: (id) => ipcRenderer.invoke("volume:get", { id }),
+  volumeSet: (target, level) => ipcRenderer.invoke("volume:set", { target, level }),
+  volumeMute: (target, muted) => ipcRenderer.invoke("volume:mute", { target, muted }),
+  volumeRemember: (target, on) => ipcRenderer.invoke("volume:remember", { target, on }),
+  volumeFocus: (target) => ipcRenderer.invoke("volume:focus", { target }),
+  onVolume: subscribe("agzos:volume"),
 });
 
 // Conta Agzos e contas Google (electron/agzos-account.cjs): o token nunca passa por aqui.

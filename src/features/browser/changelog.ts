@@ -7,6 +7,22 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.0",
+    date: "2026-12-03",
+    items: [
+      'Novo: grupos de abas. Marque guias com Ctrl/Shift+clique e use "Adicionar ao grupo" no menu da guia; o chip do grupo tem nome, cor, nova guia no grupo, fixar, mover para outra janela, fechar e desagrupar. Recolhido, mostra só a contagem. As pilhas viraram grupos.',
+      'Novo: menu ⋯ › Grupos de abas, com "Criar novo grupo de abas" (Alt+Shift+P) e os grupos fechados para reabrir depois. Alt+Shift+C abre guia no grupo e Alt+Shift+W fecha o grupo.',
+      "Mudou: o conta-gotas do ColorTools passou para Alt+Shift+E (Alt+Shift+C agora é nova guia no grupo).",
+      'Novo: "Renomear guia" no menu da guia. O nome fica mesmo depois de reiniciar; "Restaurar nome do site" volta ao original.',
+      "Corrigido: na barra lateral vertical o nome do grupo não sai mais cortado.",
+      "Corrigido: deslizar dois dedos e a pinça nos apps (PWAs) instalados, no Mac e no Windows, inclusive em apps dentro de iframe (Apps Script); os botões laterais do mouse voltam e avançam no app.",
+      'Melhorado: menu de imagem com o botão direito. Salvar, copiar e editar funcionam em qualquer imagem e cada ação avisa o que aconteceu, com "Mostrar na pasta" ao salvar. O visualizador ganhou dicas, atalhos, Salvar, Copiar e a ferramenta Texto voltou a funcionar.',
+      'Novo: leitura limpa para portais de notícia. O modo leitura tira anúncios, "leia também" e vídeos automáticos e mostra o texto inteiro que a página trouxe; "Página limpa" esconde as distrações sem sair do site, e dá para deixar ligado por site.',
+      "Novo: editor de cookies (Ferramentas › Editor de cookies, cadeado › Gerenciar cookies ou Alt+Shift+K). Veja, edite, crie, apague, importe e exporte (JSON ou cookies.txt) os cookies do site.",
+      "Novo: volume por guia de 0 % a 600 % (Alt+Shift+V ou o ícone de som da guia), com lista do que está tocando e opção de lembrar por site.",
+    ],
+  },
+  {
     version: "5.4.0",
     date: "2026-12-02",
     items: [

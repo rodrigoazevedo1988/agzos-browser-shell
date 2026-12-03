@@ -22,14 +22,24 @@ export type FeatureShortcutId =
   // 5.4.0: navegação espacial (flag spatial_nav). Não são comandos da casca: o main manda
   // os combos ao page-preload, que só os usa fora de campos de texto.
   | SpatialShortcutId
-  | "ui.autohide";
+  | "ui.autohide"
+  // 5.5: editor de cookies da guia.
+  | "cookies.editor"
+  // 5.5: painel de volume da guia (flag volume_boost).
+  | "volume.panel"
+  // 5.5: grupos de abas (como no Comet: Alt+Shift+P, C e W).
+  | "group.create"
+  | "group.new-tab"
+  | "group.close";
 
 export type SpatialDirection = "left" | "right" | "up" | "down";
 export type SpatialShortcutId = `spatial.${SpatialDirection}`;
 export const SPATIAL_DIRECTIONS: SpatialDirection[] = ["left", "right", "up", "down"];
 
 export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback: string }[] = [
-  { id: "colors.eyedropper", label: "ColorTools: conta-gotas", fallback: "alt+shift+c" },
+  // 5.5: Alt+Shift+C passou para "Nova guia no grupo" (como no Comet); o conta-gotas nasce
+  // em Alt+Shift+E (quem tinha o padrão antigo migra em parseFeaturePrefs).
+  { id: "colors.eyedropper", label: "ColorTools: conta-gotas", fallback: "alt+shift+e" },
   { id: "colors.panel", label: "ColorTools: abrir o painel", fallback: "" },
   // Ctrl+Shift+P já é o picture-in-picture: o PDF Tools nasce em Ctrl+Alt+P.
   { id: "pdf.open", label: "PDF Tools: abrir", fallback: "mod+alt+p" },
@@ -41,7 +51,15 @@ export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback
   { id: "spatial.down", label: "Navegação espacial: abaixo", fallback: "shift+arrowdown" },
   // 5.4: F11 sozinho é a tela cheia; Ctrl+F11 esconde as barras (como no Vivaldi).
   { id: "ui.autohide", label: "Ocultar a interface", fallback: "mod+f11" },
+  { id: "cookies.editor", label: "Editor de cookies", fallback: "alt+shift+k" },
+  { id: "volume.panel", label: "Volume da guia (0 % a 600 %)", fallback: "alt+shift+v" },
+  { id: "group.create", label: "Grupos de abas: criar novo grupo", fallback: "alt+shift+p" },
+  { id: "group.new-tab", label: "Grupos de abas: nova guia no grupo", fallback: "alt+shift+c" },
+  { id: "group.close", label: "Grupos de abas: fechar grupo", fallback: "alt+shift+w" },
 ];
+
+/** Padrão do conta-gotas até a 5.4 (hoje é "Nova guia no grupo"). */
+const LEGACY_EYEDROPPER = "alt+shift+c";
 
 export const isSpatialShortcut = (id: FeatureShortcutId): id is SpatialShortcutId =>
   id.startsWith("spatial.");
@@ -212,8 +230,15 @@ export function parseFeaturePrefs(value: unknown): FeaturePrefs {
     : [];
   const parsedShortcuts = {} as Record<FeatureShortcutId, string>;
   const used = new Set<string>();
+  // 5.5: preferências de antes dos grupos (sem "group.new-tab") com o conta-gotas no padrão
+  // antigo: o conta-gotas vai para o padrão novo e Alt+Shift+C fica com o grupo.
+  const legacy =
+    !("group.new-tab" in shortcuts) && shortcuts["colors.eyedropper"] === LEGACY_EYEDROPPER;
   for (const item of FEATURE_SHORTCUTS) {
-    const combo = item.id in shortcuts ? cleanCombo(shortcuts[item.id]) : item.fallback;
+    const combo =
+      item.id in shortcuts && !(legacy && item.id === "colors.eyedropper")
+        ? cleanCombo(shortcuts[item.id])
+        : item.fallback;
     const next = combo ?? item.fallback;
     // Dois recursos no mesmo combo: o segundo fica sem atalho.
     parsedShortcuts[item.id] = next && used.has(next) ? "" : next;

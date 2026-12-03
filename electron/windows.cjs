@@ -24,10 +24,25 @@ function validBounds(bounds) {
   };
 }
 
+/**
+ * 5.5 (tab_rename): o nome próprio da guia só passa como texto curto, sem quebras; o resto
+ * da guia passa como veio (a casca valida em persistence/snapshot.ts).
+ */
+const TAB_TITLE_LIMIT = 100;
+function validTab(tab) {
+  if (!isObject(tab) || !("customTitle" in tab)) return tab;
+  const { customTitle, ...rest } = tab;
+  const text =
+    typeof customTitle === "string"
+      ? customTitle.replace(/\s+/g, " ").trim().slice(0, TAB_TITLE_LIMIT).trim()
+      : "";
+  return text ? { ...rest, customTitle: text } : rest;
+}
+
 function validSession(session) {
   if (!isObject(session) || !Array.isArray(session.tabs)) return null;
   return {
-    tabs: session.tabs,
+    tabs: session.tabs.map(validTab),
     activeId: Number.isSafeInteger(session.activeId) ? session.activeId : null,
     // 2.0: a casca valida o conteúdo (persistence/snapshot.ts); aqui só a forma.
     ...(Array.isArray(session.groups) ? { groups: session.groups } : {}),

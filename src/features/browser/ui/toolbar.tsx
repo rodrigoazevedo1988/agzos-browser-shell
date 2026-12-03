@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpenText,
+  Eraser,
   Download,
   Cast,
   FileVideo,
@@ -25,6 +26,8 @@ import {
   Rss,
   Puzzle,
   VenetianMask,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import {
   Fragment,
@@ -74,6 +77,11 @@ export type ToolbarProps = {
   /** 4.6: modo leitura (caderno na barra de URL): só quando a página tem artigo legível. */
   reader?: { active: boolean; onToggle: () => void } | null;
   /**
+   * 5.5 (flag reader_clean): página limpa do site (anúncios e distrações escondidos). Só
+   * aparece em artigo ou com a página limpa ligada; `hidden` = blocos escondidos agora.
+   */
+  cleanPage?: { active: boolean; hidden: number; onToggle: () => void } | null;
+  /**
    * 4.7: tema da página (por domínio): lua quando está em Lightning (Dark disponível), sol
    * quando está em Dark (voltar ao Lightning).
    */
@@ -97,6 +105,13 @@ export type ToolbarProps = {
   ytdlp?: { known: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
   /** 6.0: a guia está transmitindo para um Chromecast (abre o controle da transmissão). */
   cast?: { active: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
+  /** 5.5: volume da guia (aparece com som tocando, sem som ou fora dos 100 %). */
+  volume?: {
+    open: boolean;
+    level: number;
+    muted: boolean;
+    onToggle: (anchor: DOMRect) => void;
+  } | null;
   /** 5.4: a página anuncia um feed RSS/Atom: assinar (ou abrir os Feeds, se já assina). */
   feed?: { subscribed: boolean; busy: boolean; title: string; onClick: () => void } | null;
   /** 4.1.1: site com manifesto e service worker: instalar como app (ou abrir o instalado). */
@@ -552,6 +567,45 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
                 aria-pressed={props.reader.active}
               >
                 <BookOpenText />
+              </button>
+            )}
+            {props.cleanPage && (
+              <button
+                type="button"
+                className={cn(
+                  "omnibox-action",
+                  "clean-page-button",
+                  props.cleanPage.active && "on",
+                )}
+                onClick={props.cleanPage.onToggle}
+                title={
+                  props.cleanPage.active
+                    ? `Página limpa ligada neste site (${props.cleanPage.hidden} blocos escondidos). Clique para desligar.`
+                    : "Página limpa: esconder anúncios e distrações deste site"
+                }
+                aria-label="Página limpa"
+                aria-pressed={props.cleanPage.active}
+              >
+                <Eraser />
+              </button>
+            )}
+            {props.volume && (
+              <button
+                type="button"
+                className={cn(
+                  "omnibox-action",
+                  "volume-button",
+                  props.volume.level !== 100 && "on",
+                )}
+                onClick={(event) =>
+                  props.volume?.onToggle(event.currentTarget.getBoundingClientRect())
+                }
+                title={`Volume da guia (${props.volume.muted ? "sem som" : `${props.volume.level} %`})`}
+                aria-label="Volume da guia"
+                aria-pressed={props.volume.open}
+                aria-expanded={props.volume.open}
+              >
+                {props.volume.muted || props.volume.level === 0 ? <VolumeX /> : <Volume2 />}
               </button>
             )}
             {props.cast && (

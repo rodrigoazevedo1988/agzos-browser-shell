@@ -102,6 +102,7 @@ import { composeLayers, composeStrips } from "@/features/capture/compose";
 import { PortsPanel } from "@/features/dev/ports-panel";
 import { NotesPanel } from "@/features/notes/panel";
 import { READER_FONT, ReaderView } from "@/features/reader/view";
+import { useReaderClean } from "@/features/reader/use-reader-clean";
 import { DownloadsManager } from "@/features/downloads/manager";
 import { editorUrlOf, isEditorUrl, newEditorSession } from "@/features/editor/url";
 import { createDownloadsApi } from "@/features/downloads/api";
@@ -109,11 +110,15 @@ import { PdfHelpPage } from "@/features/pdf/help";
 import { comboLabel, comboOfHotkey } from "./feature-prefs";
 import { useTranslateShell, type TranslatePanelKind } from "@/features/translate/use-translate";
 import { useCastShell, type CastPanelKind } from "@/features/cast/use-cast";
+import { useCookieEditorShell, type CookiePanelKind } from "@/features/cookies/use-cookie-editor";
+import { useVolumeShell, type VolumePanelKind } from "@/features/volume/use-volume";
 import { useFlixShell } from "@/features/flix/use-flix";
 import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
 import { useV53Shell } from "./v53-shell";
+import { useV55Groups } from "./v55-groups";
+import { tabSelection } from "./tab-groups";
 import { useV54Shell } from "./v54-shell";
 import { StatusBar } from "./ui/status-bar";
 import { ToolbarEditorBar } from "./ui/toolbar-editor";
@@ -280,7 +285,9 @@ type Panel =
   | "translation"
   | "ytdlp"
   | "reload"
-  | "cast";
+  | "cast"
+  | "cookies"
+  | "volume";
 
 /** Grant do Agzos Imagem na URL agzos://imagem?grant=… (5.0.3). */
 function imageGrantOf(url: string): string | null {
@@ -1557,6 +1564,32 @@ export function AgzosBrowser() {
     workspaceId: state.activeWorkspaceId,
     setNotice,
   });
+  // 5.5: editor de cookies da guia ativa (flag cookie_editor).
+  const cookieEditor = useCookieEditorShell({
+    desktop,
+    enabled: v48.flags?.cookie_editor ?? true,
+    panel,
+    setPanel: (kind: CookiePanelKind | null) => {
+      panelRef.current = kind ?? (panelRef.current === "cookies" ? null : panelRef.current);
+      setPanel((currentPanel) => kind ?? (currentPanel === "cookies" ? null : currentPanel));
+    },
+    activeTabId: activeTab.id,
+    activeUrl: current.url,
+  });
+  // 5.5: volume por guia (0 % a 600 %): indicador nas guias, botão da barra e painel.
+  const volume = useVolumeShell({
+    desktop,
+    enabled: v48.flags?.volume_boost ?? false,
+    panel,
+    setPanel: (kind: VolumePanelKind | null) => {
+      panelRef.current = kind ?? (panelRef.current === "volume" ? null : panelRef.current);
+      setPanel((currentPanel) => kind ?? (currentPanel === "volume" ? null : currentPanel));
+    },
+    activeTabId: activeTab.id,
+    activePlaying: state.audioPlaying.includes(activeTab.id),
+    activeMuted: Boolean(activeTab.muted),
+    activeIsPage: current.kind === "page",
+  });
   // 5.4: painel lateral de Feeds ou da Agenda (divide o lado direito com os outros).
   const [dailyDock, setDailyDock] = useState<DailyDock>(null);
   // 5.3: Sessões salvas e Foco.
@@ -1589,8 +1622,11 @@ export function AgzosBrowser() {
     },
     otherDockOpen: prefs.notesOpen || prefs.aiOpen || v53.focusOpen,
   });
-  // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
-  const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
+  // 5.5: grupos de abas 2.0 e renomear guia.
+  const v55 = useV55Groups({ desktop, flags: v48.flags, state, dispatch, setNotice });
+  // 5.3: pilhas de guias (flag tab_stacks; na web, sempre). Com os grupos 2.0 ligados, a
+  // interface não oferece pilhas (as que existiam viram grupos em useV55Groups).
+  const stacksOn = (!desktop || (v48.flags?.tab_stacks ?? true)) && !v55.groupsV2;
   // 5.4: barra de status, ocultar a interface e personalizar a barra.
   const v54 = useV54Shell({
     desktop,
@@ -1649,6 +1685,11 @@ export function AgzosBrowser() {
   // 4.5: Ferramentas da página inicial, do Discador e da barra. Mira e modo leitura usam a
   // guia de site aberta (ou a última de site, se a atual for a página inicial).
   const runTool = (id: ToolId) => {
+    // 5.5: o editor de cookies abre na guia ativa (sem site, o painel diz o que fazer).
+    if (id === "cookies.editor") {
+      cookieEditor.toggle();
+      return;
+    }
     if (id === "page.inspect" || id === "page.reader" || id === "devtools.toggle") {
       const target =
         current.kind === "page"
@@ -1892,6 +1933,29 @@ export function AgzosBrowser() {
     }));
   };
 
+  // 5.5 (flag reader_clean): leitura automática por site e página limpa.
+  const readerCleanOn = desktop !== null && (v48.flags?.reader_clean ?? true);
+  const readerClean = useReaderClean({
+    desktop,
+    enabled: readerCleanOn,
+    activeTabId: activeTab.id,
+    isReading: (tabId) => Boolean(readers[tabId]),
+    openReader: (tabId) => void toggleReader(tabId),
+    notice: setNotice,
+  });
+  const activeClean = readerClean.infoOf(activeTab.id);
+  const cleanPageButton =
+    readerCleanOn &&
+    current.kind === "page" &&
+    activeReader === null &&
+    (activeClean.page || readableTabs[activeTab.id] === current.url)
+      ? {
+          active: activeClean.page,
+          hidden: activeClean.hidden,
+          onToggle: () => void readerClean.togglePage(activeTab.id),
+        }
+      : null;
+
   const ctx: CommandContext = {
     state,
     dispatch,
@@ -1906,6 +1970,8 @@ export function AgzosBrowser() {
       toggleDownloads: () => toggleDownloadsManager(),
       eyedropper: (tabId) => v47.eyedropper(tabId),
       toggleColors: () => v47.toggleColors(),
+      toggleCookies: () => cookieEditor.toggle(),
+      cookiesEnabled: () => cookieEditor.enabled,
       openPdfTools: () => openPdfTools(),
       openImagem: (grant) => openImagem(grant ?? null),
       togglePageTheme: (tabId) => v47.togglePageTheme(tabId),
@@ -1938,8 +2004,21 @@ export function AgzosBrowser() {
       toggleFeedsPanel: v54f.toggleFeedsPanel,
       openAgenda: v54f.openAgenda,
       toggleAgendaPanel: v54f.toggleAgendaPanel,
+      volumeEnabled: () => volume.enabled,
+      toggleVolume: (tabId) => {
+        const anchor = document.querySelector(
+          tabId === null
+            ? ".omnibox-action.volume-button"
+            : `.browser-tab[data-tab-id="${tabId}"] .tab-volume`,
+        );
+        volume.toggle(anchor ? rectOfDom(anchor.getBoundingClientRect()) : null, tabId);
+      },
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
+      groupsV2: () => v55.groupsV2,
+      tabRenameEnabled: () => v55.renameEnabled,
+      renameTab: v55.renameTab,
+      closeGroup: v55.closeGroup,
       statusBarEnabled: () => v54.statusBarEnabled,
       toggleStatusBar: v54.toggleStatusBar,
       autoHideEnabled: () => v54.autoHideEnabled,
@@ -1985,6 +2064,8 @@ export function AgzosBrowser() {
       capture: () => void takeCapture(),
       captureFullPage: () => void captureFullPage(),
       toggleReader: (tabId) => void toggleReader(tabId),
+      readerCleanEnabled: () => readerCleanOn,
+      toggleCleanPage: (tabId) => void readerClean.togglePage(tabId),
       toggleNotes: () => setPrefs({ notesOpen: !prefs.notesOpen }),
       inspect: (tabId) => void inspect(tabId),
       openExtensions: () => openSettingsAt("extensoes"),
@@ -2026,6 +2107,13 @@ export function AgzosBrowser() {
     const [name, value] = id.split(":");
     const target = tabId ?? ctxRef.current.state.activeId;
     if (name === "group.add" && value) {
+      // 5.5: com seleção múltipla, todas as marcadas entram no grupo.
+      const current = ctxRef.current;
+      if (current.ui.groupsV2?.()) {
+        const ids = tabSelection(current.state, target);
+        dispatch({ type: "group/add-tabs", ids, groupId: Number(value) });
+        return;
+      }
       dispatch({ type: "group/add", id: target, groupId: Number(value) });
       return;
     }
@@ -2274,6 +2362,13 @@ export function AgzosBrowser() {
               .map((group) => ({ id: group.id, title: group.title }))[0] ?? null)
           : null,
         stackCount: stackSelection(ctx, tab.id).length,
+        // 5.5: grupos 2.0 e renomear guia.
+        selection: v55.groupsV2 ? tabSelection(state, tab.id).length : 1,
+        customTitle: Boolean(tab.customTitle),
+        groupShortcuts: {
+          "group.new-tab": prefs.features.shortcuts["group.new-tab"],
+          "group.close": prefs.features.shortcuts["group.close"],
+        },
       });
       return;
     }
@@ -2360,6 +2455,17 @@ export function AgzosBrowser() {
     onHoverEnd: preview.onHoverEnd,
     onTogglePin: (id) => dispatch({ type: "tab/toggle-pin", id }),
     onClose: requestClose,
+    // 5.5: ícone de som da guia abre o volume dela.
+    ...(volume.enabled
+      ? {
+          onVolume: (tab: Tab, element: HTMLElement) => {
+            preview.onHoverEnd(true);
+            if (justDismissed("volume")) return;
+            volume.toggle(rectOfDom(element.getBoundingClientRect()), tab.id);
+          },
+        }
+      : {}),
+    onRenameEnd: v55.onRenameEnd,
   };
 
   // 5.3: guia arrastada da barra para a área das páginas: borda de um pane divide, o
@@ -2441,6 +2547,7 @@ export function AgzosBrowser() {
         confirmingClose={confirmingClose}
         handlers={tabHandlers}
         selected={state.selected}
+        volumeLevels={volume.levels}
         onReorder={(id, before) => dispatch({ type: "stack/reorder", id, before })}
         onNewTab={() => {
           const last = stackMembers(state, activeStack.id).at(-1);
@@ -2454,6 +2561,7 @@ export function AgzosBrowser() {
 
   const listProps = {
     tabs: orderedTabs,
+    volumeLevels: volume.levels,
     activeId: state.activeId,
     audioPlaying: state.audioPlaying,
     hibernated: state.hibernated,
@@ -2494,6 +2602,9 @@ export function AgzosBrowser() {
     onDetach: desktop ? detachFromStrip : undefined,
     tileDrag,
     groups: state.groups,
+    // 5.5: grupos 2.0 (moldura e chip com contagem) e a guia em edição do nome.
+    groupsV2: v55.groupsV2,
+    renamingId: v55.renamingId,
     splitIds: state.split ? tileIds(state.split.root) : null,
     onGroupToggle: (groupId: number) => {
       const group = state.groups.find((item) => item.id === groupId);
@@ -2847,6 +2958,16 @@ export function AgzosBrowser() {
                 },
                 feeds: v54f.feedsEnabled,
                 calendar: v54f.calendarEnabled,
+                tabGroups: v55.groupsV2
+                  ? {
+                      entries: v55.menuEntries,
+                      createShortcut: prefs.features.shortcuts["group.create"]
+                        ? comboLabel(prefs.features.shortcuts["group.create"], isMac)
+                        : undefined,
+                      canMove: desktop !== null,
+                    }
+                  : null,
+                onTabGroup: v55.onTabGroup,
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -2905,6 +3026,10 @@ export function AgzosBrowser() {
                       void desktop.permissionsReset(origin).then(refreshPermissions);
                     },
                     onResetZoom: () => void desktop?.zoom(activeTab.id, 0),
+                    // 5.5: atalho para o editor de cookies do site.
+                    ...(cookieEditor.enabled && current.kind === "page"
+                      ? { onCookies: () => cookieEditor.toggle() }
+                      : {}),
                     // 5.4.0: avisos de cookies por site (flag cookie_notices + opção global).
                     cookieNotices:
                       desktop &&
@@ -2978,8 +3103,36 @@ export function AgzosBrowser() {
                         onUngroup: () =>
                           dispatch({ type: "group/ungroup", groupId: editedGroup.id }),
                         onCloseGroup: () =>
-                          dispatch({ type: "group/close", groupId: editedGroup.id }),
+                          v55.groupsV2
+                            ? v55.closeGroup(editedGroup.id)
+                            : dispatch({ type: "group/close", groupId: editedGroup.id }),
                         onClose: closePanel,
+                        // 5.5: o menu do chip como no Comet.
+                        v2: v55.groupsV2,
+                        shortcuts: {
+                          newTab: prefs.features.shortcuts["group.new-tab"]
+                            ? comboLabel(prefs.features.shortcuts["group.new-tab"], isMac)
+                            : undefined,
+                          close: prefs.features.shortcuts["group.close"]
+                            ? comboLabel(prefs.features.shortcuts["group.close"], isMac)
+                            : undefined,
+                        },
+                        onMoveToWindow: desktop
+                          ? () => moveStackToWindow(ctx, editedGroup.id, null)
+                          : undefined,
+                        onTogglePin: () =>
+                          dispatch({
+                            type: "group/update",
+                            groupId: editedGroup.id,
+                            pinned: !editedGroup.pinned,
+                          }),
+                        onToggleShowName: () =>
+                          dispatch({
+                            type: "group/update",
+                            groupId: editedGroup.id,
+                            hideName: !editedGroup.hideName,
+                          }),
+                        onDelete: () => dispatch({ type: "group/close", groupId: editedGroup.id }),
                       },
                     }
                   : panel === "palette"
@@ -3076,7 +3229,8 @@ export function AgzosBrowser() {
   const extMenuInfo = extMenu ? extensionList.find((item) => item.dir === extMenu.dir) : null;
   const activeHost = current.kind === "page" ? hostOf(current.url) : null;
   // Tradução e yt-dlp (um por vez) ficam na frente dos painéis da casca.
-  const shellSpec = translate.spec ?? ytdlp.spec ?? castShell.spec;
+  const shellSpec =
+    translate.spec ?? ytdlp.spec ?? castShell.spec ?? cookieEditor.spec ?? volume.spec;
   const panelSpec: PanelSpec | null = shellSpec
     ? shellSpec
     : panel === "colors" && v47.colorsSpec
@@ -3088,6 +3242,7 @@ export function AgzosBrowser() {
               left: toolsAnchor.left,
               top: toolsAnchor.top,
               mac: isMac,
+              hidden: cookieEditor.enabled ? [] : ["cookies.editor"],
               onRun: (id) => runTool(id),
               onClose: closePanel,
             },
@@ -3331,6 +3486,7 @@ export function AgzosBrowser() {
           onToggleAi={() => setPrefs({ aiOpen: !prefs.aiOpen })}
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}
           reader={readerButton}
+          cleanPage={cleanPageButton}
           pageTheme={v47.pageThemeButton}
           chains={chains.toolbar.map((chain) => ({
             id: chain.id,
@@ -3347,6 +3503,17 @@ export function AgzosBrowser() {
                   onToggle: (anchor) => {
                     if (justDismissed("translate")) return;
                     translate.urlButton?.onToggle(rectOfDom(anchor));
+                  },
+                }
+              : null
+          }
+          volume={
+            volume.urlButton
+              ? {
+                  ...volume.urlButton,
+                  onToggle: (anchor) => {
+                    if (justDismissed("volume")) return;
+                    volume.urlButton?.onToggle(rectOfDom(anchor));
                   },
                 }
               : null
@@ -3839,6 +4006,15 @@ export function AgzosBrowser() {
                       onFontSize={(readerFontSize) => setPrefs({ readerFontSize })}
                       onExit={() => void toggleReader(activeTab.id)}
                       onOpenUrl={(url) => openUrl(url, true)}
+                      autoReader={
+                        readerCleanOn && activeClean.domain
+                          ? {
+                              on: activeClean.reader,
+                              domain: activeClean.domain,
+                              onToggle: () => void readerClean.toggleAuto(activeTab.id),
+                            }
+                          : null
+                      }
                     />
                   </div>
                 )}

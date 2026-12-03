@@ -1,6 +1,8 @@
 import {
   ChevronDown,
   Layers,
+  LayoutGrid,
+  Pin,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -67,6 +69,12 @@ type ListProps = {
   onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
   /** 5.3: guia arrastada para fora da barra, sobre os panes do tiling. */
   tileDrag?: TileDragHandlers | undefined;
+  /** 5.5: volume das guias fora dos 100 % (indicador na guia). */
+  volumeLevels?: Record<number, number>;
+  /** 5.5 (tab_groups_v2): chip com ícone e contagem e as guias numa moldura da cor. */
+  groupsV2?: boolean;
+  /** 5.5 (tab_rename): guia com o nome em edição. */
+  renamingId?: number | null;
 };
 
 export type DragTarget = { kind: "tab"; id: number } | { kind: "stack"; groupId: number };
@@ -385,6 +393,9 @@ function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
     stackMode = "two-level",
     stackLeadOf,
     selected = [],
+    volumeLevels,
+    groupsV2 = false,
+    renamingId = null,
   } = props;
   const { drop, onto } = view;
   const byId = new Map(groups.map((group) => [group.id, group]));
@@ -403,10 +414,54 @@ function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
       inSplit={splitIds?.includes(tab.id) ?? false}
       selected={selected.includes(tab.id)}
       stackId={stackId}
+      volumeLevel={volumeLevels?.[tab.id]}
       dropOnto={onto === tab.id}
       dropMark={dropMarkOf(tabs, tab, drop)}
+      renaming={renamingId === tab.id}
     />
   );
+  // 5.5: grupos 2.0. As guias seguidas de um grupo ficam numa moldura com o chip na frente.
+  if (groupsV2) {
+    let frame: { group: TabGroup; children: ReactNode[] } | null = null;
+    const flush = () => {
+      if (!frame) return;
+      const { group, children } = frame;
+      const count = tabs.filter((tab) => tab.groupId === group.id).length;
+      items.push(
+        <div
+          key={`frame-${group.id}`}
+          className={cn("tab-group-frame", group.collapsed && "collapsed")}
+          style={{ "--group-color": GROUP_COLORS[group.color] } as CSSProperties}
+          data-group-frame={group.id}
+        >
+          <GroupChip
+            group={group}
+            count={count}
+            onToggle={() => onGroupToggle?.(group.id)}
+            onMenu={(event) => onGroupMenu?.(event, group)}
+          />
+          {children}
+        </div>,
+      );
+      frame = null;
+    };
+    for (const tab of tabs) {
+      const group = tab.groupId !== undefined ? byId.get(tab.groupId) : undefined;
+      if (!group) {
+        flush();
+        items.push(item(tab, undefined, null));
+        continue;
+      }
+      if (frame?.group.id !== group.id) {
+        flush();
+        frame = { group, children: [] };
+      }
+      // Recolhido: só o chip (a guia ativa continua à vista).
+      if (!group.collapsed || tab.id === activeId) frame.children.push(item(tab, group, null));
+    }
+    flush();
+    return items;
+  }
   for (const tab of tabs) {
     const group = tab.groupId !== undefined ? byId.get(tab.groupId) : undefined;
     if (group && isStack(group)) {
@@ -465,6 +520,63 @@ function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
     items.push(item(tab, group, null));
   }
   return items;
+}
+
+/**
+ * 5.5: chip do grupo (como no Comet): ícone na cor do grupo, o nome (se "Sempre mostrar
+ * nome do grupo") e, recolhido, quantas guias tem. Clique recolhe/abre; botão direito (ou
+ * Shift+F10) abre o menu do grupo. Na barra vertical recolhida fica só o ícone com a
+ * contagem, e o nome vai para a dica.
+ */
+function GroupChip({
+  group,
+  count,
+  onToggle,
+  onMenu,
+}: {
+  group: TabGroup;
+  count: number;
+  onToggle: () => void;
+  onMenu: (event: MouseEvent) => void;
+}) {
+  const name = group.title.trim();
+  const showName = Boolean(name) && !group.hideName;
+  const guias = `${count} ${count === 1 ? "guia" : "guias"}`;
+  return (
+    <button
+      type="button"
+      className={cn(
+        "tab-group-chip v2",
+        group.collapsed && "collapsed",
+        !showName && "no-name",
+        group.pinned && "pinned",
+      )}
+      style={{ "--group-color": GROUP_COLORS[group.color] } as CSSProperties}
+      data-group-id={group.id}
+      aria-expanded={!group.collapsed}
+      aria-label={`Grupo ${name || "sem nome"}, ${guias}${group.collapsed ? ", recolhido" : ""}`}
+      title={`${name || "Grupo sem nome"} (${guias}): clique para ${group.collapsed ? "abrir" : "recolher"}, botão direito para o menu`}
+      onClick={onToggle}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onMenu(event);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+          event.preventDefault();
+          onMenu(event as unknown as MouseEvent);
+        }
+      }}
+    >
+      <span className="group-avatar" aria-hidden="true">
+        <LayoutGrid />
+        {group.collapsed && <span className="group-count">{count}</span>}
+      </span>
+      {showName && <span className="group-name">{name}</span>}
+      {group.pinned && <Pin aria-hidden="true" className="group-pin" />}
+    </button>
+  );
 }
 
 /**
@@ -567,6 +679,7 @@ export function StackBar({
   onNewTab,
   onMenu,
   onDetach,
+  volumeLevels,
 }: {
   group: TabGroup;
   members: Tab[];
@@ -578,6 +691,8 @@ export function StackBar({
   selected?: readonly number[];
   onReorder: (id: number, before: number | null) => void;
   onNewTab: () => void;
+  /** 5.5: volume das guias fora dos 100 %. */
+  volumeLevels?: Record<number, number>;
   onMenu: (event: MouseEvent) => void;
   onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
 }) {
@@ -624,6 +739,7 @@ export function StackBar({
             handlers={handlers}
             selected={selected.includes(tab.id)}
             stackId={group.id}
+            volumeLevel={volumeLevels?.[tab.id]}
             dropMark={dropMarkOf(members, tab, drop)}
           />
         ))}

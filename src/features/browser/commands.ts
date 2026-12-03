@@ -20,6 +20,7 @@ import {
 } from "./store/state";
 import { hibernateSummary } from "./hibernate-reasons";
 import { isStack, newTabSession, type Tab } from "./types";
+import { tabSelection } from "./tab-groups";
 import { ACCOUNT_URL } from "@/features/account/model";
 import { VIDEOS_URL } from "@/features/media/video/model";
 import { MUSIC_URL } from "@/features/media/audio/model";
@@ -69,6 +70,7 @@ export type CommandId =
   | "page.capture"
   | "page.capture-full"
   | "page.reader"
+  | "page.clean"
   | "page.translate"
   | "ytdlp.download"
   | "ytdlp.downloadNow"
@@ -101,6 +103,9 @@ export type CommandId =
   | "tab.duplicate"
   | "tab.toggle-pin"
   | "tab.toggle-mute"
+  // 5.5: volume por guia (painel da camada; o da barra tem atalho configurável).
+  | "tab.volume"
+  | "volume.panel"
   | "tab.reload"
   | "tab.copy-url"
   | "tab.close"
@@ -130,6 +135,13 @@ export type CommandId =
   | "palette.open"
   | "group.new"
   | "group.leave"
+  // 5.5: grupos de abas 2.0 (tab_groups_v2) e renomear guia (tab_rename).
+  | "group.create"
+  | "group.new-tab"
+  | "group.close"
+  | "tabs.split-selection"
+  | "tab.rename"
+  | "tab.restore-title"
   | "split.new"
   | "split.with-tab"
   | "split.close"
@@ -166,7 +178,9 @@ export type CommandId =
   // 5.4: barra de status, ocultar a interface e personalizar a barra.
   | "ui.statusbar"
   | "ui.autohide"
-  | "ui.customize";
+  | "ui.customize"
+  // 5.5: editor de cookies da guia (flag cookie_editor).
+  | "cookies.editor";
 
 /**
  * `key` é o `KeyboardEvent.key` em minúsculas. `mod` (Ctrl ou ⌘) vale true quando omitido.
@@ -215,6 +229,9 @@ export type CommandContext = {
     captureFullPage: () => void;
     /** 4.5: modo leitura da guia (entra ou sai). */
     toggleReader: (tabId: number) => void;
+    /** 5.5 (flag reader_clean): página limpa do site da guia (liga ou desliga). */
+    readerCleanEnabled?: () => boolean;
+    toggleCleanPage?: (tabId: number) => void;
     /** 4.5: notas da página atual, no painel ao lado. */
     toggleNotes: () => void;
     /** 4.5: API Scratchpad; com `tabId`, já capturando as requisições daquela guia. */
@@ -226,6 +243,9 @@ export type CommandContext = {
     /** 4.7: ColorTools (conta-gotas na guia e o painel), PDF Tools e tema da página. */
     eyedropper: (tabId: number) => void;
     toggleColors: () => void;
+    /** 5.5: editor de cookies da guia ativa (flag cookie_editor). */
+    toggleCookies?: () => void;
+    cookiesEnabled?: () => boolean;
     openPdfTools: () => void;
     /** 5.0.3: Agzos Imagem (agzos://imagem), vazio ou com a imagem de um grant. */
     openImagem: (grant?: string | null) => void;
@@ -268,6 +288,13 @@ export type CommandContext = {
     notice: (text: string) => void;
     /** 5.3: flag tab_stacks (no web vale sempre). */
     stacksEnabled: () => boolean;
+    /** 5.5: flag tab_groups_v2 (sem a função: desligado; no web, ligado pela casca). */
+    groupsV2?: () => boolean;
+    /** 5.5: flag tab_rename e a edição do nome na própria guia. */
+    tabRenameEnabled?: () => boolean;
+    renameTab?: (tabId: number) => void;
+    /** 5.5: "Fechar grupo": guarda o grupo em Grupos de abas e fecha as guias dele. */
+    closeGroup?: (groupId: number) => void;
     /** 5.4: flags status_bar, auto_hide_ui e toolbar_editor (sem a função: desligado). */
     statusBarEnabled?: () => boolean;
     toggleStatusBar?: () => void;
@@ -284,6 +311,9 @@ export type CommandContext = {
     toggleFeedsPanel?: () => void;
     openAgenda?: () => void;
     toggleAgendaPanel?: () => void;
+    /** 5.5: flag volume_boost; painel de volume da guia (null = guia ativa). */
+    volumeEnabled?: () => boolean;
+    toggleVolume?: (tabId: number | null) => void;
   };
 };
 
@@ -347,6 +377,20 @@ export function stackSelection(ctx: Pick<CommandContext, "state">, tabId: number
     .filter((tab) => ids.has(tab.id))
     .map((tab) => tab.id);
 }
+
+/** 5.5: grupos 2.0 ligados (tab_groups_v2). */
+const groupsV2 = (ctx: CommandContext) => ctx.ui.groupsV2?.() ?? false;
+const renameOn = (ctx: CommandContext) => ctx.ui.tabRenameEnabled?.() ?? false;
+
+/** 5.5: grupo (não pilha) da guia. */
+const groupOfTab = (ctx: CommandContext, tabId: number) => {
+  const groupId = tabById(ctx, tabId)?.groupId;
+  return ctx.state.groups.find((group) => group.id === groupId && !isStack(group));
+};
+
+/** 5.5: quantas guias o menu da guia atinge (seleção múltipla com a guia do menu). */
+const selectionSize = (ctx: CommandContext, tabId: number) =>
+  groupsV2(ctx) ? tabSelection(ctx.state, tabId).length : 1;
 
 /** Hiberna as guias uma a uma e avisa as que não puderam (e por quê). */
 function hibernateMany(desktop: DesktopBridge | null, ui: CommandContext["ui"], tabs: Tab[]) {
@@ -499,8 +543,33 @@ export const commands: Command[] = [
   },
   {
     id: "tab.toggle-pin",
-    label: (ctx, tabId) => (tabById(ctx, tabId)?.pinned ? "Desfixar" : "Fixar"),
-    run: ({ dispatch }, tabId) => dispatch({ type: "tab/toggle-pin", id: tabId }),
+    label: (ctx, tabId) => {
+      const pinned = Boolean(tabById(ctx, tabId)?.pinned);
+      const count = selectionSize(ctx, tabId);
+      // 5.5: com várias guias marcadas, "Fixar 3 guias" (como no Comet).
+      if (count > 1) return `${pinned ? "Desfixar" : "Fixar"} ${count} guias`;
+      return pinned ? "Desfixar" : "Fixar";
+    },
+    run: (ctx, tabId) => {
+      if (selectionSize(ctx, tabId) > 1) {
+        const pinned = !tabById(ctx, tabId)?.pinned;
+        ctx.dispatch({ type: "tabs/pin", ids: tabSelection(ctx.state, tabId), pinned });
+        return;
+      }
+      ctx.dispatch({ type: "tab/toggle-pin", id: tabId });
+    },
+  },
+  {
+    id: "tab.rename",
+    label: "Renomear guia",
+    visible: (ctx) => renameOn(ctx) && ctx.ui.renameTab !== undefined,
+    run: (ctx, tabId) => ctx.ui.renameTab?.(tabId),
+  },
+  {
+    id: "tab.restore-title",
+    label: "Restaurar nome do site",
+    visible: (ctx, tabId) => renameOn(ctx) && Boolean(tabById(ctx, tabId)?.customTitle),
+    run: ({ dispatch }, tabId) => dispatch({ type: "tab/rename", id: tabId, title: null }),
   },
   {
     id: "tab.toggle-mute",
@@ -510,6 +579,21 @@ export const commands: Command[] = [
       ctx.desktop !== null &&
       (ctx.state.audioPlaying.includes(tabId) || Boolean(tabById(ctx, tabId)?.muted)),
     run: ({ dispatch }, tabId) => dispatch({ type: "tab/toggle-mute", id: tabId }),
+  },
+  {
+    id: "tab.volume",
+    label: "Volume da guia…",
+    visible: (ctx, tabId) => (ctx.ui.volumeEnabled?.() ?? false) && onDesktopPage(ctx, tabId),
+    enabled: (ctx, tabId) => (ctx.ui.volumeEnabled?.() ?? false) && onDesktopPage(ctx, tabId),
+    run: ({ ui }, tabId) => ui.toggleVolume?.(tabId),
+  },
+  {
+    // Atalho configurável (Configurações → Atalhos; padrão Alt+Shift+V): fica em feature-prefs.
+    id: "volume.panel",
+    label: "Volume da guia (0 % a 600 %)",
+    visible: ({ ui }) => ui.volumeEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.volumeEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleVolume?.(null),
   },
   {
     id: "tab.reload",
@@ -887,11 +971,19 @@ export const commands: Command[] = [
   // --- Grupos de guias (2.0) ---
   {
     id: "group.new",
-    label: "Adicionar guia a novo grupo",
+    label: (ctx, tabId) => {
+      const count = selectionSize(ctx, tabId);
+      return count > 1 ? `Adicionar ${count} guias a novo grupo` : "Adicionar guia a novo grupo";
+    },
     shortcuts: [{ key: "g", shift: true }],
     enabled: (ctx, tabId) => !tabById(ctx, tabId)?.private,
-    run: ({ state, dispatch, ui }, tabId) => {
-      dispatch({ type: "group/create", ids: [tabId] });
+    run: (ctx, tabId) => {
+      const { state, dispatch, ui } = ctx;
+      // 5.5: com seleção múltipla, todas as marcadas (anônimas ficam de fora).
+      const ids = groupsV2(ctx)
+        ? tabSelection(state, tabId).filter((id) => !tabById(ctx, id)?.private)
+        : [tabId];
+      dispatch({ type: "group/create", ids });
       // O grupo novo recebe o próximo id: a edição abre depois do render.
       ui.editGroup(Math.max(0, ...state.groups.map((group) => group.id)) + 1);
     },
@@ -904,6 +996,65 @@ export const commands: Command[] = [
         : "Remover do grupo",
     visible: (ctx, tabId) => tabById(ctx, tabId)?.groupId !== undefined,
     run: ({ dispatch }, tabId) => dispatch({ type: "group/leave", id: tabId }),
+  },
+  // --- Grupos de abas 2.0 (5.5); atalhos configuráveis (feature shortcuts) ---
+  {
+    id: "group.create",
+    label: "Criar novo grupo de abas",
+    visible: groupsV2,
+    // Uma guia nova já dentro de um grupo novo; o menu do chip abre para dar o nome.
+    run: ({ state, dispatch, ui }) => {
+      const tabId = state.nextId;
+      dispatch({ type: "tab/new" });
+      dispatch({ type: "group/create", ids: [tabId] });
+      ui.editGroup(Math.max(0, ...state.groups.map((group) => group.id)) + 1);
+    },
+  },
+  {
+    id: "group.new-tab",
+    label: "Nova guia no grupo",
+    visible: (ctx, tabId) => groupsV2(ctx) && groupOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const group = groupOfTab(ctx, tabId);
+      if (!group) {
+        ctx.ui.notice("A guia atual não está em um grupo.");
+        return;
+      }
+      const last = [...ctx.state.tabs].reverse().find((tab) => tab.groupId === group.id);
+      if (last) ctx.dispatch({ type: "tab/new", rightOf: last.id });
+      setTimeout(ctx.ui.focusOmnibox, 50);
+    },
+  },
+  {
+    id: "group.close",
+    label: "Fechar grupo",
+    visible: (ctx, tabId) => groupsV2(ctx) && groupOfTab(ctx, tabId) !== undefined,
+    run: (ctx, tabId) => {
+      const group = groupOfTab(ctx, tabId);
+      if (!group) {
+        ctx.ui.notice("A guia atual não está em um grupo.");
+        return;
+      }
+      if (ctx.ui.closeGroup) ctx.ui.closeGroup(group.id);
+      else ctx.dispatch({ type: "group/close", groupId: group.id });
+    },
+  },
+  {
+    id: "tabs.split-selection",
+    label: "Abrir em tela dividida",
+    visible: (ctx, tabId) => selectionSize(ctx, tabId) > 1,
+    enabled: (ctx, tabId) => {
+      const count = selectionSize(ctx, tabId);
+      return count >= 2 && count <= (tilingOn(ctx) ? 9 : 2);
+    },
+    // A primeira marcada fica ativa e as outras entram como panes ao lado.
+    run: (ctx, tabId) => {
+      const ids = tabSelection(ctx.state, tabId);
+      const [first, ...rest] = ids;
+      if (first === undefined) return;
+      ctx.dispatch({ type: "tab/activate", id: first });
+      for (const id of rest) ctx.dispatch({ type: "split/open", id, add: tilingOn(ctx) });
+    },
   },
   // --- Tela dividida (2.0) e tiling (5.3) ---
   {
@@ -1096,6 +1247,14 @@ export const commands: Command[] = [
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }) => ui.toggleColors(),
   },
+  // 5.5: atalho configurável (Configurações > Recursos).
+  {
+    id: "cookies.editor",
+    label: "Editor de cookies",
+    enabled: onDesktopPage,
+    visible: ({ desktop, ui }) => desktop !== null && (ui.cookiesEnabled?.() ?? false),
+    run: ({ ui }) => ui.toggleCookies?.(),
+  },
   {
     id: "pdf.open",
     label: "PDF Tools",
@@ -1155,6 +1314,14 @@ export const commands: Command[] = [
     enabled: ({ desktop }) => desktop !== null,
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }, tabId) => ui.toggleReader(tabId),
+  },
+  // 5.5: página limpa (esconde anúncios e distrações do site, sem o modo leitura).
+  {
+    id: "page.clean",
+    label: "Página limpa",
+    enabled: ({ desktop, ui }) => desktop !== null && ui.readerCleanEnabled?.() === true,
+    visible: ({ desktop, ui }) => desktop !== null && ui.readerCleanEnabled?.() === true,
+    run: ({ ui }, tabId) => ui.toggleCleanPage?.(tabId),
   },
   // Atalho configurável (Configurações > Recursos, padrão Alt+Shift+T): sem `shortcuts`.
   {

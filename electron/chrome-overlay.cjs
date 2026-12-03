@@ -40,6 +40,10 @@ const OVERLAY_KINDS = new Set([
   "reload",
   // 6.0: controle da transmissão (Chromecast) da guia.
   "cast",
+  // 5.5: editor de cookies da guia.
+  "cookies",
+  // 5.5: volume da guia (0 % a 600 %).
+  "volume",
 ]);
 const MAX_FNS = 32;
 const NAME = /^[A-Za-z][A-Za-z0-9]{0,40}$/;

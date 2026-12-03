@@ -40,6 +40,7 @@ const imageStudio = require("./image-studio.cjs");
 let imageStudioService = null;
 // 5.4: exportar/importar temas (.agzostheme) pelos diálogos do main.
 const themeShare = require("./theme-share.cjs");
+const cookieEditor = require("./cookie-editor.cjs");
 const {
   defaultTypeFolders,
   exportDownloads,
@@ -100,6 +101,7 @@ const {
 } = require("./hibernate.cjs");
 const { createGxControl, runSpeedTest } = require("./gx-control.cjs");
 const tabMoves = require("./tab-moves.cjs");
+const tabMenuGroups = require("./tab-menu-groups.cjs");
 const { createAi, AGENT_PLAN_SYSTEM, parseAgentPlan } = require("./ai.cjs");
 const { createAgzosSync } = require("./agzos-sync.cjs");
 const { createTerminals, cwdReader, terminalKeepsBrowserKey } = require("./terminal.cjs");
@@ -126,11 +128,14 @@ const flixLib = require("./flix.cjs");
 const ytdlpMedia = ytdlp.createMediaLog();
 const { INSPECTOR_WORLD, inspectorSource } = require("./inspector.cjs");
 const { READER_WORLD, cleanArticle, readerProbeSource, readerSource } = require("./reader.cjs");
+const readerClean = require("./reader-clean.cjs");
 const { createTranslateService, registerTranslateIpc } = require("./translate-service.cjs");
 const { createNetCapture, sendRequest } = require("./scratchpad.cjs");
 const { POPUP_MEASURE, createExtensions, popupPlacement } = require("./extensions.cjs");
 const { createTooltip } = require("./tooltip.cjs");
 const { captureFileName, imageFileName, isPngDataUrl } = require("./capture.cjs");
+// 5.5 (bloco I): menu de imagem e visualizador com aviso na página.
+const imageMenu = require("./image-menu.cjs");
 const { probeCapabilities, versionKey } = require("./capabilities.cjs");
 const {
   FLAG_NAMES,
@@ -1045,13 +1050,11 @@ function saveAs(contents, url) {
 }
 
 /**
- * "Salvar imagem já carregada" (4.5): o arquivo sai do recurso que a página já tem (CDP
- * Page.getResourceContent), para a pasta escolhida. Se o recurso não estiver mais na
- * memória da página, cai no "Salvar como" comum.
+ * "Salvar imagem já carregada" (4.5): os bytes do recurso que a página já tem (CDP
+ * Page.getResourceContent). null quando o recurso não está mais na memória da página.
  */
-async function saveLoadedImage(contents, url) {
-  if (contents.isDestroyed() || !/^(https?:|data:image\/)/.test(url)) return;
-  let content = null;
+async function loadedImageResource(contents, url) {
+  if (contents.isDestroyed() || !/^https?:/.test(url)) return null;
   try {
     if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
     const tree = await contents.debugger.sendCommand("Page.getResourceTree");
@@ -1062,47 +1065,91 @@ async function saveLoadedImage(contents, url) {
       for (const child of node.childFrames ?? []) walk(child);
     };
     walk(tree?.frameTree);
-    const owner =
-      frames.find((node) => node.resources?.some((item) => item.url === url)) ?? frames[0];
-    if (owner) {
-      const result = await contents.debugger.sendCommand("Page.getResourceContent", {
-        frameId: owner.frame.id,
-        url,
-      });
-      const resource = owner.resources?.find((item) => item.url === url);
-      content = {
-        data: Buffer.from(result.content, result.base64Encoded ? "base64" : "utf8"),
-        mime: resource?.mimeType ?? "",
-      };
-    }
+    const owner = frames.find((node) => node.resources?.some((item) => item.url === url));
+    if (!owner) return null;
+    const result = await contents.debugger.sendCommand("Page.getResourceContent", {
+      frameId: owner.frame.id,
+      url,
+    });
+    const resource = owner.resources?.find((item) => item.url === url);
+    const buffer = Buffer.from(result.content, result.base64Encoded ? "base64" : "utf8");
+    return buffer.length ? { buffer, mime: resource?.mimeType ?? "" } : null;
   } catch {
-    content = null;
+    return null;
   }
-  if (!content?.data.length) {
-    saveAs(contents, url);
-    return;
-  }
-  const ctx = ownerCtx(contents);
-  const remembered = database?.getMeta("imageSaveDir");
-  const folder =
-    typeof remembered === "string" && fs.existsSync(remembered)
-      ? remembered
-      : app.getPath("pictures");
-  const options = {
-    title: "Salvar imagem já carregada",
-    defaultPath: path.join(folder, imageFileName(url, content.mime)),
+}
+
+/**
+ * 5.5: bytes de uma imagem blob: da página, lidos pelo preload do quadro de cima (o blob só
+ * existe na origem da página). Resposta só do mesmo webContents, com limite e prazo.
+ */
+const pendingImageBlobs = new Map();
+let imageBlobSeq = 0;
+function pageImageBlob(contents, url) {
+  return new Promise((resolve) => {
+    if (contents.isDestroyed() || !/^blob:/i.test(url)) return resolve(null);
+    const id = ++imageBlobSeq;
+    const timer = setTimeout(() => {
+      pendingImageBlobs.delete(id);
+      resolve(null);
+    }, 15000);
+    pendingImageBlobs.set(id, { contentsId: contents.id, resolve, timer });
+    contents.send("agzos:image-blob", { id, url });
+  });
+}
+
+let imageActionsService = null;
+/** Ações do menu de imagem e do visualizador (electron/image-menu.cjs). */
+function imageActions() {
+  if (imageActionsService) return imageActionsService;
+  if (!downloads) return null;
+  imageActionsService = imageMenu.createImageActions({
+    dialog,
+    clipboard,
+    fs,
+    shell,
+    downloads,
+    parentWindow: (contents) => {
+      const ctx = ownerCtx(contents);
+      return ctx && !ctx.window.isDestroyed() ? ctx.window : null;
+    },
+    imageFileName,
+    saveDir: () => {
+      const remembered = database?.getMeta("imageSaveDir");
+      return typeof remembered === "string" && fs.existsSync(remembered)
+        ? remembered
+        : downloadsDir();
+    },
+    rememberDir: (dir) => database?.setMeta("imageSaveDir", dir),
+    loadedResource: loadedImageResource,
+    pageBlob: pageImageBlob,
+    fileOfUrl: (url) =>
+      url.startsWith(`${FILE_SCHEME}:`)
+        ? pathOfFileUrl(url, fileToken())
+        : imageMenu.pathOfFileUrl(url),
+    isPrivate: (contents) => contents.session === privateSession(),
+    studio: {
+      editBytes: (contents, buffer, name) =>
+        imageStudioService?.editBytes(contents, buffer, name) ?? { ok: false, error: "read" },
+    },
+  });
+  return imageActionsService;
+}
+
+/** Itens do menu de contexto para a imagem sob o cursor (5.5: data: e blob: também). */
+function imageMenuItems(contents, params) {
+  const url = String(params.srcURL ?? "");
+  const plan = imageMenu.imageMenuPlan(imageMenu.imageSourceKind(url));
+  const run = (action) => () => void action().catch(() => {});
+  const click = {
+    open: () => openInNewTab(contents, url),
+    save: run(() => imageActions().save(contents, url)),
+    saveLoaded: run(() => imageActions().saveLoaded(contents, url)),
+    copy: run(() => imageActions().copy(contents, params.x, params.y)),
+    copyAddress: run(() => imageActions().copyAddress(contents, url)),
+    edit: run(() => imageActions().edit(contents, url)),
   };
-  const result =
-    ctx && !ctx.window.isDestroyed()
-      ? await dialog.showSaveDialog(ctx.window, options)
-      : await dialog.showSaveDialog(options);
-  if (result.canceled || !result.filePath) return;
-  try {
-    fs.writeFileSync(result.filePath, content.data);
-    database?.setMeta("imageSaveDir", path.dirname(result.filePath));
-  } catch (error) {
-    console.error("Agzos: não foi possível salvar a imagem.", error);
-  }
+  return plan.map((id) => ({ label: imageMenu.MENU_LABELS[id], click: click[id] }));
 }
 
 /** "Copiar cor do pixel": 1×1 do compositor no ponto do clique; a casca copia no formato. */
@@ -1228,6 +1275,12 @@ function buildPageContextMenu(contents, params) {
     );
   }
 
+  // 5.5: imagem logo depois do link (site, arquivo, data: e blob:), cada ação com aviso.
+  if (params.mediaType === "image") {
+    const imageItems = imageMenuItems(contents, params);
+    if (imageItems.length) template.push({ type: "separator" }, ...imageItems);
+  }
+
   if (params.mediaType === "video") {
     template.push(
       { type: "separator" },
@@ -1302,25 +1355,6 @@ function buildPageContextMenu(contents, params) {
     if (flixItems.length) template.push({ type: "separator" }, ...flixItems);
   }
 
-  if (params.mediaType === "image" && isWebUrl(params.srcURL)) {
-    template.push(
-      { type: "separator" },
-      { label: "Abrir imagem em nova guia", click: () => openInNewTab(contents, params.srcURL) },
-      { label: "Salvar imagem como…", click: () => saveAs(contents, params.srcURL) },
-      // 4.5: grava o que o navegador já carregou (sem baixar de novo).
-      {
-        label: "Salvar imagem já carregada…",
-        click: () => void saveLoadedImage(contents, params.srcURL),
-      },
-      { label: "Copiar imagem", click: () => contents.copyImageAt(params.x, params.y) },
-      // 5.0.3: a imagem baixa pela session da guia e abre no Agzos Imagem.
-      {
-        label: "Editar imagem no Agzos",
-        click: () => void imageStudioService?.editUrl(contents, params.srcURL),
-      },
-    );
-  }
-
   // Tradução: trecho selecionado (bolha), o que foi escrito no campo e a página inteira.
   const translateTab = tabOfContents.get(contents.id);
   if (translateTab && isWebUrl(contents.getURL())) {
@@ -1374,6 +1408,7 @@ function buildPageContextMenu(contents, params) {
       { type: "separator" },
       shellAction("page.inspect", "Mira de elemento (cores e Tailwind)", "CmdOrCtrl+Shift+C"),
       shellAction("page.reader", "Modo leitura", "CmdOrCtrl+Alt+R"),
+      ...(featureFlags().reader_clean ? [shellAction("page.clean", "Página limpa")] : []),
       shellAction("scratchpad.capture", "Capturar requisições no Scratchpad"),
       // 4.7: ColorTools.
       {
@@ -1501,10 +1536,41 @@ function buildTabContextMenu(ctx, context) {
     action("tab.duplicate", "Duplicar"),
     action("tab.move-to-window", "Mover para nova janela", { enabled: (tabCount ?? 1) > 1 }),
     { type: "separator" },
-    // 2.0: grupos, tela dividida e workspaces.
-    action("group.new", "Adicionar guia a novo grupo", { accelerator: "CmdOrCtrl+Shift+G" }),
   ];
-  const otherGroups = groups.filter((group) => group?.id !== context.groupId);
+  const flags = featureFlags();
+  // 5.5: grupos 2.0 (como no Comet) e renomear guia; regras em tab-menu-groups.cjs.
+  const fromDescriptor = (item) =>
+    item.type === "separator"
+      ? item
+      : item.submenu
+        ? { label: item.label, submenu: item.submenu.map(fromDescriptor) }
+        : action(item.id, item.label, {
+            ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+            ...(item.enabled === false ? { enabled: false } : {}),
+          });
+  const v2Items = tabMenuGroups
+    .groupMenuItems(
+      {
+        ...context,
+        groups: groups.map((group) => ({
+          id: Number(group?.id),
+          title: menuText(group?.title, ""),
+        })),
+      },
+      flags,
+    )
+    .map(fromDescriptor);
+  if (flags.tab_groups_v2) {
+    items.push(...v2Items);
+  } else {
+    // 2.0: grupos, tela dividida e workspaces.
+    items.push(
+      action("group.new", "Adicionar guia a novo grupo", { accelerator: "CmdOrCtrl+Shift+G" }),
+    );
+  }
+  const otherGroups = flags.tab_groups_v2
+    ? []
+    : groups.filter((group) => group?.id !== context.groupId);
   if (otherGroups.length) {
     items.push({
       label: "Adicionar ao grupo",
@@ -1517,10 +1583,12 @@ function buildTabContextMenu(ctx, context) {
     context.stacks && context.stack && Number.isSafeInteger(context.stack.id)
       ? context.stack
       : null;
-  if (Number.isSafeInteger(context.groupId)) {
+  if (Number.isSafeInteger(context.groupId) && !flags.tab_groups_v2) {
     items.push(action("group.leave", stack ? "Tirar da pilha" : "Remover do grupo"));
   }
-  // 5.3: pilhas de guias.
+  // Grupos antigos (flag desligada): só "Renomear guia", depois dos itens de grupo.
+  if (!flags.tab_groups_v2 && v2Items.length) items.push({ type: "separator" }, ...v2Items);
+  // 5.3: pilhas de guias (com os grupos 2.0 ligados, a casca manda stacks: false).
   if (context.stacks) {
     items.push(
       { type: "separator" },
@@ -1583,7 +1651,7 @@ function buildTabContextMenu(ctx, context) {
   });
   items.push(
     { type: "separator" },
-    action("tab.toggle-pin", pinned ? "Desfixar" : "Fixar"),
+    action("tab.toggle-pin", tabMenuGroups.pinLabel(context, flags)),
     action("tab.hibernate", "Hibernar guia", { enabled: Boolean(loaded && !active) }),
     action("tabs.hibernate-others", "Hibernar outras guias", {
       enabled: [...ctx.views.keys()].some((id) => id !== tabId && id !== ctx.activeTabId),
@@ -1592,6 +1660,8 @@ function buildTabContextMenu(ctx, context) {
   if (audio || muted) {
     items.push(action("tab.toggle-mute", muted ? "Ativar som do site" : "Desativar som do site"));
   }
+  // 5.5: volume da guia (0 % a 600 %), no painel da camada.
+  if (featureFlags().volume_boost && loaded) items.push(action("tab.volume", "Volume da guia…"));
   items.push(
     { type: "separator" },
     action("tab.reload", "Recarregar", { accelerator: "CmdOrCtrl+R" }),
@@ -2343,11 +2413,18 @@ function scheduleReadableProbe(contents) {
       emitTab(contents, { type: "readable", url, readable: false });
       return;
     }
+    const clean = Boolean(featureFlags().reader_clean);
     contents
-      .executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code: readerProbeSource() }], false)
+      .executeJavaScriptInIsolatedWorld(
+        READER_WORLD,
+        [{ code: readerProbeSource({ clean }) }],
+        false,
+      )
       .then((readable) => {
         if (contents.isDestroyed() || contents.getURL() !== url) return;
-        emitTab(contents, { type: "readable", url, readable: Boolean(readable) });
+        // 5.5: `auto` = "sempre abrir em leitura neste site" (a casca abre sozinha).
+        const auto = Boolean(readable) && clean && cleanSiteInfo(contents).reader;
+        emitTab(contents, { type: "readable", url, readable: Boolean(readable), auto });
         if (!readable && retry)
           readableTimers.set(
             key,
@@ -2707,6 +2784,111 @@ function setPageThemeMode(contents, mode) {
   return pageThemeInfo(contents);
 }
 
+// --- 5.5 (flag reader_clean): leitura limpa automática e página limpa por site ---
+// Escolha por domínio registrável em meta `readerClean`; guias anônimas só em memória.
+// A página limpa é CSS (insertCSS) + marcas do mundo isolado 4140; nada no mundo da página.
+const cleanedContents = new Map();
+const privateCleanSites = {};
+let savedCleanSites = null;
+
+function cleanSitesMap(contents) {
+  if (!savedCleanSites) {
+    try {
+      savedCleanSites = readerClean.parseCleanSites(database?.getMeta("readerClean"));
+    } catch {
+      savedCleanSites = {};
+    }
+  }
+  return contents && isPrivateContents(contents)
+    ? { ...savedCleanSites, ...privateCleanSites }
+    : savedCleanSites;
+}
+
+function cleanSiteInfo(contents) {
+  const url = contents.getURL();
+  const enabled = Boolean(featureFlags().reader_clean);
+  const domain = pdfFrames.get(contents.id) === url ? null : readerClean.cleanDomainOf(url);
+  const choice = readerClean.siteChoice(cleanSitesMap(contents), domain);
+  return {
+    enabled,
+    domain,
+    reader: enabled && Boolean(domain) && choice.reader,
+    page: enabled && Boolean(domain) && choice.page,
+  };
+}
+
+async function applyCleanPage(contents, { scan = false } = {}) {
+  if (contents.isDestroyed()) return null;
+  const info = cleanSiteInfo(contents);
+  const applied = cleanedContents.get(contents.id);
+  let hidden = applied?.hidden ?? 0;
+  try {
+    if (info.page && !applied) {
+      const marker = { keys: [], hidden: 0 };
+      cleanedContents.set(contents.id, marker);
+      marker.keys.push(await contents.insertCSS(readerClean.CLEAN_PAGE_CSS));
+    } else if (!info.page && applied) {
+      cleanedContents.delete(contents.id);
+      hidden = 0;
+      for (const key of applied.keys) await contents.removeInsertedCSS(key);
+      await contents.executeJavaScriptInIsolatedWorld(
+        readerClean.READER_CLEAN_WORLD,
+        [{ code: readerClean.cleanPageResetSource() }],
+        false,
+      );
+    }
+    if (info.page && scan && !contents.isDestroyed()) {
+      const count = await contents.executeJavaScriptInIsolatedWorld(
+        readerClean.READER_CLEAN_WORLD,
+        [{ code: readerClean.cleanPageSource() }],
+        false,
+      );
+      hidden = Math.max(0, Number(count) || 0);
+      const marker = cleanedContents.get(contents.id);
+      if (marker) marker.hidden = hidden;
+    }
+  } catch {
+    // Página fechada ou navegando: a próxima navegação aplica de novo.
+  }
+  if (!contents.isDestroyed()) {
+    emitTab(contents, {
+      type: "reader-clean",
+      url: contents.getURL(),
+      info: { ...info, hidden: info.page ? hidden : 0 },
+    });
+  }
+  return info;
+}
+
+/** Reaplica nas guias de um domínio, em todas as janelas. */
+function reapplyCleanPage(domain) {
+  for (const id of tabOfContents.keys()) {
+    const contents = webContents.fromId(id);
+    if (!contents || contents.isDestroyed()) continue;
+    if (domain && readerClean.cleanDomainOf(contents.getURL()) !== domain) continue;
+    void applyCleanPage(contents, { scan: true });
+  }
+}
+
+function setCleanSiteChoice(contents, patch) {
+  const info = cleanSiteInfo(contents);
+  if (!info.enabled || !info.domain) return info;
+  if (isPrivateContents(contents)) {
+    const merged = readerClean.withSiteChoice(
+      { ...cleanSitesMap(null), ...privateCleanSites },
+      info.domain,
+      patch,
+    );
+    privateCleanSites[info.domain] = merged[info.domain] ?? {};
+  } else {
+    const next = readerClean.withSiteChoice(cleanSitesMap(null), info.domain, patch);
+    savedCleanSites = next;
+    database?.setMeta("readerClean", next);
+  }
+  reapplyCleanPage(info.domain);
+  return cleanSiteInfo(contents);
+}
+
 // PDF na guia (ícone "PDF" na barra de URL): pelo Content-Type da navegação principal.
 const pdfFrames = new Map();
 function notifyPdf(contents, url) {
@@ -2929,6 +3111,8 @@ function wireView(view) {
     }
   });
   wireAdblockPage(contents);
+  // 5.5: volume por guia (reaplica a cada documento, também depois da hibernação).
+  wireVolume(contents);
   // Tela dividida (2.0): clicar na página do outro pane faz dela a guia ativa.
   contents.on("focus", () => {
     const where = tabOfContents.get(contents.id);
@@ -2961,6 +3145,13 @@ function wireView(view) {
     notifyPdf(contents, url);
   });
   contents.on("did-finish-load", () => void applyPageTheme(contents, { adjust: true }));
+  // 5.5: página limpa (o CSS entra cedo; as marcas do mundo 4140, depois de carregar).
+  contents.on("did-navigate", () => {
+    cleanedContents.delete(contents.id);
+    void applyCleanPage(contents);
+  });
+  contents.on("did-finish-load", () => void applyCleanPage(contents, { scan: true }));
+  contents.once("destroyed", () => cleanedContents.delete(contents.id));
   contents.on("did-stop-loading", () => {
     scheduleThumbnail(contents, 600);
     scheduleReadableProbe(contents);
@@ -3087,7 +3278,9 @@ function detachTabViews(ctx, ids) {
     const history = ctx.hibernated.get(id) ?? null;
     ctx.hibernated.delete(id);
     if (ctx.activeTabId === id) ctx.activeTabId = null;
-    return { id: index + 1, view: entry?.view ?? null, history };
+    // 5.5: o volume da guia vai junto para a outra janela.
+    const volume = volumeService.take(`${volumeCtxKey(ctx)}${id}`);
+    return { id: index + 1, view: entry?.view ?? null, history, volume };
   });
   applyLayout(ctx);
   return moved;
@@ -3142,6 +3335,7 @@ function closeEmptiedWindow(ctx) {
 /** Guia que já existe (movida de outra janela) entra nesta janela com o id `id`. */
 function adoptView(ctx, id, moved) {
   if (moved.history) ctx.hibernated.set(id, moved.history);
+  if (moved.volume) volumeService.put(`${volumeCtxKey(ctx)}${id}`, moved.volume);
   if (!moved.view) return;
   ctx.views.set(id, { view: moved.view, hiddenSince: null });
   ctx.window.contentView.addChildView(moved.view);
@@ -3358,6 +3552,7 @@ function createWindow({
       pending.resolve(undefined);
     }
     for (const [id, entry] of ctx.views) dropView(ctx, id, entry);
+    volumeService.forgetPrefix(volumeCtxKey(ctx));
     contexts.delete(shellId);
     // Janela de perfil fechou: o cartão deixa de mostrar "Conectando…".
     if (ctx.profile) queueMicrotask(broadcastAccount);
@@ -3622,6 +3817,7 @@ const tunnels = createTunnels({
 // 6.0: Chromecast / Android TV (electron/cast.cjs, cast-proto.cjs). A página só vê
 // window.agzosCast (page-preload.cjs); tudo é conferido aqui a cada chamada.
 const cast = require("./cast.cjs");
+const volumeLib = require("./volume.cjs");
 const castProto = require("./cast-proto.cjs");
 let castOrigins = castProto.cleanOrigins(undefined);
 const castService = cast.createCastService({
@@ -3681,6 +3877,76 @@ function castSessionsOfTab(contentsId, tabId) {
       .sessionsOf(contentsId)
       .map(({ ownerKey: _ownerKey, ...session }) => session),
   };
+}
+
+// --- 5.5 (bloco V, flag volume_boost): volume por guia de 0 % a 600 % ---
+// Estado por guia em electron/volume.cjs (chave: janela + id da guia, ou a página do PWA);
+// o script roda no mundo isolado 4141. A casca recebe um resumo por webContents
+// (`agzos:volume`) e manda os comandos por `volume:*`.
+const volumeCtxIds = new WeakMap();
+let volumeCtxSeq = 0;
+function volumeCtxKey(ctx) {
+  let id = volumeCtxIds.get(ctx);
+  if (!id) {
+    id = ++volumeCtxSeq;
+    volumeCtxIds.set(ctx, id);
+  }
+  return `t${id}:`;
+}
+function volumeKeyOf(contents) {
+  const where = tabOfContents.get(contents.id);
+  if (where) return `${volumeCtxKey(where.ctx)}${where.id}`;
+  if (pwaWindowOfPage.get(contents)) return `pwa:${contents.id}`;
+  return null;
+}
+const volumeDirty = new Map();
+let volumeTimer = null;
+const volumeService = volumeLib.createVolumeService({
+  enabled: () => featureFlags().volume_boost === true,
+  keyOf: volumeKeyOf,
+  isPrivate: (contents) => isPrivateContents(contents),
+  getMeta: (key) => database?.getMeta(key) ?? null,
+  setMeta: (key, value) => database?.setMeta(key, value),
+  notify: (contents) => {
+    volumeDirty.set(contents.id, contents);
+    if (volumeTimer) return;
+    volumeTimer = setTimeout(flushVolumeNotices, 60);
+  },
+});
+/** Resumo de um webContents para a casca da janela `ctx` (`tabId` só nas guias dela). */
+function volumeItem(contents, ctx) {
+  const info = volumeService.info(contents);
+  if (!info) return null;
+  const where = tabOfContents.get(contents.id);
+  return {
+    ...info,
+    kind: where ? "tab" : "pwa",
+    tabId: where && where.ctx === ctx ? where.id : null,
+    title: (contents.getTitle() || info.host || "Página").slice(0, 120),
+  };
+}
+function flushVolumeNotices() {
+  volumeTimer = null;
+  const dirty = [...volumeDirty.values()];
+  volumeDirty.clear();
+  for (const ctx of contexts.values()) {
+    for (const contents of dirty) {
+      const item = contents.isDestroyed() ? null : volumeItem(contents, ctx);
+      if (item) send(ctx, "agzos:volume", item);
+    }
+  }
+}
+function wireVolume(contents) {
+  const id = contents.id;
+  volumeService.attach(contents);
+  contents.once("destroyed", () => broadcast("agzos:volume", { contentsId: id, gone: true }));
+}
+/** webContents de guia ou de PWA que a casca pode controlar (outros: null). */
+function volumeTarget(target) {
+  if (!Number.isSafeInteger(target)) return null;
+  const contents = webContents.fromId(target);
+  if (!contents || contents.isDestroyed() || volumeKeyOf(contents) === null) return null;
+  return contents;
 }
 
 // Enviar ao Flix (electron/flix.cjs): token cifrado no safeStorage, cookies só do site enviado.
@@ -5658,6 +5924,55 @@ function registerIpc() {
     }
   });
 
+  // 5.5: volume por guia (painel da camada, indicador na guia, lista do que toca).
+  ipcMain.handle("volume:list", (event) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || !featureFlags().volume_boost) return { enabled: false, items: [] };
+    const items = volumeService
+      .playingContents()
+      .map((contents) => volumeItem(contents, ctx))
+      .filter(Boolean)
+      .slice(0, 30);
+    return { enabled: true, items };
+  });
+  ipcMain.handle("volume:get", async (event, { id } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = ctx && featureFlags().volume_boost ? tabContents(ctx, id) : null;
+    if (!contents) return null;
+    await volumeService.refresh(contents);
+    return volumeItem(contents, ctx);
+  });
+  ipcMain.handle("volume:set", async (event, { target, level } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = ctx ? volumeTarget(target) : null;
+    if (!contents) return null;
+    await volumeService.setLevel(contents, level);
+    return volumeItem(contents, ctx);
+  });
+  ipcMain.handle("volume:mute", (event, { target, muted } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    if (!contents || typeof muted !== "boolean") return false;
+    contents.setAudioMuted(muted);
+    return true;
+  });
+  ipcMain.handle("volume:remember", (event, { target, on } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    return contents ? volumeService.remember(contents, on === true) : false;
+  });
+  // "Ir para a guia": a janela dela vem para a frente e a casca ativa a guia.
+  ipcMain.handle("volume:focus", (event, { target } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    if (!contents) return false;
+    const where = tabOfContents.get(contents.id);
+    const win = where ? where.ctx.window : pwaWindowOfPage.get(contents);
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (where) emitTab(contents, { type: "focused" });
+    return true;
+  });
+
   ipcMain.on("agzos:pip", (event, payload) => {
     if (!payload || typeof payload.active !== "boolean") return;
     if (payload.active) pipContents.add(event.sender);
@@ -6158,7 +6473,7 @@ function registerIpc() {
     try {
       const raw = await contents.executeJavaScriptInIsolatedWorld(
         READER_WORLD,
-        [{ code: readerSource() }],
+        [{ code: readerSource({ clean: Boolean(featureFlags().reader_clean) }) }],
         true,
       );
       const article = cleanArticle(raw);
@@ -6618,6 +6933,38 @@ function registerIpc() {
     defaultDir: () => {
       try {
         return app.getPath("documents");
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  // 5.5 (flag cookie_editor): editor de cookies da guia, na partição dela (normal, anônima,
+  // Session Tab ou perfil Google). Só a casca da janela; a guia tem de ser dela.
+  cookieEditor.installCookieEditor({
+    ipcMain,
+    dialog,
+    fs,
+    clipboard,
+    enabled: () => featureFlags().cookie_editor !== false,
+    targetOf: (event, tabId) => {
+      const ctx = ctxOfEvent(event);
+      const contents = Number.isInteger(tabId) ? tabContents(ctx, tabId) : null;
+      if (!ctx || !contents || ctx.window.isDestroyed()) return null;
+      const ses = contents.session;
+      const partition =
+        ses === privateSession()
+          ? "private"
+          : sessionTabSessions.has(ses)
+            ? "session"
+            : ses === session.defaultSession
+              ? "default"
+              : "profile";
+      return { contents, parent: ctx.window, partition };
+    },
+    defaultDir: () => {
+      try {
+        return app.getPath("downloads");
       } catch {
         return null;
       }
@@ -7086,6 +7433,32 @@ function registerIpc() {
       return null;
     }
     return null;
+  });
+  // 5.5: resposta do preload com os bytes de uma imagem blob: (só quem foi perguntado).
+  ipcMain.on("agzos:image-blob-reply", (event, { id, bytes } = {}) => {
+    const pending = pendingImageBlobs.get(id);
+    if (!pending || pending.contentsId !== event.sender.id) return;
+    pendingImageBlobs.delete(id);
+    clearTimeout(pending.timer);
+    const ok =
+      bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= imageMenu.MAX_IMAGE_BYTES;
+    pending.resolve(ok ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null);
+  });
+  // 5.5: "Mostrar na pasta" do aviso da página: o caminho fica no main, a página só tem o id.
+  ipcMain.on("agzos:page-toast-action", (event, { id } = {}) => {
+    if (!tabOfContents.has(event.sender.id)) return;
+    imageActions()?.reveal(event.sender, id);
+  });
+  // 5.5: botões do visualizador de imagem (Salvar, Exportar PNG, Copiar, Editar).
+  ipcMain.handle("agzos:image-viewer", async (event, { action, bytes, name } = {}) => {
+    const contents = event.sender;
+    const actions = imageActions();
+    if (!tabOfContents.has(contents.id) || !actions) return false;
+    if (action === "save") return actions.viewerSave(contents);
+    if (action === "export") return actions.viewerExport(contents, bytes, name);
+    if (action === "copy") return actions.viewerCopy(contents, bytes, ClipboardItem);
+    if (action === "edit") return actions.edit(contents, contents.getURL());
+    return false;
   });
   // --- PWA (4.1.1) ---
   ipcMain.on("agzos:pwa-detect", (event, payload = {}) => {
@@ -7754,6 +8127,24 @@ function registerIpc() {
     return { ...next };
   });
 
+  // 5.5 (flag reader_clean): leitura automática e página limpa por site.
+  const noCleanInfo = { enabled: false, domain: null, reader: false, page: false, hidden: 0 };
+  ipcMain.handle("reader-clean:get", (event, { tabId } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    if (!contents) return noCleanInfo;
+    const info = cleanSiteInfo(contents);
+    return { ...info, hidden: info.page ? (cleanedContents.get(contents.id)?.hidden ?? 0) : 0 };
+  });
+  ipcMain.handle("reader-clean:set", (event, { tabId, reader, page } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    if (!contents) return noCleanInfo;
+    const patch = {};
+    if (typeof reader === "boolean") patch.reader = reader;
+    if (typeof page === "boolean") patch.page = page;
+    const info = setCleanSiteChoice(contents, patch);
+    return { ...info, hidden: info.page ? (cleanedContents.get(contents.id)?.hidden ?? 0) : 0 };
+  });
+
   // 4.7: gerenciador de downloads (pasta global, por tipo, regras e etiquetas).
   ipcMain.handle("downloads:config", () => ({
     config: downloadsConfig(),
@@ -7893,6 +8284,7 @@ function registerIpc() {
   ipcMain.handle("tab:close", (event, { id }) => {
     const ctx = ctxOfEvent(event);
     if (!ctx) return;
+    volumeService.forget(`${volumeCtxKey(ctx)}${id}`);
     ctx.hibernated.delete(id);
     ctx.covered.delete(id);
     if (ctx.views.has(id)) dropView(ctx, id);
@@ -9262,6 +9654,10 @@ function openPwaWindowHere(id, url = null) {
       // deslizar nem zoom por pinça no Electron, quem detecta é o page-preload.
       preload: PAGE_PRELOAD,
       additionalArguments: ["--agzos-surface=pwa"],
+      // 5.5.0: o preload também nos iframes. Apps cuja tela é um iframe (HTML do Apps
+      // Script, apps embrulhados) recebem a roda e a pinça no documento do iframe; só com
+      // o quadro de cima, o deslizar e a pinça nunca disparavam nesses apps.
+      nodeIntegrationInSubFrames: true,
     },
   });
   if (record.backgroundColor) view.setBackgroundColor(record.backgroundColor);
@@ -9273,6 +9669,8 @@ function openPwaWindowHere(id, url = null) {
   pwaWindowOfPage.set(contents, win);
   applyChromeIdentity(contents);
   wireAdblockPage(contents);
+  // 5.5: volume da página do app (lista do painel de volume do navegador).
+  wireVolume(contents);
 
   // --- Estado da barra ---
   let pageThemeColor = null;
@@ -9647,8 +10045,11 @@ function openPwaWindowHere(id, url = null) {
     pipActive = false;
   });
   // Gestos (5.4.0): o page-preload detecta; aqui só se aplica, na página do app.
-  const runPageGesture = (result) => {
-    if (!result || contents.isDestroyed()) return;
+  // 5.5.0: o mesmo gesto pode chegar por dois caminhos (o botão lateral vem da página e do
+  // sistema, app-command); a trava deixa passar uma navegação por gesto.
+  const gestureGate = pwaChrome.createGestureGate();
+  const runPageGesture = (result, source = "page") => {
+    if (!result || contents.isDestroyed() || !gestureGate(result, source)) return;
     const history = contents.navigationHistory;
     if (result.action === "back" && history.canGoBack()) history.goBack();
     else if (result.action === "forward" && history.canGoForward()) history.goForward();
@@ -9656,12 +10057,17 @@ function openPwaWindowHere(id, url = null) {
       setZoom(Math.min(8, Math.max(-8, contents.getZoomLevel() + result.delta)));
   };
   pwaPageGestures.set(contents, runPageGesture);
-  // Deslizar com três dedos no macOS (quando o sistema está assim) chega na janela.
-  win.on("swipe", (_event, direction) => {
-    if (direction === "right") runPageGesture(pwaChrome.pageGesture("swipe-right", gestureConfig));
-    else if (direction === "left")
-      runPageGesture(pwaChrome.pageGesture("swipe-left", gestureConfig));
-  });
+  // Caminhos do sistema, além do detector da página (5.5.0): o deslizar de três dedos do
+  // macOS (ou de dois, com "Deslizar com dois ou três dedos") chega na janela como swipe;
+  // no Windows, botões laterais e drivers de touchpad que mapeiam o deslizar para
+  // voltar/avançar chegam como app-command (WM_APPCOMMAND), que a janela do app não ouvia.
+  const systemGesture = (kind, value) =>
+    runPageGesture(
+      pwaChrome.pageGesture(pwaChrome.systemGesture(kind, value), gestureConfig),
+      kind,
+    );
+  win.on("swipe", (_event, direction) => systemGesture("swipe", direction));
+  win.on("app-command", (_event, command) => systemGesture("app-command", command));
   // Ctrl+roda do mouse: o mesmo passo de Ctrl +/− (0,5 nível). A pinça vem do preload.
   const wheelZoom = createWheelZoomGate();
   contents.on("zoom-changed", (_event, direction) => {
@@ -9680,6 +10086,10 @@ function openPwaWindowHere(id, url = null) {
     if ((mod && key === "r") || key === "f5") run(() => contents.reload());
     else if (input.alt && key === "arrowleft") run(() => contents.navigationHistory.goBack());
     else if (input.alt && key === "arrowright") run(() => contents.navigationHistory.goForward());
+    // Teclas Voltar/Avançar (VK_BROWSER_BACK/FORWARD): teclados e gestos de touchpad
+    // configurados como "Navegar para trás/para a frente" no Windows.
+    else if (key === "browserback") run(() => runPageGesture({ action: "back" }, "key"));
+    else if (key === "browserforward") run(() => runPageGesture({ action: "forward" }, "key"));
     else if (mod && (key === "=" || key === "+"))
       run(() => setZoom(Math.min(8, contents.getZoomLevel() + 0.5)));
     else if (mod && key === "-") run(() => setZoom(Math.max(-8, contents.getZoomLevel() - 0.5)));
@@ -10348,7 +10758,10 @@ function startServices() {
   downloads = createDownloadManager({
     database,
     downloadsDir,
-    emit: (record) => broadcast("agzos:download", record),
+    emit: (record) => {
+      broadcast("agzos:download", record);
+      imageActions()?.onDownload(record);
+    },
     isPrivateSession: (ses) => ses === privateSession(),
     config: downloadsConfig,
     defaultSession: () => session.defaultSession,

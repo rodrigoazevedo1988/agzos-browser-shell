@@ -10,12 +10,15 @@ export function ToolsMenu({
   left,
   top,
   mac,
+  hidden = [],
   onRun,
   onClose,
 }: {
   left: number;
   top: number;
   mac: boolean;
+  /** Ferramentas com a flag desligada (5.5: editor de cookies). */
+  hidden?: ToolId[];
   onRun: (id: ToolId) => void;
   onClose: () => void;
 }) {
@@ -46,26 +49,28 @@ export function ToolsMenu({
         </span>
       </div>
       <div className="app-menu-group">
-        {TOOLS.filter((tool) => tool.id !== "ports.open").map((tool) => {
-          const Icon = tool.icon;
-          return (
-            <button
-              key={tool.id}
-              type="button"
-              role="menuitem"
-              className="app-menu-item"
-              title={tool.hint}
-              onClick={() => {
-                onClose();
-                onRun(tool.id);
-              }}
-            >
-              <Icon aria-hidden="true" />
-              <span>{tool.label}</span>
-              {tool.shortcut && <kbd>{shortcutText(tool.shortcut, mac)}</kbd>}
-            </button>
-          );
-        })}
+        {TOOLS.filter((tool) => tool.id !== "ports.open" && !hidden.includes(tool.id)).map(
+          (tool) => {
+            const Icon = tool.icon;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                role="menuitem"
+                className="app-menu-item"
+                title={tool.hint}
+                onClick={() => {
+                  onClose();
+                  onRun(tool.id);
+                }}
+              >
+                <Icon aria-hidden="true" />
+                <span>{tool.label}</span>
+                {tool.shortcut && <kbd>{shortcutText(tool.shortcut, mac)}</kbd>}
+              </button>
+            );
+          },
+        )}
       </div>
     </div>
   );
