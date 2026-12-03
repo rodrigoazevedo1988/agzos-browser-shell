@@ -11,6 +11,7 @@ import type {
 import {
   TAB_GROUP_COLORS,
   type BookmarkNode,
+  type ClosedPage,
   type ClosedTab,
   type Entry,
   type QuickLink,
@@ -24,8 +25,10 @@ import {
   NOTES_LIMIT,
   NOTE_TEXT_LIMIT,
   STACK_DEFAULT_TITLE,
+  cleanTabTitle,
   isStack,
 } from "../types";
+import { stacksToGroups } from "../tab-groups";
 import {
   TILE_LIMIT,
   insertTile,
@@ -198,11 +201,32 @@ export type BrowserAction =
       title?: string;
       color?: TabGroupColor;
       collapsed?: boolean;
+      /** 5.5: "Fixar grupo" (vai para o começo da barra, depois das fixadas). */
+      pinned?: boolean;
+      /** 5.5: "Sempre mostrar nome do grupo" desmarcado. */
+      hideName?: boolean;
     }
   /** Desfaz o grupo (as guias ficam). */
   | { type: "group/ungroup"; groupId: number }
   /** Fecha todas as guias do grupo. */
   | { type: "group/close"; groupId: number }
+  // --- Grupos 2.0 (5.5, tab_groups_v2) ---
+  /** Várias guias entram no grupo (na ordem da barra, no fim dele). */
+  | { type: "group/add-tabs"; ids: number[]; groupId: number }
+  /** Reabre um grupo salvo: guias novas no fim do workspace, só a primeira carrega. */
+  | {
+      type: "group/restore";
+      title: string;
+      color: TabGroupColor;
+      pages: ClosedPage[];
+      pinned?: boolean | undefined;
+    }
+  /** As pilhas (5.3) viram grupos comuns. */
+  | { type: "groups/from-stacks" }
+  /** "Fixar N guias" / "Desafixar N guias". */
+  | { type: "tabs/pin"; ids: number[]; pinned: boolean }
+  /** 5.5 (tab_rename): nome próprio da guia; null volta ao nome do site. */
+  | { type: "tab/rename"; id: number; title: string | null }
   // --- Pilhas de guias (5.3) ---
   /** Nova pilha com as guias (juntas, na posição da primeira). */
   | { type: "stack/create"; ids: number[]; title?: string }
@@ -351,6 +375,19 @@ function withTile(state: BrowserState, root: TileNode | null): BrowserState {
 function nextGroupColor(groups: TabGroup[]): TabGroupColor {
   const used = new Set(groups.map((group) => group.color));
   return TAB_GROUP_COLORS.find((color) => !used.has(color)) ?? TAB_GROUP_COLORS[groups.length % 9]!;
+}
+
+/** 5.5: o bloco do grupo vai para o começo do workspace dele, logo depois das fixadas. */
+function groupToFront(state: Pick<BrowserState, "tabs">, groupId: number): Tab[] {
+  const members = state.tabs.filter((tab) => tab.groupId === groupId);
+  if (!members.length) return state.tabs;
+  const workspaceId = workspaceOf(members[0]!);
+  const ids = new Set(members.map((tab) => tab.id));
+  const rest = state.tabs.filter((tab) => !ids.has(tab.id));
+  const at = rest.findIndex((tab) => workspaceOf(tab) === workspaceId && !tab.pinned);
+  const tabs =
+    at < 0 ? [...rest, ...members] : [...rest.slice(0, at), ...members, ...rest.slice(at)];
+  return tabs.every((tab, index) => tab === state.tabs[index]) ? state.tabs : tabs;
 }
 
 /** Reordena `ids` para ficarem juntos logo depois de `anchor` (ou no lugar da 1ª delas). */
@@ -1335,7 +1372,12 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
       };
       const ids = new Set(members.map((tab) => tab.id));
       const tabs = gather(state.tabs, ids, (tab) => ({ ...tab, pinned: false, groupId: id }));
-      return pruneOrphans({ ...state, tabs, groups: [...state.groups, group] });
+      return pruneOrphans({
+        ...state,
+        tabs,
+        groups: [...state.groups, group],
+        selected: state.selected.length ? [] : state.selected,
+      });
     }
 
     case "group/add": {
@@ -1376,10 +1418,21 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         ...(action.color ? { color: action.color } : {}),
         ...(action.collapsed !== undefined ? { collapsed: action.collapsed } : {}),
       };
+      if (action.pinned !== undefined) {
+        if (action.pinned) next.pinned = true;
+        else delete next.pinned;
+      }
+      if (action.hideName !== undefined) {
+        if (action.hideName) next.hideName = true;
+        else delete next.hideName;
+      }
       let result: BrowserState = {
         ...state,
         groups: state.groups.map((item) => (item.id === group.id ? next : item)),
       };
+      // Fixar: o bloco do grupo vai para o começo do workspace, logo depois das fixadas.
+      if (action.pinned && !group.pinned)
+        result = { ...result, tabs: groupToFront(state, group.id) };
       // Recolher o grupo da guia ativa: a ativa passa para a primeira guia fora dele. A
       // pilha recolhida (acordeão) continua mostrando a ativa no lugar dela.
       const active = state.tabs.find((tab) => tab.id === state.activeId);
@@ -1404,6 +1457,94 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
         state,
         state.tabs.filter((tab) => tab.groupId === action.groupId),
       );
+
+    // --- Grupos 2.0 (5.5) ---
+
+    case "group/add-tabs": {
+      if (!state.groups.some((group) => group.id === action.groupId)) return state;
+      const wanted = new Set(action.ids);
+      const ordered = workspaceTabs(state)
+        .filter((tab) => wanted.has(tab.id))
+        .concat(
+          state.tabs.filter(
+            (tab) => wanted.has(tab.id) && workspaceOf(tab) !== state.activeWorkspaceId,
+          ),
+        );
+      let next = state;
+      for (const tab of ordered) {
+        next = browserReducer(next, { type: "group/add", id: tab.id, groupId: action.groupId });
+      }
+      return next === state
+        ? state
+        : { ...next, selected: next.selected.length ? [] : next.selected };
+    }
+
+    case "group/restore": {
+      const pages = action.pages.slice(0, 50);
+      if (!pages.length) return state;
+      const id = Math.max(0, ...state.groups.map((group) => group.id)) + 1;
+      const group: TabGroup = {
+        id,
+        title: action.title.trim().slice(0, 60),
+        color: action.color,
+        ...(action.pinned ? { pinned: true } : {}),
+      };
+      const opened = pages.map((page, offset) =>
+        inWorkspace(
+          {
+            id: state.nextId + offset,
+            history: [{ title: page.title, url: page.url, kind: "page" as const }],
+            index: 0,
+            groupId: id,
+            ...(page.favicon ? { favicon: page.favicon } : {}),
+          },
+          state.activeWorkspaceId,
+        ),
+      );
+      const first = opened[0]!;
+      let next: BrowserState = {
+        ...state,
+        tabs: [...state.tabs, ...opened],
+        groups: [...state.groups, group],
+        nextId: state.nextId + opened.length,
+        // Só a primeira carrega; as outras esperam o clique (como as sessões salvas).
+        hibernated: [...state.hibernated, ...opened.slice(1).map((tab) => tab.id)],
+      };
+      if (group.pinned) next = { ...next, tabs: groupToFront(next, id) };
+      return activate(next, first);
+    }
+
+    case "groups/from-stacks": {
+      const groups = stacksToGroups(state.groups);
+      return groups === state.groups ? state : { ...state, groups };
+    }
+
+    case "tabs/pin": {
+      const ids = new Set(action.ids);
+      if (!state.tabs.some((tab) => ids.has(tab.id) && Boolean(tab.pinned) !== action.pinned)) {
+        return state;
+      }
+      const tabs = state.tabs.map((tab) => {
+        if (!ids.has(tab.id) || Boolean(tab.pinned) === action.pinned) return tab;
+        return action.pinned ? { ...withoutGroup(tab), pinned: true } : { ...tab, pinned: false };
+      });
+      return pruneOrphans({
+        ...state,
+        tabs,
+        selected: state.selected.length ? [] : state.selected,
+      });
+    }
+
+    case "tab/rename": {
+      const title = cleanTabTitle(action.title);
+      const tab = state.tabs.find((item) => item.id === action.id);
+      if (!tab || (tab.customTitle ?? null) === title) return state;
+      return mapTab(state, action.id, (item) => {
+        if (title) return { ...item, customTitle: title };
+        const { customTitle: _omit, ...rest } = item;
+        return rest;
+      });
+    }
 
     // --- Pilhas de guias (5.3) ---
 

@@ -100,6 +100,7 @@ const {
 } = require("./hibernate.cjs");
 const { createGxControl, runSpeedTest } = require("./gx-control.cjs");
 const tabMoves = require("./tab-moves.cjs");
+const tabMenuGroups = require("./tab-menu-groups.cjs");
 const { createAi, AGENT_PLAN_SYSTEM, parseAgentPlan } = require("./ai.cjs");
 const { createAgzosSync } = require("./agzos-sync.cjs");
 const { createTerminals, cwdReader, terminalKeepsBrowserKey } = require("./terminal.cjs");
@@ -1501,10 +1502,41 @@ function buildTabContextMenu(ctx, context) {
     action("tab.duplicate", "Duplicar"),
     action("tab.move-to-window", "Mover para nova janela", { enabled: (tabCount ?? 1) > 1 }),
     { type: "separator" },
-    // 2.0: grupos, tela dividida e workspaces.
-    action("group.new", "Adicionar guia a novo grupo", { accelerator: "CmdOrCtrl+Shift+G" }),
   ];
-  const otherGroups = groups.filter((group) => group?.id !== context.groupId);
+  const flags = featureFlags();
+  // 5.5: grupos 2.0 (como no Comet) e renomear guia; regras em tab-menu-groups.cjs.
+  const fromDescriptor = (item) =>
+    item.type === "separator"
+      ? item
+      : item.submenu
+        ? { label: item.label, submenu: item.submenu.map(fromDescriptor) }
+        : action(item.id, item.label, {
+            ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+            ...(item.enabled === false ? { enabled: false } : {}),
+          });
+  const v2Items = tabMenuGroups
+    .groupMenuItems(
+      {
+        ...context,
+        groups: groups.map((group) => ({
+          id: Number(group?.id),
+          title: menuText(group?.title, ""),
+        })),
+      },
+      flags,
+    )
+    .map(fromDescriptor);
+  if (flags.tab_groups_v2) {
+    items.push(...v2Items);
+  } else {
+    // 2.0: grupos, tela dividida e workspaces.
+    items.push(
+      action("group.new", "Adicionar guia a novo grupo", { accelerator: "CmdOrCtrl+Shift+G" }),
+    );
+  }
+  const otherGroups = flags.tab_groups_v2
+    ? []
+    : groups.filter((group) => group?.id !== context.groupId);
   if (otherGroups.length) {
     items.push({
       label: "Adicionar ao grupo",
@@ -1517,10 +1549,12 @@ function buildTabContextMenu(ctx, context) {
     context.stacks && context.stack && Number.isSafeInteger(context.stack.id)
       ? context.stack
       : null;
-  if (Number.isSafeInteger(context.groupId)) {
+  if (Number.isSafeInteger(context.groupId) && !flags.tab_groups_v2) {
     items.push(action("group.leave", stack ? "Tirar da pilha" : "Remover do grupo"));
   }
-  // 5.3: pilhas de guias.
+  // Grupos antigos (flag desligada): só "Renomear guia", depois dos itens de grupo.
+  if (!flags.tab_groups_v2 && v2Items.length) items.push({ type: "separator" }, ...v2Items);
+  // 5.3: pilhas de guias (com os grupos 2.0 ligados, a casca manda stacks: false).
   if (context.stacks) {
     items.push(
       { type: "separator" },
@@ -1583,7 +1617,7 @@ function buildTabContextMenu(ctx, context) {
   });
   items.push(
     { type: "separator" },
-    action("tab.toggle-pin", pinned ? "Desfixar" : "Fixar"),
+    action("tab.toggle-pin", tabMenuGroups.pinLabel(context, flags)),
     action("tab.hibernate", "Hibernar guia", { enabled: Boolean(loaded && !active) }),
     action("tabs.hibernate-others", "Hibernar outras guias", {
       enabled: [...ctx.views.keys()].some((id) => id !== tabId && id !== ctx.activeTabId),

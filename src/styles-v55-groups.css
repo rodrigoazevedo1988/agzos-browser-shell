@@ -1,0 +1,272 @@
+/* ---------------------------------------------------------------------------
+   5.5: grupos de abas 2.0 (flag tab_groups_v2), como no Comet. O chip leva um ícone na
+   cor do grupo, o nome e, recolhido, a contagem; as guias do grupo ficam numa moldura da
+   cor. Na barra vertical recolhida o chip vira só o ícone com a contagem (o nome vai para
+   a dica), sem texto vazando. Renomear guia (tab_rename): campo na própria guia.
+   --------------------------------------------------------------------------- */
+
+.tab-group-frame {
+  --group-line: color-mix(in oklab, var(--group-color) 70%, transparent);
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border: 1.5px solid var(--group-line);
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--group-color) 12%, transparent);
+  transition:
+    background-color 0.18s,
+    border-color 0.18s;
+}
+.tab-group-frame.collapsed {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* Horizontal: a moldura fica embaixo, junto com as guias soltas. */
+.tabs .tab-group-frame {
+  align-self: flex-end;
+  height: 37px;
+  margin: 0 2px 1px;
+  padding: 0 3px;
+}
+.tabs .tab-group-frame .browser-tab {
+  height: 29px;
+  border-radius: 8px;
+}
+.tabs .tab-group-frame .browser-tab::after {
+  display: none;
+}
+
+/* A moldura já mostra o grupo: as guias dentro dela não levam a linha da cor. */
+.tab-group-frame .browser-tab.grouped:not(.active) {
+  box-shadow: none;
+}
+.tab-group-frame .browser-tab.grouped.active {
+  box-shadow:
+    var(--glass-shine),
+    0 0 0 1px var(--glass-edge),
+    0 2px 8px oklch(0 0 0 / 8%);
+}
+
+/* Chip. */
+.tab-group-chip.v2 {
+  align-self: center;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  height: 29px;
+  margin: 0;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in oklab, var(--group-color) 65%, var(--foreground));
+  font-size: 12px;
+  font-weight: 650;
+  opacity: 1;
+  box-shadow: none;
+  cursor: pointer;
+}
+.tab-group-chip.v2:hover {
+  background: color-mix(in oklab, var(--group-color) 18%, transparent);
+}
+.tab-group-chip.v2.collapsed {
+  box-shadow: none;
+  opacity: 1;
+}
+.tab-group-chip.v2.no-name {
+  padding: 0 4px;
+}
+.tab-group-chip.v2 .group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-group-chip.v2 .group-pin {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  opacity: 0.7;
+}
+.group-avatar {
+  position: relative;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--group-color) 28%, transparent);
+  color: var(--group-color);
+}
+.group-avatar > svg {
+  width: 13px;
+  height: 13px;
+}
+.group-count {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--group-color);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--secondary);
+}
+
+/* Vertical: a moldura é uma coluna; o chip ocupa a linha toda e o nome corta com "…". */
+.rail-tabs .tab-group-frame {
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px;
+}
+.rail-tabs .tab-group-frame.collapsed {
+  padding: 0;
+}
+.rail-tabs .tab-group-chip.v2 {
+  align-self: stretch;
+  max-width: none;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px 0 4px;
+  box-shadow: none;
+}
+.rail-tabs .tab-group-frame .browser-tab {
+  height: 32px;
+}
+.rail-tabs .tab-group-frame .browser-tab.grouped:not(.active) {
+  box-shadow: none;
+}
+
+/* Barra vertical recolhida (sem a espiada): só o ícone com a contagem, centralizado. */
+.tabs-rail.collapsed:not(.peek) .tab-group-frame {
+  align-items: center;
+  padding: 3px 0;
+  border-radius: 10px;
+}
+.tabs-rail.collapsed:not(.peek) .tab-group-chip.v2 {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.tabs-rail.collapsed:not(.peek) .tab-group-chip.v2 .group-name,
+.tabs-rail.collapsed:not(.peek) .tab-group-chip.v2 .group-pin {
+  display: none;
+}
+.tabs-rail.collapsed:not(.peek) .tab-group-frame .browser-tab {
+  width: 32px;
+  height: 32px;
+  align-self: center;
+}
+
+/* Menu do chip (como no Comet). */
+.group-menu {
+  width: 300px;
+  padding: 10px 6px 6px;
+}
+.group-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 8px;
+}
+.group-menu-head .group-avatar {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.group-menu-head .group-avatar > svg {
+  width: 16px;
+  height: 16px;
+}
+.group-menu-head input {
+  flex: 1;
+  min-width: 0;
+}
+.group-menu .group-colors {
+  padding: 0 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.group-menu .group-actions {
+  padding-top: 6px;
+}
+.group-menu .group-actions > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+.group-menu .group-actions > button > svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  opacity: 0.85;
+}
+.group-menu .group-actions > button > span {
+  flex: 1;
+}
+.group-menu .group-actions > button > kbd {
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 11px;
+}
+.group-menu .group-actions > button[aria-checked="false"] .group-check {
+  visibility: hidden;
+}
+.group-menu .group-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border);
+}
+
+/* Menu principal › Grupos de abas. */
+.app-menu-tabgroup-actions {
+  padding-left: 26px;
+}
+.app-menu-tabgroup .app-menu-group-icon {
+  width: 15px;
+  height: 15px;
+}
+.app-menu-tabgroup .app-menu-group-count {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.app-menu-item.danger {
+  color: var(--destructive);
+}
+
+/* Renomear guia: o campo ocupa o lugar do título. */
+.browser-tab.renaming {
+  cursor: text;
+}
+.browser-tab.renaming > .tab-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}

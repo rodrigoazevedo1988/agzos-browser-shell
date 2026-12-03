@@ -1704,7 +1704,8 @@ test("5.3: destacar guia arrastando abre janela nova com a página viva; soltar 
 });
 
 test("5.3: pilhas de guias: arrastar sobre outra empilha, duas barras, acordeão, vertical, hibernar e mover a pilha", async () => {
-  const { app, window } = await launch(tempProfile());
+  // 5.5: com os grupos 2.0 (padrão) a interface não oferece pilhas; aqui, o modo antigo.
+  const { app, window } = await launch(tempProfile(), { AGZOS_FLAGS: "tab_groups_v2=0" });
   try {
     await go(window, `${origin}/um`);
     for (const name of ["dois", "tres"]) {

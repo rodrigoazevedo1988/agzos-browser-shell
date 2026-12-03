@@ -32,12 +32,16 @@ import {
   LayoutTemplate,
   Rss,
   CalendarDays,
+  LayoutGrid,
+  ChevronDown,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import type { ClosedMenuItem } from "@/features/browser/closed-tabs";
+import type { GroupMenuEntry } from "@/features/browser/tab-groups";
+import { GROUP_COLORS } from "@/features/browser/ui/group-colors";
 import { BookmarkIcon } from "@/features/browser/ui/bookmark-icon";
 import type { HistoryPeriod } from "@/features/history/periods";
 import { cn } from "@/lib/utils";
@@ -55,6 +59,8 @@ export type AppMenuAction =
   | "ai.toggle"
   | "terminal.toggle"
   | "sessions.open"
+  // 5.5: menu › Grupos de abas › Criar novo grupo de abas.
+  | "group.create"
   | "focus.toggle"
   // 5.4: personalizar a barra, barra de status e ocultar a interface.
   | "ui.customize"
@@ -84,7 +90,10 @@ type Item = {
   accent?: boolean;
 };
 
-type Submenu = "history" | "key";
+type Submenu = "history" | "key" | "groups";
+
+/** 5.5: ação num grupo da lista (aberto nesta janela ou salvo). */
+export type TabGroupMenuAction = "focus" | "open" | "close" | "window" | "delete";
 
 /** Pausa do mouse antes de abrir um submenu e antes de fechá-lo (como no Chrome). */
 const OPEN_DELAY_MS = 180;
@@ -124,6 +133,8 @@ export function AppMenu({
   ui,
   feeds = false,
   calendar = false,
+  tabGroups = null,
+  onTabGroup,
   onAction,
   onReopenClosed,
   onOpenUrl,
@@ -161,6 +172,14 @@ export function AppMenu({
   /** 5.4: Feeds e Agenda (flags feeds e calendar). */
   feeds?: boolean;
   calendar?: boolean;
+  /** 5.5 (tab_groups_v2): Grupos de abas (abertos nesta janela e salvos). */
+  tabGroups?: {
+    entries: GroupMenuEntry[];
+    createShortcut?: string | undefined;
+    /** "Mover grupo para nova janela" só no app. */
+    canMove: boolean;
+  } | null;
+  onTabGroup?: (key: string, action: TabGroupMenuAction) => void;
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
@@ -176,6 +195,8 @@ export function AppMenu({
   const timer = useRef<number | null>(null);
   const focusSub = useRef(false);
   const [sub, setSub] = useState<{ id: Submenu; top: number; right: number } | null>(null);
+  // 5.5: grupo aberto no submenu Grupos de abas (as ações dele aparecem logo abaixo).
+  const [groupOpen, setGroupOpen] = useState<string | null>(null);
   const mod = isMac ? "⌘" : "Ctrl+";
   const shift = isMac ? "⇧" : "Shift+";
 
@@ -545,6 +566,87 @@ export function AppMenu({
     </>
   );
 
+  const groupAction = (key: string, action: TabGroupMenuAction) =>
+    run(() => onTabGroup?.(key, action));
+  const groupsSubmenu = (
+    <>
+      <div className="app-menu-group first">
+        {subItem(
+          "group-create",
+          "Criar novo grupo de abas",
+          <SquarePlus aria-hidden="true" />,
+          () => onAction("group.create"),
+          { shortcut: tabGroups?.createShortcut },
+        )}
+      </div>
+      {tabGroups && tabGroups.entries.length > 0 && (
+        <div className="app-menu-group" role="group" aria-label="Seus grupos de abas">
+          {tabGroups.entries.map((entry) => {
+            const expanded = groupOpen === entry.key;
+            const actions: [TabGroupMenuAction, string][] = entry.open
+              ? [
+                  ["focus", "Ir para o grupo"],
+                  ["close", "Fechar grupo"],
+                  ...(tabGroups.canMove
+                    ? [["window", "Mover grupo para nova janela"] as [TabGroupMenuAction, string]]
+                    : []),
+                  ["delete", "Excluir grupo"],
+                ]
+              : [
+                  ["open", "Abrir grupo"],
+                  ["delete", "Excluir grupo"],
+                ];
+            const guias = `${entry.count} ${entry.count === 1 ? "guia" : "guias"}`;
+            return (
+              <div key={entry.key} className={cn("app-menu-tabgroup", expanded && "open")}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={expanded}
+                  className="app-menu-item"
+                  title={`${entry.title}: ${guias}${entry.open ? " (aberto)" : " (salvo)"}`}
+                  onClick={() => setGroupOpen(expanded ? null : entry.key)}
+                >
+                  <LayoutGrid
+                    aria-hidden="true"
+                    style={{ color: GROUP_COLORS[entry.color] }}
+                    className="app-menu-group-icon"
+                  />
+                  <span>{entry.title}</span>
+                  <small className="app-menu-group-count">{entry.count}</small>
+                  {expanded ? (
+                    <ChevronDown aria-hidden="true" className="app-menu-chevron" />
+                  ) : (
+                    <ChevronRight aria-hidden="true" className="app-menu-chevron" />
+                  )}
+                </button>
+                {expanded && (
+                  <div
+                    className="app-menu-tabgroup-actions"
+                    role="group"
+                    aria-label={`Ações de ${entry.title}`}
+                  >
+                    {actions.map(([action, label]) => (
+                      <button
+                        key={action}
+                        type="button"
+                        role="menuitem"
+                        className={cn("app-menu-item", action === "delete" && "danger")}
+                        onClick={() => groupAction(entry.key, action)}
+                      >
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
       <div
@@ -564,6 +666,7 @@ export function AppMenu({
         <div className="app-menu-group">{groups[0]!.map(renderItem)}</div>
         <div className="app-menu-group">
           {renderParent("history", "Histórico", History)}
+          {tabGroups && renderParent("groups", "Grupos de abas", LayoutGrid)}
           {renderParent("key", "Senhas e preenchimento automático", KeyRound)}
           {groups[1]!.map(renderItem)}
         </div>
@@ -629,13 +732,19 @@ export function AppMenu({
           ref={subRef}
           className="app-menu app-submenu"
           role="menu"
-          aria-label={sub.id === "history" ? "Histórico" : "Senhas e preenchimento automático"}
+          aria-label={
+            sub.id === "history"
+              ? "Histórico"
+              : sub.id === "groups"
+                ? "Grupos de abas"
+                : "Senhas e preenchimento automático"
+          }
           style={{ top: sub.top, right: sub.right, maxHeight: `calc(100vh - ${sub.top + 12}px)` }}
           onKeyDown={onSubKeyDown}
           onMouseEnter={clearTimer}
           onMouseLeave={() => later(() => setSub(null), CLOSE_DELAY_MS)}
         >
-          {sub.id === "history" ? historySubmenu : keySubmenu}
+          {sub.id === "history" ? historySubmenu : sub.id === "groups" ? groupsSubmenu : keySubmenu}
         </div>
       )}
     </>

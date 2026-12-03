@@ -34,7 +34,10 @@ export type FeatureFlagName =
   | "dashboard"
   // 5.4.0: avisos de cookies e estatísticas do histórico.
   | "cookie_notices"
-  | "history_stats";
+  | "history_stats"
+  // 5.5: grupos de abas 2.0 e renomear guia.
+  | "tab_groups_v2"
+  | "tab_rename";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

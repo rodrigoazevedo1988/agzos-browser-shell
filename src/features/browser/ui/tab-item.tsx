@@ -1,11 +1,11 @@
 import { Pin, PinOff, VenetianMask, Volume2, VolumeX, X } from "lucide-react";
-import type { CSSProperties, MouseEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type MouseEvent } from "react";
 
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import { cn } from "@/lib/utils";
 
-import { entryOf } from "../store/selectors";
-import type { Tab } from "../types";
+import { tabTitle } from "../store/selectors";
+import { TAB_TITLE_LIMIT, type Tab } from "../types";
 
 export type TabHandlers = {
   /** `event`: Ctrl/⌘ ou Shift no clique marcam a guia (seleção múltipla, 5.3). */
@@ -17,7 +17,50 @@ export type TabHandlers = {
   onHoverStart?: (tab: Tab, element: HTMLElement) => void;
   /** Saiu da guia; `immediate` ao clicar ou começar a arrastar. */
   onHoverEnd?: (immediate?: boolean) => void;
+  /** 5.5 (tab_rename): fim da edição do nome; null cancela, "" volta ao nome do site. */
+  onRenameEnd?: (tab: Tab, title: string | null) => void;
 };
+
+/**
+ * 5.5: edição do nome na própria guia. Enter grava, Esc cancela, sair do campo grava.
+ * É um elemento à parte (não fica dentro do botão da guia: campo dentro de botão não digita).
+ */
+function TabRenameField({ tab, onEnd }: { tab: Tab; onEnd: (title: string | null) => void }) {
+  const ref = useRef<HTMLInputElement | null>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (title: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onEnd(title);
+  };
+  return (
+    <input
+      ref={ref}
+      className="tab-rename"
+      defaultValue={tabTitle(tab)}
+      maxLength={TAB_TITLE_LIMIT}
+      aria-label="Nome da guia"
+      placeholder="Nome da guia"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(event.currentTarget.value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finish(null);
+        }
+      }}
+      onBlur={(event) => finish(event.currentTarget.value)}
+    />
+  );
+}
 
 export function TabItem({
   tab,
@@ -32,6 +75,7 @@ export function TabItem({
   selected = false,
   stackId = null,
   dropOnto = false,
+  renaming = false,
 }: {
   tab: Tab;
   active: boolean;
@@ -51,8 +95,29 @@ export function TabItem({
   stackId?: number | null;
   /** 5.3: arrastando outra guia parada em cima desta: soltar empilha. */
   dropOnto?: boolean;
+  /** 5.5: o nome está sendo editado. */
+  renaming?: boolean;
 }) {
-  const entry = entryOf(tab);
+  // 5.5: o nome próprio (Renomear guia) aparece no lugar do título do site.
+  const entry = { title: tabTitle(tab) };
+  if (renaming) {
+    return (
+      <div
+        role="tab"
+        aria-selected={active}
+        data-tab-id={tab.id}
+        className={cn("browser-tab renaming", active && "active", groupColor && "grouped")}
+        style={groupColor ? ({ "--group-color": groupColor } as CSSProperties) : undefined}
+      >
+        {tab.favicon && !tab.private ? (
+          <img src={tab.favicon} alt="" />
+        ) : (
+          <img src={symbolUrl} alt="" />
+        )}
+        <TabRenameField tab={tab} onEnd={(title) => handlers.onRenameEnd?.(tab, title)} />
+      </div>
+    );
+  }
   return (
     <button
       type="button"

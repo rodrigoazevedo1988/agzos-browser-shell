@@ -49,6 +49,10 @@ const FLAG_DEFAULTS = Object.freeze({
   cookie_notices: true,
   // 5.4.0: estatísticas visuais na página do histórico.
   history_stats: true,
+  // 5.5: grupos de abas no estilo do Comet (menus, moldura, salvos); as pilhas viram grupos.
+  tab_groups_v2: true,
+  // 5.5: "Renomear guia" (nome próprio na barra, guardado na sessão).
+  tab_rename: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
