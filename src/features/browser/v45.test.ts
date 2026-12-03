@@ -858,7 +858,10 @@ describe("4.5: captura de tela e imagem já carregada", () => {
 
   it("main: imagem sai do recurso já carregado (CDP), captura só da janela do app", () => {
     expect(mainSource).toContain('"Page.getResourceContent"');
-    expect(mainSource).toContain('label: "Salvar imagem já carregada…"');
+    // 5.5: os rótulos do menu de imagem moram em image-menu.cjs.
+    expect(
+      fs.readFileSync(path.join(process.cwd(), "electron", "image-menu.cjs"), "utf8"),
+    ).toContain('saveLoaded: "Salvar imagem já carregada…"');
     expect(mainSource).toContain('ipcMain.handle("capture:take"');
     // A captura do Agzos é só da janela do app. Os desktopCapturer são o seletor do
     // getDisplayMedia (4.8.5, o usuário escolhe a tela ou a janela) e o conta-gotas da

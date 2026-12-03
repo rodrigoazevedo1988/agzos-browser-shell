@@ -59,6 +59,9 @@ function createDownloadManager({
   const active = new Map();
   const privateRecords = new Map();
   const saveAsNext = new WeakSet();
+  // 5.5: caminho já escolhido no nosso diálogo (menu de imagem): o próximo download da guia
+  // vai direto para ele.
+  const saveToNext = new WeakMap();
   // URL reiniciada → etiquetas e pasta do download antigo (a próxima com essa URL herda).
   const restarts = new Map();
   let privateSeq = 0;
@@ -100,7 +103,9 @@ function createDownloadManager({
   function track(event, item, contents) {
     const ses = contents?.session ?? null;
     const isPrivate = Boolean(ses && isPrivateSession(ses));
-    const askUser = Boolean(contents && saveAsNext.has(contents));
+    const chosenPath = contents ? (saveToNext.get(contents) ?? null) : null;
+    if (chosenPath) saveToNext.delete(contents);
+    const askUser = !chosenPath && Boolean(contents && saveAsNext.has(contents));
     if (askUser) saveAsNext.delete(contents);
     const restart = restarts.get(item.getURL()) ?? null;
     if (restart) restarts.delete(item.getURL());
@@ -118,7 +123,8 @@ function createDownloadManager({
       dir = downloadsDir();
     }
     // Sem setSavePath o Electron mostra o diálogo nativo de "Salvar como".
-    if (!askUser) item.setSavePath(uniquePath(dir, suggestedName, reservedPaths()));
+    if (chosenPath) item.setSavePath(chosenPath);
+    else if (!askUser) item.setSavePath(uniquePath(dir, suggestedName, reservedPaths()));
 
     const record = {
       id: 0,
@@ -328,6 +334,10 @@ function createDownloadManager({
     /** O próximo download iniciado por este webContents abre o diálogo "Salvar como". */
     askNext(contents) {
       saveAsNext.add(contents);
+    },
+    /** 5.5: o próximo download deste webContents vai para o caminho já escolhido no diálogo. */
+    saveToNext(contents, filePath) {
+      saveToNext.set(contents, filePath);
     },
     list,
     pause(id) {
