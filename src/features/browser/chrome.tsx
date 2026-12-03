@@ -102,6 +102,7 @@ import { composeLayers, composeStrips } from "@/features/capture/compose";
 import { PortsPanel } from "@/features/dev/ports-panel";
 import { NotesPanel } from "@/features/notes/panel";
 import { READER_FONT, ReaderView } from "@/features/reader/view";
+import { useReaderClean } from "@/features/reader/use-reader-clean";
 import { DownloadsManager } from "@/features/downloads/manager";
 import { editorUrlOf, isEditorUrl, newEditorSession } from "@/features/editor/url";
 import { createDownloadsApi } from "@/features/downloads/api";
@@ -1911,6 +1912,29 @@ export function AgzosBrowser() {
     }));
   };
 
+  // 5.5 (flag reader_clean): leitura automática por site e página limpa.
+  const readerCleanOn = desktop !== null && (v48.flags?.reader_clean ?? true);
+  const readerClean = useReaderClean({
+    desktop,
+    enabled: readerCleanOn,
+    activeTabId: activeTab.id,
+    isReading: (tabId) => Boolean(readers[tabId]),
+    openReader: (tabId) => void toggleReader(tabId),
+    notice: setNotice,
+  });
+  const activeClean = readerClean.infoOf(activeTab.id);
+  const cleanPageButton =
+    readerCleanOn &&
+    current.kind === "page" &&
+    activeReader === null &&
+    (activeClean.page || readableTabs[activeTab.id] === current.url)
+      ? {
+          active: activeClean.page,
+          hidden: activeClean.hidden,
+          onToggle: () => void readerClean.togglePage(activeTab.id),
+        }
+      : null;
+
   const ctx: CommandContext = {
     state,
     dispatch,
@@ -2006,6 +2030,8 @@ export function AgzosBrowser() {
       capture: () => void takeCapture(),
       captureFullPage: () => void captureFullPage(),
       toggleReader: (tabId) => void toggleReader(tabId),
+      readerCleanEnabled: () => readerCleanOn,
+      toggleCleanPage: (tabId) => void readerClean.togglePage(tabId),
       toggleNotes: () => setPrefs({ notesOpen: !prefs.notesOpen }),
       inspect: (tabId) => void inspect(tabId),
       openExtensions: () => openSettingsAt("extensoes"),
@@ -3357,6 +3383,7 @@ export function AgzosBrowser() {
           onToggleAi={() => setPrefs({ aiOpen: !prefs.aiOpen })}
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}
           reader={readerButton}
+          cleanPage={cleanPageButton}
           pageTheme={v47.pageThemeButton}
           chains={chains.toolbar.map((chain) => ({
             id: chain.id,
@@ -3865,6 +3892,15 @@ export function AgzosBrowser() {
                       onFontSize={(readerFontSize) => setPrefs({ readerFontSize })}
                       onExit={() => void toggleReader(activeTab.id)}
                       onOpenUrl={(url) => openUrl(url, true)}
+                      autoReader={
+                        readerCleanOn && activeClean.domain
+                          ? {
+                              on: activeClean.reader,
+                              domain: activeClean.domain,
+                              onToggle: () => void readerClean.toggleAuto(activeTab.id),
+                            }
+                          : null
+                      }
                     />
                   </div>
                 )}

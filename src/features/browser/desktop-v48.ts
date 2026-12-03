@@ -36,7 +36,9 @@ export type FeatureFlagName =
   | "cookie_notices"
   | "history_stats"
   // 5.5: editor de cookies nativo.
-  | "cookie_editor";
+  | "cookie_editor"
+  // 5.5: leitura limpa (bloco R).
+  | "reader_clean";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

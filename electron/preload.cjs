@@ -261,6 +261,14 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   onTunnel: subscribe("agzos:tunnel"),
   inspectorToggle: (id) => ipcRenderer.invoke("inspector:toggle", { id }),
   readerExtract: (id) => ipcRenderer.invoke("reader:extract", { id }),
+  // 5.5 (flag reader_clean): leitura automática e página limpa por site.
+  readerCleanGet: (tabId) => ipcRenderer.invoke("reader-clean:get", { tabId }),
+  readerCleanSet: (tabId, patch) =>
+    ipcRenderer.invoke("reader-clean:set", {
+      tabId,
+      reader: patch?.reader,
+      page: patch?.page,
+    }),
   captureTake: (mode) => ipcRenderer.invoke("capture:take", { mode }),
   captureCopy: (dataUrl) => ipcRenderer.invoke("capture:copy", { dataUrl }),
   captureSave: (dataUrl) => ipcRenderer.invoke("capture:save", { dataUrl }),

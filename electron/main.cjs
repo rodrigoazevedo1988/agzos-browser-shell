@@ -127,6 +127,7 @@ const flixLib = require("./flix.cjs");
 const ytdlpMedia = ytdlp.createMediaLog();
 const { INSPECTOR_WORLD, inspectorSource } = require("./inspector.cjs");
 const { READER_WORLD, cleanArticle, readerProbeSource, readerSource } = require("./reader.cjs");
+const readerClean = require("./reader-clean.cjs");
 const { createTranslateService, registerTranslateIpc } = require("./translate-service.cjs");
 const { createNetCapture, sendRequest } = require("./scratchpad.cjs");
 const { POPUP_MEASURE, createExtensions, popupPlacement } = require("./extensions.cjs");
@@ -1375,6 +1376,7 @@ function buildPageContextMenu(contents, params) {
       { type: "separator" },
       shellAction("page.inspect", "Mira de elemento (cores e Tailwind)", "CmdOrCtrl+Shift+C"),
       shellAction("page.reader", "Modo leitura", "CmdOrCtrl+Alt+R"),
+      ...(featureFlags().reader_clean ? [shellAction("page.clean", "Página limpa")] : []),
       shellAction("scratchpad.capture", "Capturar requisições no Scratchpad"),
       // 4.7: ColorTools.
       {
@@ -2344,11 +2346,18 @@ function scheduleReadableProbe(contents) {
       emitTab(contents, { type: "readable", url, readable: false });
       return;
     }
+    const clean = Boolean(featureFlags().reader_clean);
     contents
-      .executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code: readerProbeSource() }], false)
+      .executeJavaScriptInIsolatedWorld(
+        READER_WORLD,
+        [{ code: readerProbeSource({ clean }) }],
+        false,
+      )
       .then((readable) => {
         if (contents.isDestroyed() || contents.getURL() !== url) return;
-        emitTab(contents, { type: "readable", url, readable: Boolean(readable) });
+        // 5.5: `auto` = "sempre abrir em leitura neste site" (a casca abre sozinha).
+        const auto = Boolean(readable) && clean && cleanSiteInfo(contents).reader;
+        emitTab(contents, { type: "readable", url, readable: Boolean(readable), auto });
         if (!readable && retry)
           readableTimers.set(
             key,
@@ -2708,6 +2717,111 @@ function setPageThemeMode(contents, mode) {
   return pageThemeInfo(contents);
 }
 
+// --- 5.5 (flag reader_clean): leitura limpa automática e página limpa por site ---
+// Escolha por domínio registrável em meta `readerClean`; guias anônimas só em memória.
+// A página limpa é CSS (insertCSS) + marcas do mundo isolado 4140; nada no mundo da página.
+const cleanedContents = new Map();
+const privateCleanSites = {};
+let savedCleanSites = null;
+
+function cleanSitesMap(contents) {
+  if (!savedCleanSites) {
+    try {
+      savedCleanSites = readerClean.parseCleanSites(database?.getMeta("readerClean"));
+    } catch {
+      savedCleanSites = {};
+    }
+  }
+  return contents && isPrivateContents(contents)
+    ? { ...savedCleanSites, ...privateCleanSites }
+    : savedCleanSites;
+}
+
+function cleanSiteInfo(contents) {
+  const url = contents.getURL();
+  const enabled = Boolean(featureFlags().reader_clean);
+  const domain = pdfFrames.get(contents.id) === url ? null : readerClean.cleanDomainOf(url);
+  const choice = readerClean.siteChoice(cleanSitesMap(contents), domain);
+  return {
+    enabled,
+    domain,
+    reader: enabled && Boolean(domain) && choice.reader,
+    page: enabled && Boolean(domain) && choice.page,
+  };
+}
+
+async function applyCleanPage(contents, { scan = false } = {}) {
+  if (contents.isDestroyed()) return null;
+  const info = cleanSiteInfo(contents);
+  const applied = cleanedContents.get(contents.id);
+  let hidden = applied?.hidden ?? 0;
+  try {
+    if (info.page && !applied) {
+      const marker = { keys: [], hidden: 0 };
+      cleanedContents.set(contents.id, marker);
+      marker.keys.push(await contents.insertCSS(readerClean.CLEAN_PAGE_CSS));
+    } else if (!info.page && applied) {
+      cleanedContents.delete(contents.id);
+      hidden = 0;
+      for (const key of applied.keys) await contents.removeInsertedCSS(key);
+      await contents.executeJavaScriptInIsolatedWorld(
+        readerClean.READER_CLEAN_WORLD,
+        [{ code: readerClean.cleanPageResetSource() }],
+        false,
+      );
+    }
+    if (info.page && scan && !contents.isDestroyed()) {
+      const count = await contents.executeJavaScriptInIsolatedWorld(
+        readerClean.READER_CLEAN_WORLD,
+        [{ code: readerClean.cleanPageSource() }],
+        false,
+      );
+      hidden = Math.max(0, Number(count) || 0);
+      const marker = cleanedContents.get(contents.id);
+      if (marker) marker.hidden = hidden;
+    }
+  } catch {
+    // Página fechada ou navegando: a próxima navegação aplica de novo.
+  }
+  if (!contents.isDestroyed()) {
+    emitTab(contents, {
+      type: "reader-clean",
+      url: contents.getURL(),
+      info: { ...info, hidden: info.page ? hidden : 0 },
+    });
+  }
+  return info;
+}
+
+/** Reaplica nas guias de um domínio, em todas as janelas. */
+function reapplyCleanPage(domain) {
+  for (const id of tabOfContents.keys()) {
+    const contents = webContents.fromId(id);
+    if (!contents || contents.isDestroyed()) continue;
+    if (domain && readerClean.cleanDomainOf(contents.getURL()) !== domain) continue;
+    void applyCleanPage(contents, { scan: true });
+  }
+}
+
+function setCleanSiteChoice(contents, patch) {
+  const info = cleanSiteInfo(contents);
+  if (!info.enabled || !info.domain) return info;
+  if (isPrivateContents(contents)) {
+    const merged = readerClean.withSiteChoice(
+      { ...cleanSitesMap(null), ...privateCleanSites },
+      info.domain,
+      patch,
+    );
+    privateCleanSites[info.domain] = merged[info.domain] ?? {};
+  } else {
+    const next = readerClean.withSiteChoice(cleanSitesMap(null), info.domain, patch);
+    savedCleanSites = next;
+    database?.setMeta("readerClean", next);
+  }
+  reapplyCleanPage(info.domain);
+  return cleanSiteInfo(contents);
+}
+
 // PDF na guia (ícone "PDF" na barra de URL): pelo Content-Type da navegação principal.
 const pdfFrames = new Map();
 function notifyPdf(contents, url) {
@@ -2962,6 +3076,13 @@ function wireView(view) {
     notifyPdf(contents, url);
   });
   contents.on("did-finish-load", () => void applyPageTheme(contents, { adjust: true }));
+  // 5.5: página limpa (o CSS entra cedo; as marcas do mundo 4140, depois de carregar).
+  contents.on("did-navigate", () => {
+    cleanedContents.delete(contents.id);
+    void applyCleanPage(contents);
+  });
+  contents.on("did-finish-load", () => void applyCleanPage(contents, { scan: true }));
+  contents.once("destroyed", () => cleanedContents.delete(contents.id));
   contents.on("did-stop-loading", () => {
     scheduleThumbnail(contents, 600);
     scheduleReadableProbe(contents);
@@ -6159,7 +6280,7 @@ function registerIpc() {
     try {
       const raw = await contents.executeJavaScriptInIsolatedWorld(
         READER_WORLD,
-        [{ code: readerSource() }],
+        [{ code: readerSource({ clean: Boolean(featureFlags().reader_clean) }) }],
         true,
       );
       const article = cleanArticle(raw);
@@ -7785,6 +7906,24 @@ function registerIpc() {
     database?.setMeta("pageThemes", next);
     reapplyPageTheme(clean);
     return { ...next };
+  });
+
+  // 5.5 (flag reader_clean): leitura automática e página limpa por site.
+  const noCleanInfo = { enabled: false, domain: null, reader: false, page: false, hidden: 0 };
+  ipcMain.handle("reader-clean:get", (event, { tabId } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    if (!contents) return noCleanInfo;
+    const info = cleanSiteInfo(contents);
+    return { ...info, hidden: info.page ? (cleanedContents.get(contents.id)?.hidden ?? 0) : 0 };
+  });
+  ipcMain.handle("reader-clean:set", (event, { tabId, reader, page } = {}) => {
+    const contents = tabContents(ctxOfEvent(event), tabId);
+    if (!contents) return noCleanInfo;
+    const patch = {};
+    if (typeof reader === "boolean") patch.reader = reader;
+    if (typeof page === "boolean") patch.page = page;
+    const info = setCleanSiteChoice(contents, patch);
+    return { ...info, hidden: info.page ? (cleanedContents.get(contents.id)?.hidden ?? 0) : 0 };
   });
 
   // 4.7: gerenciador de downloads (pasta global, por tipo, regras e etiquetas).

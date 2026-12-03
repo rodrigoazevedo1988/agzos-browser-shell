@@ -3,6 +3,8 @@
 // tipografia larga, sem o menu do site; sair só tira a capa e a página original volta.
 // Nada de HTML cru: só texto, links http(s) e imagens http(s)/data.
 
+const { formatArticleDate, pageHelpersSource } = require("./reader-clean.cjs");
+
 const READER_WORLD = 4133;
 const LIMITS = { blocks: 1500, text: 20_000, title: 300 };
 
@@ -76,6 +78,9 @@ function cleanArticle(value) {
   return {
     title: title || "Artigo",
     byline: text(value.byline, 200).trim(),
+    // 5.5: data legível e "restrito a assinantes" (o texto não chegou à página).
+    date: formatArticleDate(text(value.date, 80)),
+    restricted: value.restricted === true,
     site: text(value.site, 120).trim(),
     lang: /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(String(value.lang ?? "")) ? value.lang : "",
     url: safeUrl(value.url) ?? "",
@@ -85,8 +90,15 @@ function cleanArticle(value) {
   };
 }
 
-/** Roda na página (mundo isolado): acha o corpo do artigo e devolve os blocos. */
-function readerPageScript() {
+/**
+ * Roda na página (mundo isolado): acha o corpo do artigo e devolve os blocos. Com
+ * `options.clean` (5.5, flag reader_clean) também lê o JSON-LD do artigo, mostra trechos
+ * que o próprio site recolheu por CSS ("carregar mais" já no DOM), tira anúncios, "leia
+ * também", recomendações, players e compartilhar, e diz se o texto ficou restrito a
+ * assinantes. Nunca busca nada na rede: só o que a página já entregou.
+ */
+function readerPageScript(helpers, options) {
+  const clean = Boolean(options && options.clean && helpers);
   const UNLIKELY =
     /(^|[\s_-])(nav|menu|header|footer|sidebar|aside|comment|share|social|related|promo|advert|ads?|banner|cookie|newsletter|subscribe|breadcrumb|popup|modal|widget|sponsor)([\s_-]|$)/i;
   const SKIP_TAGS = new Set([
@@ -115,31 +127,89 @@ function readerPageScript() {
     const style = getComputedStyle(node);
     return style.display === "none" || style.visibility === "hidden";
   };
+  const describe = (node) => {
+    const text = node.childElementCount < 40 ? (node.textContent || "").trim().slice(0, 400) : "";
+    return {
+      tag: node.tagName,
+      id: node.id || "",
+      cls: typeof node.className === "string" ? node.className : node.getAttribute("class") || "",
+      role: node.getAttribute("role") || "",
+      label: node.getAttribute("aria-label") || node.getAttribute("data-testid") || "",
+      text,
+      chars: text.length,
+    };
+  };
+  // Barreira de assinante vista na página (para o aviso "restrito a assinantes").
+  let paywallMarker = false;
   const unlikely = (node) => {
     if (node.matches("article, main, [role=main], [itemprop=articleBody]")) return false;
     const role = node.getAttribute("role") ?? "";
     if (/navigation|banner|contentinfo|complementary|dialog/.test(role)) return true;
+    if (clean) {
+      const info = describe(node);
+      // Linha de autor/data: já vai no cabeçalho da leitura.
+      if (
+        info.chars > 0 &&
+        info.chars < 200 &&
+        /(byline|author|autor|publication-?data|dateline|timestamp|data-?publica)/i.test(
+          `${info.cls} ${info.id}`,
+        )
+      )
+        return true;
+      const kind = helpers.noiseKind(info);
+      if (kind === "paywall") {
+        paywallMarker = true;
+        return true;
+      }
+      // Seção grande que só tem "related" no nome (corpo da matéria) não sai.
+      if (kind && !(kind === "related" && (node.textContent || "").length > 1500)) return true;
+      if (info.chars > 0 && info.chars < 400 && helpers.isPaywallText(info.text)) {
+        paywallMarker = true;
+        return true;
+      }
+    }
     return UNLIKELY.test(
       `${node.className && typeof node.className === "string" ? node.className : ""} ${node.id}`,
     );
   };
+  const textOf = (node) => (clean ? node.textContent : node.innerText) || "";
 
-  // Raiz: o <article> com mais texto, senão a pontuação dos parágrafos (estilo Readability).
-  const textLength = (node) => (node.innerText || "").trim().length;
+  // JSON-LD do artigo (texto já entregue pela página, como o leitor do Firefox).
+  let ld = null;
+  if (clean) {
+    const values = [];
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        values.push(JSON.parse(script.textContent || "null"));
+      } catch {
+        // JSON inválido do site: ignora.
+      }
+      if (values.length >= 20) break;
+    }
+    ld = helpers.articleFromJsonLd(values);
+  }
+
+  // Raiz: o corpo marcado (itemprop), o <article> com mais texto, senão a pontuação dos
+  // parágrafos (estilo Readability).
+  const textLength = (node) => textOf(node).trim().length;
   let root = null;
+  if (clean) {
+    const body = [...document.querySelectorAll("[itemprop=articleBody]")].sort(
+      (a, b) => textLength(b) - textLength(a),
+    )[0];
+    if (body && textLength(body) > 200) root = body;
+  }
   const articles = [...document.querySelectorAll("article, [itemprop=articleBody], main article")]
     .filter((node) => !hidden(node))
     .sort((a, b) => textLength(b) - textLength(a));
-  if (articles[0] && textLength(articles[0]) > 400) root = articles[0];
+  if (!root && articles[0] && textLength(articles[0]) > 400) root = articles[0];
   if (!root) {
     const scores = new Map();
     for (const paragraph of document.querySelectorAll("p, pre, blockquote")) {
-      const length = (paragraph.innerText || "").trim().length;
+      const length = textOf(paragraph).trim().length;
       if (length < 40) continue;
       const score =
-        1 +
-        (paragraph.innerText.match(/[,;]/g)?.length ?? 0) +
-        Math.min(3, Math.floor(length / 100));
+        1 + (textOf(paragraph).match(/[,;]/g)?.length ?? 0) + Math.min(3, Math.floor(length / 100));
       let parent = paragraph.parentElement;
       for (let depth = 0; parent && depth < 3; depth += 1) {
         if (unlikely(parent)) break;
@@ -157,6 +227,17 @@ function readerPageScript() {
   }
   root ??= document.querySelector("main, [role=main]") ?? document.body;
 
+  // Dentro do artigo, o que o site recolheu por CSS (display/visibility, `hidden`) volta
+  // quando é texto do artigo: "carregar mais" e páginas seguintes que já estão no DOM.
+  // aria-hidden continua fora (cópias decorativas).
+  const skip = (node) => {
+    if (!clean || !root.contains(node)) return hidden(node);
+    if (node.getAttribute("aria-hidden") === "true") return true;
+    if (!hidden(node)) return false;
+    if (helpers.noiseKind(describe(node))) return true;
+    return (node.textContent || "").trim().length < 2;
+  };
+
   const absolute = (url) => {
     try {
       return new URL(url, document.baseURI).href;
@@ -167,22 +248,22 @@ function readerPageScript() {
   const inlineOf = (node) => {
     const out = [];
     const push = (kind, text, href) => {
-      const clean = text.replace(/\s+/g, " ");
-      if (!clean) return;
+      const value = text.replace(/\s+/g, " ");
+      if (!value) return;
       const last = out[out.length - 1];
-      if (last && last.kind === kind && kind === "text") last.text += clean;
-      else out.push(href ? { kind, text: clean, href } : { kind, text: clean });
+      if (last && last.kind === kind && kind === "text") last.text += value;
+      else out.push(href ? { kind, text: value, href } : { kind, text: value });
     };
     const walk = (current, mark) => {
       for (const child of current.childNodes) {
         if (child.nodeType === Node.TEXT_NODE) push(mark, child.textContent ?? "");
         else if (child.nodeType === Node.ELEMENT_NODE) {
-          if (SKIP_TAGS.has(child.tagName) || hidden(child)) continue;
+          if (SKIP_TAGS.has(child.tagName) || skip(child)) continue;
           if (child.tagName === "BR") push("text", " ");
           else if (child.tagName === "A" && child.getAttribute("href")) {
             push(
               "link",
-              child.innerText || child.textContent || "",
+              (clean ? child.textContent : child.innerText || child.textContent) || "",
               absolute(child.getAttribute("href")),
             );
           } else if (child.tagName === "STRONG" || child.tagName === "B") walk(child, "strong");
@@ -198,43 +279,81 @@ function readerPageScript() {
     if (last) last.text = last.text.replace(/\s+$/, "");
     return out.filter((item) => item.text);
   };
+  const plain = (children) =>
+    children
+      .map((item) => item.text)
+      .join("")
+      .trim();
+  // "LEIA TAMBÉM: <link>" no meio do texto (parágrafo curto, quase todo link).
+  const teaser = (children) => {
+    if (!clean) return false;
+    const text = plain(children);
+    if (!text || text.length > 260) return false;
+    if (helpers.isTeaserText(text)) return true;
+    const linked = children
+      .filter((item) => item.kind === "link")
+      .reduce((sum, item) => sum + item.text.length, 0);
+    return linked > 0 && linked / text.length > 0.85 && /^[A-ZÀ-Ú\s]{4,}[:—-]/.test(text);
+  };
 
   const blocks = [];
   const title =
     document.querySelector('meta[property="og:title"]')?.getAttribute("content") ||
     root.querySelector("h1")?.innerText ||
     document.querySelector("h1")?.innerText ||
+    (ld && ld.headline) ||
     document.title;
   const normalizedTitle = (title || "").trim().toLowerCase();
   const imageOf = (img, caption = "") => {
-    const src = img.currentSrc || img.src || img.getAttribute("data-src") || "";
+    // Imagem preguiçosa: o endereço de verdade fica num data-* até rolar a página.
+    const lazy = clean
+      ? img.getAttribute("data-src") ||
+        img.getAttribute("data-lazy-src") ||
+        img.getAttribute("data-original") ||
+        (img.getAttribute("data-srcset") || "").trim().split(/\s+/)[0] ||
+        ""
+      : "";
+    let src = img.currentSrc || img.src || img.getAttribute("data-src") || "";
+    if (lazy && (!src || src.startsWith("data:"))) src = lazy;
     const width = img.naturalWidth || img.width || 0;
-    if (!src || (width && width < 80)) return;
+    const placeholder = Boolean(lazy) && width <= 2;
+    if (!src || (width && width < 80 && !placeholder)) return;
     blocks.push({ kind: "image", src: absolute(src), alt: img.alt || "", caption });
   };
+  // Depois de um intertítulo "Leia também", a lista/os links que vêm em seguida saem juntos.
+  let skipNext = false;
   const visit = (node) => {
     for (const child of node.children) {
       if (blocks.length >= 1500) return;
-      if (SKIP_TAGS.has(child.tagName) || hidden(child) || unlikely(child)) continue;
+      if (SKIP_TAGS.has(child.tagName) || skip(child) || unlikely(child)) continue;
       const tag = child.tagName;
+      const afterTeaser = skipNext;
+      skipNext = false;
       if (/^H[1-6]$/.test(tag)) {
         const children = inlineOf(child);
-        const text = children
-          .map((item) => item.text)
-          .join("")
-          .trim()
-          .toLowerCase();
+        const text = plain(children).toLowerCase();
+        if (clean && helpers.isTeaserText(text)) {
+          skipNext = true;
+          continue;
+        }
         // O título já vai no topo; o h1 repetido some.
         if (children.length && text !== normalizedTitle) {
           blocks.push({ kind: "heading", level: Math.max(2, Number(tag[1])), children });
         }
       } else if (tag === "P") {
         const children = inlineOf(child);
+        if (teaser(children)) {
+          // Rótulo sozinho ("LEIA TAMBÉM"): os links logo abaixo também saem.
+          skipNext = plain(children).length < 40;
+          continue;
+        }
+        if (afterTeaser && child.querySelector("a") && plain(children).length < 200) continue;
         if (children.length) blocks.push({ kind: "paragraph", children });
         for (const img of child.querySelectorAll("img")) imageOf(img);
       } else if (tag === "UL" || tag === "OL") {
+        if (afterTeaser) continue;
         const items = [...child.children]
-          .filter((item) => item.tagName === "LI" && !hidden(item))
+          .filter((item) => item.tagName === "LI" && !skip(item))
           .map((item) => inlineOf(item))
           .filter((item) => item.length);
         if (items.length) blocks.push({ kind: "list", ordered: tag === "OL", items });
@@ -244,12 +363,21 @@ function readerPageScript() {
       } else if (tag === "PRE") {
         blocks.push({ kind: "code", text: child.innerText || child.textContent || "" });
       } else if (tag === "FIGURE") {
-        const caption = child.querySelector("figcaption")?.innerText ?? "";
+        // Figura que só tem player (vídeo, iframe) não entra.
+        if (clean && child.querySelector("video, iframe") && !child.querySelector("img")) continue;
+        const figcaption = child.querySelector("figcaption");
+        const caption =
+          (clean ? figcaption?.textContent?.replace(/\s+/g, " ").trim() : figcaption?.innerText) ??
+          "";
         const img = child.querySelector("img");
         if (img) imageOf(img, caption);
       } else if (tag === "IMG") {
         imageOf(child);
+      } else if (tag === "PICTURE" && clean) {
+        const img = child.querySelector("img");
+        if (img) imageOf(img);
       } else {
+        if (afterTeaser && (child.textContent || "").trim().length < 400) continue;
         // Contêiner (div, section…): texto solto vira parágrafo; o resto desce.
         const hasBlocks = child.querySelector(
           "p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, figure, img, div, section",
@@ -257,12 +385,8 @@ function readerPageScript() {
         if (hasBlocks) visit(child);
         else {
           const children = inlineOf(child);
-          if (
-            children
-              .map((item) => item.text)
-              .join("")
-              .trim().length > 30
-          ) {
+          if (teaser(children)) continue;
+          if (plain(children).length > 30) {
             blocks.push({ kind: "paragraph", children });
           }
         }
@@ -270,12 +394,77 @@ function readerPageScript() {
     }
   };
   visit(root);
+
+  let byline =
+    document.querySelector('meta[name="author"]')?.getAttribute("content") ||
+    root.querySelector('[rel="author"], .byline, .author, [itemprop="author"]')?.innerText ||
+    "";
+  let date = "";
+  let restricted = false;
+  if (clean) {
+    byline =
+      byline ||
+      document
+        .querySelector(
+          '[itemprop="author"] [itemprop="name"], [rel="author"], .author-name, [class*="autor"], [class*="byline"]',
+        )
+        ?.textContent?.replace(/\s+/g, " ")
+        .trim() ||
+      (ld && ld.author) ||
+      "";
+    date =
+      document.querySelector('meta[property="article:published_time"]')?.getAttribute("content") ||
+      (ld && ld.date) ||
+      document.querySelector("time[datetime]")?.getAttribute("datetime") ||
+      "";
+    const textOfBlock = (block) =>
+      block.kind === "list"
+        ? block.items
+            .flat()
+            .map((item) => item.text)
+            .join(" ")
+        : (block.children ?? []).map((item) => item.text).join(" ");
+    let words = blocks.reduce((sum, block) => sum + helpers.wordCount(textOfBlock(block)), 0);
+    // O DOM veio curto e o JSON-LD tem o texto: os parágrafos dele (a primeira imagem fica).
+    const jsonBody = ld && ld.body ? helpers.bodyParagraphs(ld.body) : [];
+    const jsonWords = helpers.wordCount(jsonBody.join(" "));
+    if (helpers.preferJsonBody(words, jsonWords)) {
+      const lead = blocks.find((block) => block.kind === "image");
+      blocks.length = 0;
+      if (lead) blocks.push(lead);
+      for (const text of jsonBody)
+        blocks.push({ kind: "paragraph", children: [{ kind: "text", text }] });
+      words = jsonWords;
+    }
+    if (!paywallMarker) {
+      paywallMarker = Boolean(
+        document.querySelector(
+          '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [class*="subscriber-only" i], [class*="tp-modal" i]',
+        ),
+      );
+    }
+    if (!paywallMarker) {
+      let seen = 0;
+      for (const node of document.querySelectorAll("p, div, span, h2, h3, h4, strong")) {
+        if (++seen > 4000) break;
+        if (node.childElementCount > 4) continue;
+        if (helpers.isPaywallText((node.textContent || "").trim())) {
+          paywallMarker = true;
+          break;
+        }
+      }
+    }
+    restricted = helpers.isRestricted({
+      free: ld ? ld.free : null,
+      marker: paywallMarker,
+      words,
+    });
+  }
   return {
     title,
-    byline:
-      document.querySelector('meta[name="author"]')?.getAttribute("content") ||
-      root.querySelector('[rel="author"], .byline, .author, [itemprop="author"]')?.innerText ||
-      "",
+    byline,
+    date,
+    restricted,
     site:
       document.querySelector('meta[property="og:site_name"]')?.getAttribute("content") ||
       location.hostname,
@@ -288,31 +477,47 @@ function readerPageScript() {
 /**
  * Teste rápido (4.6): a página tem um artigo para ler? Parágrafos de verdade (texto
  * longo, fora de menus) dentro de <article>/<main> ou soltos. Decide se o caderno do modo
- * leitura aparece na barra de URL.
+ * leitura aparece na barra de URL. Com `clean` (5.5) olha cada candidato (o primeiro
+ * <article> de um portal costuma ser um card) e aceita o articleBody do JSON-LD.
  */
-function readerProbeScript() {
+function readerProbeScript(clean) {
   if (!/^https?:$/.test(location.protocol) || !document.body) return false;
+  const enough = (root) => {
+    let paragraphs = 0;
+    let chars = 0;
+    for (const paragraph of root.querySelectorAll("p")) {
+      if (paragraph.closest("nav, header, footer, aside, form, [role=navigation]")) continue;
+      const length = (paragraph.textContent || "").trim().length;
+      if (length < 80) continue;
+      paragraphs += 1;
+      chars += length;
+      if (paragraphs >= 3 && chars >= 450) return true;
+    }
+    return false;
+  };
   const root =
     document.querySelector("article, [itemprop=articleBody], main, [role=main]") ?? document.body;
-  let paragraphs = 0;
-  let chars = 0;
-  for (const paragraph of root.querySelectorAll("p")) {
-    if (paragraph.closest("nav, header, footer, aside, form, [role=navigation]")) continue;
-    const length = (paragraph.textContent || "").trim().length;
-    if (length < 80) continue;
-    paragraphs += 1;
-    chars += length;
-    if (paragraphs >= 3 && chars >= 450) return true;
+  if (enough(root)) return true;
+  if (!clean) return false;
+  const candidates = [
+    ...document.querySelectorAll("[itemprop=articleBody], article, main, [role=main]"),
+  ].slice(0, 30);
+  for (const node of candidates) if (node !== root && enough(node)) return true;
+  if (root !== document.body && enough(document.body)) return true;
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    if (/"articleBody"\s*:\s*"[^"]{400}/.test(script.textContent || "")) return true;
   }
   return false;
 }
 
-function readerProbeSource() {
-  return `(${readerProbeScript.toString()})()`;
+function readerProbeSource(options = {}) {
+  return `(${readerProbeScript.toString()})(${options.clean ? "true" : "false"})`;
 }
 
-function readerSource() {
-  return `(${readerPageScript.toString()})()`;
+/** `options.clean` (flag reader_clean): extração 5.5 com as regras de reader-clean.cjs. */
+function readerSource(options = {}) {
+  if (!options.clean) return `(${readerPageScript.toString()})(null, {})`;
+  return `(${readerPageScript.toString()})(${pageHelpersSource()}, { clean: true })`;
 }
 
 module.exports = { READER_WORLD, cleanArticle, readerProbeSource, readerSource };

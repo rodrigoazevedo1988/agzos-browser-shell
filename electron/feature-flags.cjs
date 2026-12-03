@@ -51,6 +51,9 @@ const FLAG_DEFAULTS = Object.freeze({
   history_stats: true,
   // 5.5: editor de cookies nativo da guia (como a extensão Cookie-Editor).
   cookie_editor: true,
+  // 5.5 (bloco R): leitura limpa (extração para portais de notícia, leitura automática e
+  // página limpa por site).
+  reader_clean: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

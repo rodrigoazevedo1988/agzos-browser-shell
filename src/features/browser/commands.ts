@@ -69,6 +69,7 @@ export type CommandId =
   | "page.capture"
   | "page.capture-full"
   | "page.reader"
+  | "page.clean"
   | "page.translate"
   | "ytdlp.download"
   | "ytdlp.downloadNow"
@@ -217,6 +218,9 @@ export type CommandContext = {
     captureFullPage: () => void;
     /** 4.5: modo leitura da guia (entra ou sai). */
     toggleReader: (tabId: number) => void;
+    /** 5.5 (flag reader_clean): página limpa do site da guia (liga ou desliga). */
+    readerCleanEnabled?: () => boolean;
+    toggleCleanPage?: (tabId: number) => void;
     /** 4.5: notas da página atual, no painel ao lado. */
     toggleNotes: () => void;
     /** 4.5: API Scratchpad; com `tabId`, já capturando as requisições daquela guia. */
@@ -1168,6 +1172,14 @@ export const commands: Command[] = [
     enabled: ({ desktop }) => desktop !== null,
     visible: ({ desktop }) => desktop !== null,
     run: ({ ui }, tabId) => ui.toggleReader(tabId),
+  },
+  // 5.5: página limpa (esconde anúncios e distrações do site, sem o modo leitura).
+  {
+    id: "page.clean",
+    label: "Página limpa",
+    enabled: ({ desktop, ui }) => desktop !== null && ui.readerCleanEnabled?.() === true,
+    visible: ({ desktop, ui }) => desktop !== null && ui.readerCleanEnabled?.() === true,
+    run: ({ ui }, tabId) => ui.toggleCleanPage?.(tabId),
   },
   // Atalho configurável (Configurações > Recursos, padrão Alt+Shift+T): sem `shortcuts`.
   {
