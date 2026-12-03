@@ -46,7 +46,7 @@ function noiseKind(info) {
   if (/(^|[\s_-])(cookies?|consent|lgpd|gdpr|cmp|onetrust|privacy-?banner)([\s_-]|$)/.test(name))
     return "cookie";
   if (
-    /(^|[\s_-])(newsletters?|subscribe-?box|signup|sign-?up|inscreva\w*|cadastre\w*|push-?notification\w*|notificac\w*)([\s_-]|$)/.test(
+    /(^|[\s_-])(newsletters?|subscribe-?box|signup|sign-?up|inscreva\w*|cadastre\w*|push-?notification\w*|notificac\w*|touchpoint|nf-?banner|journalism-?support|assine-?box|preferred-?source)([\s_-]|$)/.test(
       name,
     )
   )
@@ -59,13 +59,13 @@ function noiseKind(info) {
     return "share";
   if (/(^|[\s_-])(comments?|comentarios?|disqus|coment\w*)([\s_-]|$)/.test(name)) return "comments";
   if (
-    /(related|relacionad\w*|recommend\w*|recomend\w*|leia-?tambem|veja-?tambem|saiba-?mais|mais-?lidas|most-?read|most-?popular|read-?next|up-?next|continue-?lendo|you-?may-?like|voce-?pode-?gostar|ultimas-?noticias|outras-?noticias|more-?stories|trending)/.test(
+    /(related|relacionad\w*|recommend\w*|recomend\w*|leia-?tambem|veja-?tambem|saiba-?mais|mais-?lidas|most-?read|most-?popular|read-?next|up-?next|continue-?lendo|you-?may-?like|voce-?pode-?gostar|ultimas-?noticias|outras-?noticias|more-?stories|trending|vale-?ler|tudo-?sobre|news-?tags|tags-?list|bug-?block)/.test(
       name,
     )
   )
     return "related";
   if (
-    /(video-?player|player-?video|jwplayer|jw-?player|autoplay|sticky-?video|floating-?video|float-?player|mini-?player|video-?float|vjs-|globo-?play|player-?container)/.test(
+    /(video-?player|player-?video|jwplayer|jw-?player|autoplay|sticky-?video|floating-?video|float-?player|mini-?player|video-?float|vjs-|globo-?play|player-?container|block-?video|backstage-?video)/.test(
       name,
     )
   )
@@ -88,6 +88,23 @@ function isTeaserText(text) {
     .trim();
   if (!value) return false;
   return /^(leia (também|tambem|mais)|veja (também|tambem|mais)|saiba mais|assista( também| tambem| ao vídeo| ao video)?|ouça( também| o podcast)?|mais lidas|mais lidos|relacionad[ao]s|recomendad[ao]s( para você)?|você (pode|vai) gostar|siga (o|a|nosso|nossa)\b|receba (as )?(notícias|noticias|newsletter|alertas)|inscreva-se|cadastre-se|assine (já|agora|a newsletter)|publicidade|anúncio|anuncio|continua (depois|após|apos) (da|a) publicidade|conteúdo patrocinado|conteudo patrocinado|patrocinado|read (more|also|next)|related( stories| articles)?|recommended|advertisement|sponsored)\b/i.test(
+    value,
+  );
+}
+
+/**
+ * Rabicho do fim da matéria: linha curta de link, e-mail da redação, convite para assinar
+ * ou "veja os anúncios". Só vale para os últimos blocos (quem chama corta da cauda).
+ */
+function isTailJunk(text) {
+  const value = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!value || value.length > 240) return false;
+  if (/^[\w.+-]+@[\w-]+\.[\w.]+$/i.test(value)) return true;
+  // Aviso de carregamento do widget de resumo por IA (Estadão e afins): não é o artigo.
+  if (/^(gerando|carregando|loading)\b/i.test(value)) return true;
+  return /^(veja|confira|leia|acompanhe|assista)\b.{0,60}\b(an[úu]ncios?|missas?|mortes|mais|tamb[ée]m|aqui)\b|^(defenda a verdade|assine|j[áa] [ée] assinante|fa[çc]a login|conhe[çc]a|baixe|siga)\b|^o jornalismo [ée] o ant[í]doto|^mais do que uma compra|^onde (assistir|encontrar)\b|^(compartilhe|imprima|voltar ao topo)\b/i.test(
     value,
   );
 }
@@ -249,6 +266,7 @@ function formatArticleDate(value) {
 const PAGE_HELPERS = {
   noiseKind,
   isTeaserText,
+  isTailJunk,
   isPaywallText,
   articleFromJsonLd,
   bodyParagraphs,
@@ -481,6 +499,7 @@ module.exports = {
   formatArticleDate,
   isPaywallText,
   isRestricted,
+  isTailJunk,
   isTeaserText,
   noiseKind,
   pageHelpersSource,

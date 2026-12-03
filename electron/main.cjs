@@ -129,6 +129,8 @@ const ytdlpMedia = ytdlp.createMediaLog();
 const { INSPECTOR_WORLD, inspectorSource } = require("./inspector.cjs");
 const { READER_WORLD, cleanArticle, readerProbeSource, readerSource } = require("./reader.cjs");
 const readerClean = require("./reader-clean.cjs");
+// 5.6 (bloco Paywall, flag `paywall_bypass`): o Burlesco dentro do Agzos.
+const paywall = require("./paywall.cjs");
 const { createTranslateService, registerTranslateIpc } = require("./translate-service.cjs");
 const { createNetCapture, sendRequest } = require("./scratchpad.cjs");
 const { POPUP_MEASURE, createExtensions, popupPlacement } = require("./extensions.cjs");
@@ -492,7 +494,26 @@ function withClientHints(details) {
   for (const name of acceptedHints.get(originOf(details.url)) ?? []) {
     set(name, HIGH_ENTROPY_HINTS[name]);
   }
+  // 5.6: cabeçalhos que o Burlesco troca nesta página (UOL serve a matéria completa para
+  // o UA do iPhone). Vem por último para vencer o UA limpo do Agzos.
+  const overrides = paywallHeaders(details);
+  for (const override of overrides) set(override.name.toLowerCase(), override.value);
   return headers;
+}
+
+/** Cabeçalhos do `setRequestHeader` do Burlesco para este pedido (vazio quando não há). */
+function paywallHeaders(details) {
+  try {
+    if (!featureFlags().paywall_bypass) return [];
+    const contents = details.webContents;
+    if (contents && contexts.has(contents.id)) return [];
+    const alive = contents && !contents.isDestroyed();
+    const pageUrl = (alive ? contents.getURL() : "") || details.frame?.url || details.referrer;
+    if (!pageUrl) return [];
+    return paywall.headerOverrides({ url: details.url, pageUrl }) ?? [];
+  } catch {
+    return [];
+  }
 }
 const USER_AGENT_METADATA = {
   brands: BRANDS,
@@ -508,8 +529,34 @@ const USER_AGENT_METADATA = {
 
 app.userAgentFallback = CLEAN_USER_AGENT;
 
+// 5.6: o Burlesco (regras do github.com/burlesco/burlesco) dentro do pipeline. A ordem é
+// a mesma do Burlesco: o bloqueio do paywall vem antes do adblock, porque o pedido que
+// ele barra é o que carrega o script que fecharia o texto — e, barrado, nem chega a ser
+// avaliado pelo adblock. A flag é lida a cada pedido (o build e a escolha do usuário
+// mudam sem reiniciar o pipeline).
+function paywallBlock(details) {
+  try {
+    if (!featureFlags().paywall_bypass) return null;
+    const contents = details.webContents;
+    if (contents && contexts.has(contents.id)) return null;
+    const alive = contents && !contents.isDestroyed();
+    let pageUrl = alive ? contents.getURL() : "";
+    if (!pageUrl) pageUrl = details.frame?.url || details.referrer || "";
+    if (!pageUrl) return null;
+    return paywall.blockDecision({
+      url: details.url,
+      type: details.resourceType,
+      pageUrl,
+    });
+  } catch {
+    return null;
+  }
+}
+
 // Adblock: decide cada requisição de página. A janela da casca (file://) nunca é filtrada.
 function requestDecision(details) {
+  const wall = paywallBlock(details);
+  if (wall) return wall;
   if (!adblock) return null;
   try {
     const contents = details.webContents;
@@ -708,6 +755,53 @@ function chromePageShim(passkeyMode, passkeyDecision) {
 /** Fonte do shim para o modo de passkeys atual (a decisão vai junto, autocontida). */
 function pageShimSource() {
   return `(${chromePageShim.toString()})(${JSON.stringify(passkeyMode)}, ${passkeyGuard.passkeyDecision.toString()});`;
+}
+
+// 5.6: código de página do Burlesco (siteStart/siteIdle do Site desta URL). Roda no mundo
+// da página antes dos scripts dela, como o content script em document_start; `siteIdle`
+// espera o DOMContentLoaded. Uma guia navega de um Site com regra para outro sem regra,
+// então o script é trocado a cada documento — e o registro é por guia, não global.
+const PAGE_CODE_WORLD_NAME = "agzos-paywall";
+const paywallScripts = new WeakMap();
+
+/** Fonte do código de página desta URL ("" quando a URL não tem Site com regra). */
+function paywallPageSource(url) {
+  try {
+    if (!featureFlags().paywall_bypass) return "";
+    return paywall.pageCode(url);
+  } catch {
+    return "";
+  }
+}
+
+/** Registra o código de página do Site da URL antes do próximo documento desta guia. */
+async function registerPaywallScript(contents, url) {
+  if (contents.isDestroyed() || !contents.debugger.isAttached()) return;
+  const previous = paywallScripts.get(contents) ?? { source: "", identifier: null };
+  const source = paywallPageSource(url);
+  if (source === previous.source) return;
+  const remove = async () => {
+    if (!previous.identifier) return;
+    await contents.debugger
+      .sendCommand("Page.removeScriptToEvaluateOnNewDocument", { identifier: previous.identifier })
+      .catch(() => {});
+  };
+  if (!source) {
+    paywallScripts.delete(contents);
+    await remove();
+    return;
+  }
+  const { identifier } = await contents.debugger
+    .sendCommand("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(function () {\n${source}\n})();`,
+      worldName: PAGE_CODE_WORLD_NAME,
+      runImmediately: false,
+    })
+    .catch(() => ({ identifier: null }));
+  if (!identifier) return;
+  paywallScripts.set(contents, { source, identifier });
+  // O documento já aberto não recebeu este script (só o próximo recebe).
+  await remove();
 }
 
 // Passkeys (5.1): modo atual e id do script registrado em cada webContents, para
@@ -3070,6 +3164,8 @@ function wireAdblockPage(contents) {
     if (!details.isMainFrame || details.isSameDocument) return;
     adblock?.resetPage(contents.id);
     ensureScriptlets(contents, details.url, "early");
+    // 5.6: código de página do Site (Burlesco) para a navegação que está começando.
+    void registerPaywallScript(contents, details.url);
   });
   contents.on("did-redirect-navigation", (details) => {
     if (details.isMainFrame) ensureScriptlets(contents, details.url, "early");

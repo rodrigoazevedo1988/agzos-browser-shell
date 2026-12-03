@@ -7,6 +7,15 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.3",
+    date: "2026-12-03",
+    items: [
+      "Novo: burlador de paywall no navegador, no estilo do Burlesco. O Agzos bloqueia o script que arma a barreira de assinante e o libera no próprio site, sem sair da página: funciona no Estadão, na Folha, no UOL, no Globo, na Veja, no Nexo, no Valor, na Exame, na Época, no Wired e em mais de 50 portais, cada um com a sua regra. Se o site não entregar o texto, a leitura continua dizendo que o conteúdo é restrito a assinantes.",
+      "Melhorado: a leitura limpa agora mantém as imagens do artigo (inclusive as que o site só carrega ao rolar) e o fim da matéria não sai mais quebrado em pedaços de texto soltos.",
+      "Corrigido: com muitas guias abertas na barra horizontal, o grupo de abas ficava espremido só no nome e as guias dele saíam da moldura por cima das vizinhas.",
+    ],
+  },
+  {
     version: "5.5.2",
     date: "2026-12-03",
     items: [

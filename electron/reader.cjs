@@ -99,8 +99,10 @@ function cleanArticle(value) {
  */
 function readerPageScript(helpers, options) {
   const clean = Boolean(options && options.clean && helpers);
+  // `widget` não entra: a Folha chama as fotos do corpo de "widget-image". Quem decide
+  // ruído por nome é `noiseKind` (ad, newsletter, related, player…), que é específico.
   const UNLIKELY =
-    /(^|[\s_-])(nav|menu|header|footer|sidebar|aside|comment|share|social|related|promo|advert|ads?|banner|cookie|newsletter|subscribe|breadcrumb|popup|modal|widget|sponsor)([\s_-]|$)/i;
+    /(^|[\s_-])(nav|menu|header|footer|sidebar|aside|comment|share|social|related|promo|advert|ads?|banner|cookie|newsletter|subscribe|breadcrumb|popup|modal|sponsor)([\s_-]|$)/i;
   const SKIP_TAGS = new Set([
     "SCRIPT",
     "STYLE",
@@ -141,6 +143,19 @@ function readerPageScript(helpers, options) {
   };
   // Barreira de assinante vista na página (para o aviso "restrito a assinantes").
   let paywallMarker = false;
+  // Contêiner sem texto próprio cujo conteúdo é só figura/foto: não é ruído de nome.
+  // A legenda (figcaption) não conta como texto do artigo — "widget-image" na Folha é a
+  // foto do corpo, com crédito e legenda longos.
+  const child_element_only_image = (node) => {
+    const media = node.querySelector("img, picture, figure");
+    if (!media) return false;
+    if (node.querySelector("video, iframe, ins, [class*=ads], [id*=banner]")) return false;
+    const caption = [...node.querySelectorAll("figcaption")]
+      .map((item) => item.textContent || "")
+      .join(" ");
+    const own = (node.textContent || "").replace(caption, "").trim();
+    return own.length <= 60;
+  };
   const unlikely = (node) => {
     if (node.matches("article, main, [role=main], [itemprop=articleBody]")) return false;
     const role = node.getAttribute("role") ?? "";
@@ -167,6 +182,14 @@ function readerPageScript(helpers, options) {
         paywallMarker = true;
         return true;
       }
+      // Nome genérico de "widget" com uma figura dentro é foto do artigo (a Folha chama as
+      // fotos do corpo de "widget-image"). Player dentro do widget continua fora.
+      if (
+        /widget/.test(`${info.cls} ${info.id}`) &&
+        child_element_only_image(node) &&
+        !helpers.noiseKind({ ...info, cls: info.cls.replace(/widget/gi, "") })
+      )
+        return false;
     }
     return UNLIKELY.test(
       `${node.className && typeof node.className === "string" ? node.className : ""} ${node.id}`,
@@ -315,9 +338,27 @@ function readerPageScript(helpers, options) {
       : "";
     let src = img.currentSrc || img.src || img.getAttribute("data-src") || "";
     if (lazy && (!src || src.startsWith("data:"))) src = lazy;
+    // srcset sem src (ou com o pixel de rastreio no src): fica a maior variante.
+    if (clean && (!src || src.startsWith("data:"))) {
+      const list = (img.getAttribute("srcset") || "")
+        .split(",")
+        .map((item) => item.trim().split(/\s+/))
+        .filter((item) => item[0] && !item[0].startsWith("data:"));
+      if (list.length) {
+        list.sort((a, b) => (Number(b[1]?.replace(/\D/g, "")) || 0) - (Number(a[1]?.replace(/\D/g, "")) || 0));
+        src = list[0][0];
+      }
+    }
+    // Pixel de rastreio e afins: endereço data: minúsculo, 1x1, avatar e ícone.
+    if (clean && /^data:/i.test(src) && !/^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=]{4000,}/.test(src))
+      src = "";
     const width = img.naturalWidth || img.width || 0;
+    const height = img.naturalHeight || img.height || 0;
     const placeholder = Boolean(lazy) && width <= 2;
-    if (!src || (width && width < 80 && !placeholder)) return;
+    if (!src) return;
+    if (clean && !placeholder && ((width && width < 80) || (height && height < 60))) return;
+    if (clean && /(^|[/._-])(avatar|sprite|logo|icon|favicon|badge|selo|pixel|tracker|1x1|spacer)([/._-]|$)/i.test(new URL(src, document.baseURI).pathname))
+      return;
     blocks.push({ kind: "image", src: absolute(src), alt: img.alt || "", caption });
   };
   // Depois de um intertítulo "Leia também", a lista/os links que vêm em seguida saem juntos.
@@ -348,6 +389,8 @@ function readerPageScript(helpers, options) {
           continue;
         }
         if (afterTeaser && child.querySelector("a") && plain(children).length < 200) continue;
+        // Aviso de carregamento do widget de resumo/IA que fica no topo da matéria.
+        if (clean && helpers.isTailJunk(plain(children).trim())) continue;
         if (children.length) blocks.push({ kind: "paragraph", children });
         for (const img of child.querySelectorAll("img")) imageOf(img);
       } else if (tag === "UL" || tag === "OL") {
@@ -394,6 +437,39 @@ function readerPageScript(helpers, options) {
     }
   };
   visit(root);
+
+  // Fim da matéria: o rodapé do site (links de serviço, e-mail da redação, convite para
+  // assinar) vinha colado no texto e quebrava a leitura. Corta da cauda, do fim para o
+  // começo, enquanto o bloco for link curto ou chamada — para no primeiro parágrafo real.
+  if (clean && blocks.length > 3) {
+    const flat = (block) =>
+      block.kind === "list"
+        ? block.items
+            .flat()
+            .map((item) => item.text)
+            .join(" ")
+        : (block.children ?? []).map((item) => item.text).join("");
+    let kept = blocks.length;
+    for (let index = blocks.length - 1; index >= 2; index -= 1) {
+      const block = blocks[index];
+      if (block.kind !== "paragraph" && block.kind !== "list") break;
+      const text = flat(block).trim();
+      if (!text) {
+        kept = index;
+        continue;
+      }
+      const linked = (block.children ?? [])
+        .filter((item) => item.kind === "link")
+        .reduce((sum, item) => sum + item.text.length, 0);
+      const linkOnly = linked > 0 && linked / Math.max(1, text.length) > 0.7 && text.length < 200;
+      const first = blocks.slice(0, index).some((item) => flat(item).trim().length > 200);
+      // Só corta quando já houve texto de verdade antes (mata o rodapé, não a notícia).
+      if (!first) break;
+      if (linkOnly || helpers.isTailJunk(text) || helpers.isTeaserText(text)) kept = index;
+      else break;
+    }
+    if (kept < blocks.length) blocks.length = kept;
+  }
 
   let byline =
     document.querySelector('meta[name="author"]')?.getAttribute("content") ||

@@ -12,6 +12,8 @@ export default tseslint.config(
       ".output",
       ".vinxi",
       ".claude",
+      "tmp-*",
+      ".tmp-real",
       "electron/adblocker.vendor.cjs",
       "electron/argon2.vendor.cjs",
       "electron/anthropic.vendor.cjs",

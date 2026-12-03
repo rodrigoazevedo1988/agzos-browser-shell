@@ -54,6 +54,9 @@ const FLAG_DEFAULTS = Object.freeze({
   // 5.5 (bloco R): leitura limpa (extração para portais de notícia, leitura automática e
   // página limpa por site).
   reader_clean: true,
+  // 5.6 (bloco Paywall): as regras do Burlesco dentro do Agzos (bloqueio do script do
+  // paywall, cabeçalhos e código de página por site).
+  paywall_bypass: true,
   // 5.5: volume por guia de 0 % a 600 % (painel na camada, mundo isolado 4141).
   volume_boost: true,
   // 5.5: grupos de abas no estilo do Comet (menus, moldura, salvos); as pilhas viram grupos.

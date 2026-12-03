@@ -35,6 +35,11 @@ dist-ssr
 test-results/
 playwright-report/
 
+# Áreas de trabalho locais (harnesses, downloads de artigo, node_modules do bun)
+tmp-*/
+.tmp-real/
+.tmp-*/
+
 # Command Code (config local)
 .commandcode/
 
