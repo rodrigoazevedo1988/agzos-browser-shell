@@ -7,6 +7,13 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.1",
+    date: "2026-12-03",
+    items: [
+      "Corrigido: com muitas guias abertas na barra horizontal, o grupo de abas ficava espremido só no nome e as guias dele saíam da moldura por cima das vizinhas.",
+    ],
+  },
+  {
     version: "5.5.0",
     date: "2026-12-03",
     items: [
