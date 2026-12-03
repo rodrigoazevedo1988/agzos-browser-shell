@@ -39,6 +39,7 @@ import {
   NOTES_LIMIT,
   NOTE_TEXT_LIMIT,
   SESSION_ID_RE,
+  cleanTabTitle,
   TAB_GROUP_COLORS,
   noteKeyOf,
   type BookmarkNode,
@@ -131,6 +132,8 @@ export const SNAPSHOT_SECTIONS = [
   // 5.4: feeds (features/feeds/store.ts) e agenda (features/calendar/store.ts).
   "feeds",
   "calendar",
+  // 5.5: grupos de abas salvos (features/browser/tab-groups.ts, v55-groups.tsx).
+  "tabGroups",
 ] as const;
 
 const INTERNAL_URLS = new Set([
@@ -204,6 +207,9 @@ function parseTab(value: unknown): Tab | null {
   if (isString(value["favicon"]) && /^(https?:|data:image\/)/.test(value["favicon"])) {
     tab.favicon = value["favicon"];
   }
+  // 5.5: nome próprio da guia (tab_rename); texto limpo, sem quebras e dentro do limite.
+  const customTitle = cleanTabTitle(value["customTitle"]);
+  if (customTitle) tab.customTitle = customTitle;
   return tab;
 }
 
@@ -256,6 +262,9 @@ export function parseGroups(value: unknown): TabGroup[] {
       ...(item["collapsed"] === true ? { collapsed: true } : {}),
       // 5.3: pilha de guias (o resto é igual ao grupo).
       ...(item["kind"] === "stack" ? { kind: "stack" as const } : {}),
+      // 5.5: grupos 2.0 (fixado e nome oculto no chip).
+      ...(item["pinned"] === true ? { pinned: true } : {}),
+      ...(item["hideName"] === true ? { hideName: true } : {}),
     });
   }
   return groups;

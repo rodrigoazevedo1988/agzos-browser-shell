@@ -195,6 +195,10 @@ export type DesktopTabMenuContext = {
   stacks?: boolean;
   stack?: { id: number; title: string } | null;
   stackCount?: number;
+  /** 5.5: guias marcadas que o menu atinge, nome próprio e atalhos dos grupos (combos). */
+  selection?: number;
+  customTitle?: boolean;
+  groupShortcuts?: Partial<Record<"group.new-tab" | "group.close", string>>;
 };
 
 export type DesktopPermissionRequest = {

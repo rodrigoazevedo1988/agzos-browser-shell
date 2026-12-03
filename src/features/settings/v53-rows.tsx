@@ -38,11 +38,34 @@ export function TabStacksSettings({
     void desktop.featureFlags().then(setFlags);
     return desktop.onFeatureFlags(setFlags);
   }, [desktop]);
-  const enabled = !desktop || (flags?.tab_stacks ?? true);
+  // 5.5: com os grupos 2.0 ligados, as pilhas viram grupos (a interface não as oferece).
+  const groupsV2 = !desktop || (flags?.tab_groups_v2 ?? true);
+  const enabled = (!desktop || (flags?.tab_stacks ?? true)) && !groupsV2;
   const current = MODES.find((item) => item.value === mode) ?? MODES[0]!;
   return (
     <div className="settings-block">
       {desktop && (
+        <Toggle
+          label="Grupos de abas (como no Comet)"
+          hint="Ctrl/Shift+clique marca várias guias; clique direito › Adicionar ao grupo. Ligado, as pilhas viram grupos."
+          checked={groupsV2}
+          disabled={flags === null}
+          onChange={(value) => void desktop.setFeatureFlag("tab_groups_v2", value).then(setFlags)}
+        />
+      )}
+      {desktop && (
+        <Toggle
+          label="Renomear guias"
+          hint="Clique direito na guia › Renomear guia. O nome fica na sessão até Restaurar nome do site."
+          checked={flags?.tab_rename ?? true}
+          disabled={flags === null}
+          onChange={(value) => void desktop.setFeatureFlag("tab_rename", value).then(setFlags)}
+        />
+      )}
+      {groupsV2 && (
+        <small>Com os grupos de abas ligados, as pilhas de guias ficam desativadas.</small>
+      )}
+      {desktop && !groupsV2 && (
         <Toggle
           label="Pilhas de guias"
           hint="Arraste uma guia e pare sobre outra para empilhar; Ctrl/Shift+clique seleciona várias."

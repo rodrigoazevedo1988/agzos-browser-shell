@@ -40,7 +40,10 @@ export type FeatureFlagName =
   // 5.5: leitura limpa (bloco R).
   | "reader_clean"
   // 5.5: volume por guia de 0 % a 600 %.
-  | "volume_boost";
+  | "volume_boost"
+  // 5.5: grupos de abas 2.0 e renomear guia.
+  | "tab_groups_v2"
+  | "tab_rename";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

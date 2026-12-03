@@ -117,6 +117,8 @@ import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
 import { useV48Shell } from "./v48-shell";
 import { useV53Shell } from "./v53-shell";
+import { useV55Groups } from "./v55-groups";
+import { tabSelection } from "./tab-groups";
 import { useV54Shell } from "./v54-shell";
 import { StatusBar } from "./ui/status-bar";
 import { ToolbarEditorBar } from "./ui/toolbar-editor";
@@ -1620,8 +1622,11 @@ export function AgzosBrowser() {
     },
     otherDockOpen: prefs.notesOpen || prefs.aiOpen || v53.focusOpen,
   });
-  // 5.3: pilhas de guias (flag tab_stacks; na web, sempre).
-  const stacksOn = !desktop || (v48.flags?.tab_stacks ?? true);
+  // 5.5: grupos de abas 2.0 e renomear guia.
+  const v55 = useV55Groups({ desktop, flags: v48.flags, state, dispatch, setNotice });
+  // 5.3: pilhas de guias (flag tab_stacks; na web, sempre). Com os grupos 2.0 ligados, a
+  // interface não oferece pilhas (as que existiam viram grupos em useV55Groups).
+  const stacksOn = (!desktop || (v48.flags?.tab_stacks ?? true)) && !v55.groupsV2;
   // 5.4: barra de status, ocultar a interface e personalizar a barra.
   const v54 = useV54Shell({
     desktop,
@@ -2010,6 +2015,10 @@ export function AgzosBrowser() {
       },
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
+      groupsV2: () => v55.groupsV2,
+      tabRenameEnabled: () => v55.renameEnabled,
+      renameTab: v55.renameTab,
+      closeGroup: v55.closeGroup,
       statusBarEnabled: () => v54.statusBarEnabled,
       toggleStatusBar: v54.toggleStatusBar,
       autoHideEnabled: () => v54.autoHideEnabled,
@@ -2098,6 +2107,13 @@ export function AgzosBrowser() {
     const [name, value] = id.split(":");
     const target = tabId ?? ctxRef.current.state.activeId;
     if (name === "group.add" && value) {
+      // 5.5: com seleção múltipla, todas as marcadas entram no grupo.
+      const current = ctxRef.current;
+      if (current.ui.groupsV2?.()) {
+        const ids = tabSelection(current.state, target);
+        dispatch({ type: "group/add-tabs", ids, groupId: Number(value) });
+        return;
+      }
       dispatch({ type: "group/add", id: target, groupId: Number(value) });
       return;
     }
@@ -2346,6 +2362,13 @@ export function AgzosBrowser() {
               .map((group) => ({ id: group.id, title: group.title }))[0] ?? null)
           : null,
         stackCount: stackSelection(ctx, tab.id).length,
+        // 5.5: grupos 2.0 e renomear guia.
+        selection: v55.groupsV2 ? tabSelection(state, tab.id).length : 1,
+        customTitle: Boolean(tab.customTitle),
+        groupShortcuts: {
+          "group.new-tab": prefs.features.shortcuts["group.new-tab"],
+          "group.close": prefs.features.shortcuts["group.close"],
+        },
       });
       return;
     }
@@ -2442,6 +2465,7 @@ export function AgzosBrowser() {
           },
         }
       : {}),
+    onRenameEnd: v55.onRenameEnd,
   };
 
   // 5.3: guia arrastada da barra para a área das páginas: borda de um pane divide, o
@@ -2578,6 +2602,9 @@ export function AgzosBrowser() {
     onDetach: desktop ? detachFromStrip : undefined,
     tileDrag,
     groups: state.groups,
+    // 5.5: grupos 2.0 (moldura e chip com contagem) e a guia em edição do nome.
+    groupsV2: v55.groupsV2,
+    renamingId: v55.renamingId,
     splitIds: state.split ? tileIds(state.split.root) : null,
     onGroupToggle: (groupId: number) => {
       const group = state.groups.find((item) => item.id === groupId);
@@ -2931,6 +2958,16 @@ export function AgzosBrowser() {
                 },
                 feeds: v54f.feedsEnabled,
                 calendar: v54f.calendarEnabled,
+                tabGroups: v55.groupsV2
+                  ? {
+                      entries: v55.menuEntries,
+                      createShortcut: prefs.features.shortcuts["group.create"]
+                        ? comboLabel(prefs.features.shortcuts["group.create"], isMac)
+                        : undefined,
+                      canMove: desktop !== null,
+                    }
+                  : null,
+                onTabGroup: v55.onTabGroup,
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -3066,8 +3103,36 @@ export function AgzosBrowser() {
                         onUngroup: () =>
                           dispatch({ type: "group/ungroup", groupId: editedGroup.id }),
                         onCloseGroup: () =>
-                          dispatch({ type: "group/close", groupId: editedGroup.id }),
+                          v55.groupsV2
+                            ? v55.closeGroup(editedGroup.id)
+                            : dispatch({ type: "group/close", groupId: editedGroup.id }),
                         onClose: closePanel,
+                        // 5.5: o menu do chip como no Comet.
+                        v2: v55.groupsV2,
+                        shortcuts: {
+                          newTab: prefs.features.shortcuts["group.new-tab"]
+                            ? comboLabel(prefs.features.shortcuts["group.new-tab"], isMac)
+                            : undefined,
+                          close: prefs.features.shortcuts["group.close"]
+                            ? comboLabel(prefs.features.shortcuts["group.close"], isMac)
+                            : undefined,
+                        },
+                        onMoveToWindow: desktop
+                          ? () => moveStackToWindow(ctx, editedGroup.id, null)
+                          : undefined,
+                        onTogglePin: () =>
+                          dispatch({
+                            type: "group/update",
+                            groupId: editedGroup.id,
+                            pinned: !editedGroup.pinned,
+                          }),
+                        onToggleShowName: () =>
+                          dispatch({
+                            type: "group/update",
+                            groupId: editedGroup.id,
+                            hideName: !editedGroup.hideName,
+                          }),
+                        onDelete: () => dispatch({ type: "group/close", groupId: editedGroup.id }),
                       },
                     }
                   : panel === "palette"

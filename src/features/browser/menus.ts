@@ -12,7 +12,11 @@ type MenuLayout = (CommandId[] | "separator")[];
 export const TAB_MENU: MenuLayout = [
   ["window.new", "tab.new-right", "tab.reopen-closed", "tab.duplicate", "tab.move-to-window"],
   "separator",
-  ["group.new", "group.leave", "split.with-tab", "split.swap", "tile.close-pane", "split.close"],
+  // 5.5: grupos 2.0 (seleção múltipla: "Adicionar N guias a novo grupo", tela dividida).
+  ["group.new", "group.leave", "group.new-tab", "group.close"],
+  ["tabs.split-selection", "split.with-tab", "split.swap", "tile.close-pane", "split.close"],
+  "separator",
+  ["tab.rename", "tab.restore-title"],
   "separator",
   // 5.3: pilhas de guias.
   [

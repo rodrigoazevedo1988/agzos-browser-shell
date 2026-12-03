@@ -6,6 +6,11 @@ export function entryOf(tab: Tab): Entry {
   return tab.history[tab.index] ?? homeEntry;
 }
 
+/** 5.5: o nome que a barra mostra (o nome próprio da guia, se houver; senão o do site). */
+export function tabTitle(tab: Tab): string {
+  return tab.customTitle ?? entryOf(tab).title;
+}
+
 export function hostOf(url: string): string | null {
   const target = url.startsWith("view-source:") ? url.slice("view-source:".length) : url;
   try {

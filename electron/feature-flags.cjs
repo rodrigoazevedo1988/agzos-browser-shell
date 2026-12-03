@@ -56,6 +56,10 @@ const FLAG_DEFAULTS = Object.freeze({
   reader_clean: true,
   // 5.5: volume por guia de 0 % a 600 % (painel na camada, mundo isolado 4141).
   volume_boost: true,
+  // 5.5: grupos de abas no estilo do Comet (menus, moldura, salvos); as pilhas viram grupos.
+  tab_groups_v2: true,
+  // 5.5: "Renomear guia" (nome próprio na barra, guardado na sessão).
+  tab_rename: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

@@ -620,10 +620,16 @@ describe("4.7: atalhos configuráveis e Configurações > Recursos", () => {
 
   it("padrões, sem dois recursos no mesmo combo e sem roubar o PiP", () => {
     expect(defaultFeaturePrefs.shortcuts["pdf.open"]).toBe("mod+alt+p");
-    expect(defaultFeaturePrefs.shortcuts["colors.eyedropper"]).toBe("alt+shift+c");
+    // 5.5: Alt+Shift+C é "Nova guia no grupo" (como no Comet); o conta-gotas nasce em E.
+    expect(defaultFeaturePrefs.shortcuts["colors.eyedropper"]).toBe("alt+shift+e");
+    expect(defaultFeaturePrefs.shortcuts["group.new-tab"]).toBe("alt+shift+c");
     expect(defaultFeaturePrefs.shortcuts["page-theme.toggle"]).toBe("alt+shift+d");
     const parsed = parseFeaturePrefs({
-      shortcuts: { "pdf.open": "alt+shift+c", "colors.eyedropper": "alt+shift+c" },
+      shortcuts: {
+        "pdf.open": "alt+shift+c",
+        "colors.eyedropper": "alt+shift+c",
+        "group.new-tab": "",
+      },
     });
     // O primeiro da lista fica com o combo; o outro fica sem atalho.
     expect(parsed.shortcuts["colors.eyedropper"]).toBe("alt+shift+c");

@@ -19,7 +19,22 @@ export type Tab = {
    * abertos dela e a duplicata ficam na mesma sessão.
    */
   session?: TabSession | undefined;
+  /**
+   * 5.5 (flag tab_rename): nome dado pelo usuário. A barra mostra este nome no lugar do
+   * título do site até "Restaurar nome do site".
+   */
+  customTitle?: string | undefined;
 };
+
+/** Limite do nome próprio da guia (5.5). */
+export const TAB_TITLE_LIMIT = 100;
+
+/** Nome próprio válido: sem quebras, espaços juntos, até o limite; vazio vira null. */
+export function cleanTabTitle(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/g, " ").trim().slice(0, TAB_TITLE_LIMIT).trim();
+  return text || null;
+}
 
 export type TabSession = { id: string; color: string };
 
@@ -92,6 +107,10 @@ export type TabGroup = {
    * ou abrem inline (acordeão), conforme `prefs.stackMode`.
    */
   kind?: "stack" | undefined;
+  /** 5.5 (tab_groups_v2): "Fixar grupo": o grupo fica no começo da barra. */
+  pinned?: boolean | undefined;
+  /** 5.5: "Sempre mostrar nome do grupo" desmarcado: o chip mostra só o ícone e a cor. */
+  hideName?: boolean | undefined;
 };
 /** Nome padrão de uma pilha nova. */
 export const STACK_DEFAULT_TITLE = "Pilha";

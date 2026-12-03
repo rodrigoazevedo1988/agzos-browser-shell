@@ -5,7 +5,14 @@
 import { desktopBridge } from "../desktop";
 import { STATE_KEY } from "./store";
 
-export type OwnSection = "savedSessions" | "focus" | "themes" | "feeds" | "calendar";
+export type OwnSection =
+  | "savedSessions"
+  | "focus"
+  | "themes"
+  | "feeds"
+  | "calendar"
+  // 5.5: grupos de abas salvos (src/features/browser/tab-groups.ts).
+  | "tabGroups";
 
 export async function loadSection(key: OwnSection): Promise<unknown> {
   try {
