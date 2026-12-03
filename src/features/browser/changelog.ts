@@ -16,7 +16,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Novo: "Renomear guia" no menu da guia. O nome fica mesmo depois de reiniciar; "Restaurar nome do site" volta ao original.',
       "Corrigido: na barra lateral vertical o nome do grupo não sai mais cortado.",
       "Corrigido: deslizar dois dedos e a pinça nos apps (PWAs) instalados, no Mac e no Windows, inclusive em apps dentro de iframe (Apps Script); os botões laterais do mouse voltam e avançam no app.",
-      "Melhorado: menu de imagem com o botão direito. Salvar, copiar e editar funcionam em qualquer imagem e cada ação avisa o que aconteceu, com \"Mostrar na pasta\" ao salvar. O visualizador ganhou dicas, atalhos, Salvar, Copiar e a ferramenta Texto voltou a funcionar.",
+      'Melhorado: menu de imagem com o botão direito. Salvar, copiar e editar funcionam em qualquer imagem e cada ação avisa o que aconteceu, com "Mostrar na pasta" ao salvar. O visualizador ganhou dicas, atalhos, Salvar, Copiar e a ferramenta Texto voltou a funcionar.',
       'Novo: leitura limpa para portais de notícia. O modo leitura tira anúncios, "leia também" e vídeos automáticos e mostra o texto inteiro que a página trouxe; "Página limpa" esconde as distrações sem sair do site, e dá para deixar ligado por site.',
       "Novo: editor de cookies (Ferramentas › Editor de cookies, cadeado › Gerenciar cookies ou Alt+Shift+K). Veja, edite, crie, apague, importe e exporte (JSON ou cookies.txt) os cookies do site.",
       "Novo: volume por guia de 0 % a 600 % (Alt+Shift+V ou o ícone de som da guia), com lista do que está tocando e opção de lembrar por site.",
