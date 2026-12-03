@@ -3,6 +3,7 @@ import type { DesktopV48 } from "./desktop-v48";
 import type { DesktopV54, V54TabEvent } from "./desktop-v54";
 import type { DesktopTranslate, TranslateTabEvent } from "@/features/translate/bridge";
 import type { DesktopCast } from "@/features/cast/bridge";
+import type { DesktopVolume } from "@/features/volume/bridge";
 import type { DesktopFlix } from "@/features/flix/bridge";
 import type { DesktopYtdlp } from "@/features/ytdlp/bridge";
 import type { DesktopEditor } from "@/features/editor/bridge";
@@ -549,6 +550,7 @@ type DesktopExtras = DesktopV47 &
   DesktopYtdlp &
   DesktopFlix &
   DesktopCast &
+  DesktopVolume &
   DesktopEditor &
   DesktopFeeds;
 

@@ -4,6 +4,8 @@ import type { CSSProperties, MouseEvent } from "react";
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import { cn } from "@/lib/utils";
 
+import { volumeBadge } from "@/features/volume/bridge";
+
 import { entryOf } from "../store/selectors";
 import type { Tab } from "../types";
 
@@ -17,6 +19,8 @@ export type TabHandlers = {
   onHoverStart?: (tab: Tab, element: HTMLElement) => void;
   /** Saiu da guia; `immediate` ao clicar ou começar a arrastar. */
   onHoverEnd?: (immediate?: boolean) => void;
+  /** 5.5: clique no ícone de som da guia abre o volume dela (flag volume_boost). */
+  onVolume?: (tab: Tab, element: HTMLElement) => void;
 };
 
 export function TabItem({
@@ -32,6 +36,7 @@ export function TabItem({
   selected = false,
   stackId = null,
   dropOnto = false,
+  volumeLevel,
 }: {
   tab: Tab;
   active: boolean;
@@ -51,8 +56,17 @@ export function TabItem({
   stackId?: number | null;
   /** 5.3: arrastando outra guia parada em cima desta: soltar empilha. */
   dropOnto?: boolean;
+  /** 5.5: volume da guia quando não é 100 % (indicador ao lado do ícone de som). */
+  volumeLevel?: number | undefined;
 }) {
   const entry = entryOf(tab);
+  const badge = volumeBadge(volumeLevel);
+  const audioIcon =
+    tab.muted || volumeLevel === 0 ? (
+      <VolumeX aria-hidden="true" className="tab-audio muted" />
+    ) : playing || badge ? (
+      <Volume2 aria-hidden="true" className="tab-audio" />
+    ) : null;
   return (
     <button
       type="button"
@@ -67,6 +81,7 @@ export function TabItem({
         tab.session && "Session Tab (sessão isolada)",
         playing && !tab.muted && "tocando áudio",
         tab.muted && "sem som",
+        badge && `volume ${badge}`,
         hibernated && "hibernada",
       ]
         .filter(Boolean)
@@ -131,8 +146,26 @@ export function TabItem({
         </span>
       )}
       <span className="tab-title">{entry.title}</span>
-      {playing && !tab.muted && <Volume2 aria-hidden="true" className="tab-audio" />}
-      {tab.muted && <VolumeX aria-hidden="true" className="tab-audio muted" />}
+      {handlers.onVolume && audioIcon ? (
+        <span
+          className={cn("tab-volume", (volumeLevel ?? 100) > 100 && "boost")}
+          role="button"
+          aria-label={`Volume de ${entry.title}${badge ? ` (${badge})` : ""}`}
+          title={badge ? `Volume da guia: ${badge}` : "Volume da guia"}
+          onClick={(event) => {
+            event.stopPropagation();
+            handlers.onVolume?.(tab, event.currentTarget);
+          }}
+        >
+          {audioIcon}
+          {badge && <span className="tab-volume-level">{badge}</span>}
+        </span>
+      ) : (
+        <>
+          {playing && !tab.muted && <Volume2 aria-hidden="true" className="tab-audio" />}
+          {tab.muted && <VolumeX aria-hidden="true" className="tab-audio muted" />}
+        </>
+      )}
       <span
         className="tab-pin"
         role="button"

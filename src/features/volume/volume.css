@@ -1,0 +1,169 @@
+/* 5.5: volume por guia (0 % a 600 %). Usa o vidro dos painéis (.key-panel). */
+.key-panel.volume-panel {
+  position: fixed;
+  z-index: 40;
+  width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+.volume-current,
+.volume-others {
+  display: grid;
+  gap: 8px;
+}
+.volume-head,
+.volume-other-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.volume-title,
+.volume-other-text {
+  min-width: 0;
+  flex: 1;
+}
+.volume-title strong,
+.volume-title small,
+.volume-other-text strong,
+.volume-other-text small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.volume-title small,
+.volume-other-text small,
+.volume-empty {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.volume-value {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.volume-mute,
+.volume-mute-small {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+}
+.volume-mute {
+  width: 34px;
+  height: 34px;
+}
+.volume-mute-small {
+  width: 26px;
+  height: 26px;
+}
+.volume-mute:hover,
+.volume-mute-small:hover,
+.volume-mute.on {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.volume-mute svg {
+  width: 18px;
+  height: 18px;
+}
+.volume-mute-small svg {
+  width: 15px;
+  height: 15px;
+}
+.volume-range {
+  width: 100%;
+  accent-color: var(--primary, #d10a11);
+}
+.volume-quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.volume-chip {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 999px;
+  padding: 3px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  color: inherit;
+}
+.volume-chip:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.volume-chip.on {
+  border-color: var(--primary, #d10a11);
+  background: color-mix(in srgb, var(--primary, #d10a11) 18%, transparent);
+}
+.volume-note {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5a50a 16%, transparent);
+}
+.volume-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.volume-remember.disabled {
+  color: var(--muted-foreground);
+}
+.volume-others h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+}
+.volume-others ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.volume-other {
+  display: grid;
+  gap: 4px;
+}
+.volume-other-level {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Indicador na guia (nível diferente de 100 %) e o ícone de som clicável. */
+.browser-tab .tab-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  border-radius: 6px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.browser-tab .tab-volume:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.browser-tab .tab-volume .tab-audio {
+  margin: 0;
+}
+.browser-tab .tab-volume-level {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.browser-tab .tab-volume.boost .tab-volume-level {
+  color: var(--primary, #d10a11);
+}
+.browser-tab.pinned .tab-volume-level {
+  display: none;
+}

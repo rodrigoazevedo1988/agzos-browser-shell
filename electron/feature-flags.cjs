@@ -49,6 +49,8 @@ const FLAG_DEFAULTS = Object.freeze({
   cookie_notices: true,
   // 5.4.0: estatísticas visuais na página do histórico.
   history_stats: true,
+  // 5.5: volume por guia de 0 % a 600 % (painel na camada, mundo isolado 4141).
+  volume_boost: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

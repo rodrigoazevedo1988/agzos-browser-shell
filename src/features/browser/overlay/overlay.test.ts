@@ -113,6 +113,7 @@ describe("chrome-overlay.cjs", () => {
         "translation",
         "ytdlp",
         "cast",
+        "volume",
       ].sort(),
     );
   });

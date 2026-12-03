@@ -24,7 +24,7 @@ export const TAB_MENU: MenuLayout = [
     "stack.close",
   ],
   "separator",
-  ["tab.toggle-pin", "tab.toggle-mute", "tab.hibernate", "tabs.hibernate-others"],
+  ["tab.toggle-pin", "tab.toggle-mute", "tab.volume", "tab.hibernate", "tabs.hibernate-others"],
   "separator",
   ["tab.reload", "tab.copy-url"],
   "separator",

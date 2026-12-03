@@ -34,7 +34,9 @@ export type FeatureFlagName =
   | "dashboard"
   // 5.4.0: avisos de cookies e estatísticas do histórico.
   | "cookie_notices"
-  | "history_stats";
+  | "history_stats"
+  // 5.5: volume por guia de 0 % a 600 %.
+  | "volume_boost";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

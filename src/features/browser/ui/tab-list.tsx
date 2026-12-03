@@ -67,6 +67,8 @@ type ListProps = {
   onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
   /** 5.3: guia arrastada para fora da barra, sobre os panes do tiling. */
   tileDrag?: TileDragHandlers | undefined;
+  /** 5.5: volume das guias fora dos 100 % (indicador na guia). */
+  volumeLevels?: Record<number, number>;
 };
 
 export type DragTarget = { kind: "tab"; id: number } | { kind: "stack"; groupId: number };
@@ -385,6 +387,7 @@ function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
     stackMode = "two-level",
     stackLeadOf,
     selected = [],
+    volumeLevels,
   } = props;
   const { drop, onto } = view;
   const byId = new Map(groups.map((group) => [group.id, group]));
@@ -403,6 +406,7 @@ function renderTabs(props: ListProps, view: DragView, vertical: boolean) {
       inSplit={splitIds?.includes(tab.id) ?? false}
       selected={selected.includes(tab.id)}
       stackId={stackId}
+      volumeLevel={volumeLevels?.[tab.id]}
       dropOnto={onto === tab.id}
       dropMark={dropMarkOf(tabs, tab, drop)}
     />
@@ -567,6 +571,7 @@ export function StackBar({
   onNewTab,
   onMenu,
   onDetach,
+  volumeLevels,
 }: {
   group: TabGroup;
   members: Tab[];
@@ -578,6 +583,8 @@ export function StackBar({
   selected?: readonly number[];
   onReorder: (id: number, before: number | null) => void;
   onNewTab: () => void;
+  /** 5.5: volume das guias fora dos 100 %. */
+  volumeLevels?: Record<number, number>;
   onMenu: (event: MouseEvent) => void;
   onDetach?: ((target: DragTarget, point: { x: number; y: number }) => void) | undefined;
 }) {
@@ -624,6 +631,7 @@ export function StackBar({
             handlers={handlers}
             selected={selected.includes(tab.id)}
             stackId={group.id}
+            volumeLevel={volumeLevels?.[tab.id]}
             dropMark={dropMarkOf(members, tab, drop)}
           />
         ))}
