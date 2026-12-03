@@ -114,6 +114,7 @@ describe("chrome-overlay.cjs", () => {
         "ytdlp",
         "cast",
         "cookies",
+        "volume",
       ].sort(),
     );
   });

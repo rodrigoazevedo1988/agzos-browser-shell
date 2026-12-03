@@ -102,6 +102,9 @@ export type CommandId =
   | "tab.duplicate"
   | "tab.toggle-pin"
   | "tab.toggle-mute"
+  // 5.5: volume por guia (painel da camada; o da barra tem atalho configurável).
+  | "tab.volume"
+  | "volume.panel"
   | "tab.reload"
   | "tab.copy-url"
   | "tab.close"
@@ -293,6 +296,9 @@ export type CommandContext = {
     toggleFeedsPanel?: () => void;
     openAgenda?: () => void;
     toggleAgendaPanel?: () => void;
+    /** 5.5: flag volume_boost; painel de volume da guia (null = guia ativa). */
+    volumeEnabled?: () => boolean;
+    toggleVolume?: (tabId: number | null) => void;
   };
 };
 
@@ -519,6 +525,21 @@ export const commands: Command[] = [
       ctx.desktop !== null &&
       (ctx.state.audioPlaying.includes(tabId) || Boolean(tabById(ctx, tabId)?.muted)),
     run: ({ dispatch }, tabId) => dispatch({ type: "tab/toggle-mute", id: tabId }),
+  },
+  {
+    id: "tab.volume",
+    label: "Volume da guia…",
+    visible: (ctx, tabId) => (ctx.ui.volumeEnabled?.() ?? false) && onDesktopPage(ctx, tabId),
+    enabled: (ctx, tabId) => (ctx.ui.volumeEnabled?.() ?? false) && onDesktopPage(ctx, tabId),
+    run: ({ ui }, tabId) => ui.toggleVolume?.(tabId),
+  },
+  {
+    // Atalho configurável (Configurações → Atalhos; padrão Alt+Shift+V): fica em feature-prefs.
+    id: "volume.panel",
+    label: "Volume da guia (0 % a 600 %)",
+    visible: ({ ui }) => ui.volumeEnabled?.() ?? false,
+    enabled: ({ ui }) => ui.volumeEnabled?.() ?? false,
+    run: ({ ui }) => ui.toggleVolume?.(null),
   },
   {
     id: "tab.reload",

@@ -15,6 +15,7 @@ import { TranslationBubble } from "@/features/translate/bubble";
 import { TranslatePagePanel } from "@/features/translate/page-panel";
 import { CastMenu } from "@/features/cast/menu";
 import { CookieEditorPanel } from "@/features/cookies/panel";
+import { VolumeMenu } from "@/features/volume/menu";
 import { YtdlpMenu } from "@/features/ytdlp/menu";
 
 import { CommandPalette } from "../ui/command-palette";
@@ -61,7 +62,9 @@ export type PanelSpec =
   | { kind: "reload"; key?: string; props: ComponentProps<typeof ReloadMenu> }
   | { kind: "cast"; key?: string; props: ComponentProps<typeof CastMenu> }
   /** 5.5: editor de cookies da guia ativa. */
-  | { kind: "cookies"; key?: string; props: ComponentProps<typeof CookieEditorPanel> };
+  | { kind: "cookies"; key?: string; props: ComponentProps<typeof CookieEditorPanel> }
+  /** 5.5: volume da guia (0 % a 600 %) e o que está tocando. */
+  | { kind: "volume"; key?: string; props: ComponentProps<typeof VolumeMenu> };
 
 export type PanelKind = PanelSpec["kind"];
 
@@ -114,5 +117,7 @@ export function PanelView({ spec }: { spec: PanelSpec }) {
       return <CastMenu key={key} {...spec.props} />;
     case "cookies":
       return <CookieEditorPanel key={key} {...spec.props} />;
+    case "volume":
+      return <VolumeMenu key={key} {...spec.props} />;
   }
 }

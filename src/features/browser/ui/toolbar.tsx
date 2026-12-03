@@ -26,6 +26,8 @@ import {
   Rss,
   Puzzle,
   VenetianMask,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import {
   Fragment,
@@ -103,6 +105,13 @@ export type ToolbarProps = {
   ytdlp?: { known: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
   /** 6.0: a guia está transmitindo para um Chromecast (abre o controle da transmissão). */
   cast?: { active: boolean; open: boolean; onToggle: (anchor: DOMRect) => void } | null;
+  /** 5.5: volume da guia (aparece com som tocando, sem som ou fora dos 100 %). */
+  volume?: {
+    open: boolean;
+    level: number;
+    muted: boolean;
+    onToggle: (anchor: DOMRect) => void;
+  } | null;
   /** 5.4: a página anuncia um feed RSS/Atom: assinar (ou abrir os Feeds, se já assina). */
   feed?: { subscribed: boolean; busy: boolean; title: string; onClick: () => void } | null;
   /** 4.1.1: site com manifesto e service worker: instalar como app (ou abrir o instalado). */
@@ -578,6 +587,25 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
                 aria-pressed={props.cleanPage.active}
               >
                 <Eraser />
+              </button>
+            )}
+            {props.volume && (
+              <button
+                type="button"
+                className={cn(
+                  "omnibox-action",
+                  "volume-button",
+                  props.volume.level !== 100 && "on",
+                )}
+                onClick={(event) =>
+                  props.volume?.onToggle(event.currentTarget.getBoundingClientRect())
+                }
+                title={`Volume da guia (${props.volume.muted ? "sem som" : `${props.volume.level} %`})`}
+                aria-label="Volume da guia"
+                aria-pressed={props.volume.open}
+                aria-expanded={props.volume.open}
+              >
+                {props.volume.muted || props.volume.level === 0 ? <VolumeX /> : <Volume2 />}
               </button>
             )}
             {props.cast && (

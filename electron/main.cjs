@@ -1626,6 +1626,8 @@ function buildTabContextMenu(ctx, context) {
   if (audio || muted) {
     items.push(action("tab.toggle-mute", muted ? "Ativar som do site" : "Desativar som do site"));
   }
+  // 5.5: volume da guia (0 % a 600 %), no painel da camada.
+  if (featureFlags().volume_boost && loaded) items.push(action("tab.volume", "Volume da guia…"));
   items.push(
     { type: "separator" },
     action("tab.reload", "Recarregar", { accelerator: "CmdOrCtrl+R" }),
@@ -3075,6 +3077,8 @@ function wireView(view) {
     }
   });
   wireAdblockPage(contents);
+  // 5.5: volume por guia (reaplica a cada documento, também depois da hibernação).
+  wireVolume(contents);
   // Tela dividida (2.0): clicar na página do outro pane faz dela a guia ativa.
   contents.on("focus", () => {
     const where = tabOfContents.get(contents.id);
@@ -3240,7 +3244,9 @@ function detachTabViews(ctx, ids) {
     const history = ctx.hibernated.get(id) ?? null;
     ctx.hibernated.delete(id);
     if (ctx.activeTabId === id) ctx.activeTabId = null;
-    return { id: index + 1, view: entry?.view ?? null, history };
+    // 5.5: o volume da guia vai junto para a outra janela.
+    const volume = volumeService.take(`${volumeCtxKey(ctx)}${id}`);
+    return { id: index + 1, view: entry?.view ?? null, history, volume };
   });
   applyLayout(ctx);
   return moved;
@@ -3295,6 +3301,7 @@ function closeEmptiedWindow(ctx) {
 /** Guia que já existe (movida de outra janela) entra nesta janela com o id `id`. */
 function adoptView(ctx, id, moved) {
   if (moved.history) ctx.hibernated.set(id, moved.history);
+  if (moved.volume) volumeService.put(`${volumeCtxKey(ctx)}${id}`, moved.volume);
   if (!moved.view) return;
   ctx.views.set(id, { view: moved.view, hiddenSince: null });
   ctx.window.contentView.addChildView(moved.view);
@@ -3511,6 +3518,7 @@ function createWindow({
       pending.resolve(undefined);
     }
     for (const [id, entry] of ctx.views) dropView(ctx, id, entry);
+    volumeService.forgetPrefix(volumeCtxKey(ctx));
     contexts.delete(shellId);
     // Janela de perfil fechou: o cartão deixa de mostrar "Conectando…".
     if (ctx.profile) queueMicrotask(broadcastAccount);
@@ -3775,6 +3783,7 @@ const tunnels = createTunnels({
 // 6.0: Chromecast / Android TV (electron/cast.cjs, cast-proto.cjs). A página só vê
 // window.agzosCast (page-preload.cjs); tudo é conferido aqui a cada chamada.
 const cast = require("./cast.cjs");
+const volumeLib = require("./volume.cjs");
 const castProto = require("./cast-proto.cjs");
 let castOrigins = castProto.cleanOrigins(undefined);
 const castService = cast.createCastService({
@@ -3834,6 +3843,76 @@ function castSessionsOfTab(contentsId, tabId) {
       .sessionsOf(contentsId)
       .map(({ ownerKey: _ownerKey, ...session }) => session),
   };
+}
+
+// --- 5.5 (bloco V, flag volume_boost): volume por guia de 0 % a 600 % ---
+// Estado por guia em electron/volume.cjs (chave: janela + id da guia, ou a página do PWA);
+// o script roda no mundo isolado 4141. A casca recebe um resumo por webContents
+// (`agzos:volume`) e manda os comandos por `volume:*`.
+const volumeCtxIds = new WeakMap();
+let volumeCtxSeq = 0;
+function volumeCtxKey(ctx) {
+  let id = volumeCtxIds.get(ctx);
+  if (!id) {
+    id = ++volumeCtxSeq;
+    volumeCtxIds.set(ctx, id);
+  }
+  return `t${id}:`;
+}
+function volumeKeyOf(contents) {
+  const where = tabOfContents.get(contents.id);
+  if (where) return `${volumeCtxKey(where.ctx)}${where.id}`;
+  if (pwaWindowOfPage.get(contents)) return `pwa:${contents.id}`;
+  return null;
+}
+const volumeDirty = new Map();
+let volumeTimer = null;
+const volumeService = volumeLib.createVolumeService({
+  enabled: () => featureFlags().volume_boost === true,
+  keyOf: volumeKeyOf,
+  isPrivate: (contents) => isPrivateContents(contents),
+  getMeta: (key) => database?.getMeta(key) ?? null,
+  setMeta: (key, value) => database?.setMeta(key, value),
+  notify: (contents) => {
+    volumeDirty.set(contents.id, contents);
+    if (volumeTimer) return;
+    volumeTimer = setTimeout(flushVolumeNotices, 60);
+  },
+});
+/** Resumo de um webContents para a casca da janela `ctx` (`tabId` só nas guias dela). */
+function volumeItem(contents, ctx) {
+  const info = volumeService.info(contents);
+  if (!info) return null;
+  const where = tabOfContents.get(contents.id);
+  return {
+    ...info,
+    kind: where ? "tab" : "pwa",
+    tabId: where && where.ctx === ctx ? where.id : null,
+    title: (contents.getTitle() || info.host || "Página").slice(0, 120),
+  };
+}
+function flushVolumeNotices() {
+  volumeTimer = null;
+  const dirty = [...volumeDirty.values()];
+  volumeDirty.clear();
+  for (const ctx of contexts.values()) {
+    for (const contents of dirty) {
+      const item = contents.isDestroyed() ? null : volumeItem(contents, ctx);
+      if (item) send(ctx, "agzos:volume", item);
+    }
+  }
+}
+function wireVolume(contents) {
+  const id = contents.id;
+  volumeService.attach(contents);
+  contents.once("destroyed", () => broadcast("agzos:volume", { contentsId: id, gone: true }));
+}
+/** webContents de guia ou de PWA que a casca pode controlar (outros: null). */
+function volumeTarget(target) {
+  if (!Number.isSafeInteger(target)) return null;
+  const contents = webContents.fromId(target);
+  if (!contents || contents.isDestroyed() || volumeKeyOf(contents) === null) return null;
+  return contents;
 }
 
 // Enviar ao Flix (electron/flix.cjs): token cifrado no safeStorage, cookies só do site enviado.
@@ -5809,6 +5888,55 @@ function registerIpc() {
     } catch (error) {
       return { ok: false, error: error?.code ?? "cast_error" };
     }
+  });
+
+  // 5.5: volume por guia (painel da camada, indicador na guia, lista do que toca).
+  ipcMain.handle("volume:list", (event) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || !featureFlags().volume_boost) return { enabled: false, items: [] };
+    const items = volumeService
+      .playingContents()
+      .map((contents) => volumeItem(contents, ctx))
+      .filter(Boolean)
+      .slice(0, 30);
+    return { enabled: true, items };
+  });
+  ipcMain.handle("volume:get", async (event, { id } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = ctx && featureFlags().volume_boost ? tabContents(ctx, id) : null;
+    if (!contents) return null;
+    await volumeService.refresh(contents);
+    return volumeItem(contents, ctx);
+  });
+  ipcMain.handle("volume:set", async (event, { target, level } = {}) => {
+    const ctx = ctxOfEvent(event);
+    const contents = ctx ? volumeTarget(target) : null;
+    if (!contents) return null;
+    await volumeService.setLevel(contents, level);
+    return volumeItem(contents, ctx);
+  });
+  ipcMain.handle("volume:mute", (event, { target, muted } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    if (!contents || typeof muted !== "boolean") return false;
+    contents.setAudioMuted(muted);
+    return true;
+  });
+  ipcMain.handle("volume:remember", (event, { target, on } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    return contents ? volumeService.remember(contents, on === true) : false;
+  });
+  // "Ir para a guia": a janela dela vem para a frente e a casca ativa a guia.
+  ipcMain.handle("volume:focus", (event, { target } = {}) => {
+    const contents = ctxOfEvent(event) ? volumeTarget(target) : null;
+    if (!contents) return false;
+    const where = tabOfContents.get(contents.id);
+    const win = where ? where.ctx.window : pwaWindowOfPage.get(contents);
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (where) emitTab(contents, { type: "focused" });
+    return true;
   });
 
   ipcMain.on("agzos:pip", (event, payload) => {
@@ -8122,6 +8250,7 @@ function registerIpc() {
   ipcMain.handle("tab:close", (event, { id }) => {
     const ctx = ctxOfEvent(event);
     if (!ctx) return;
+    volumeService.forget(`${volumeCtxKey(ctx)}${id}`);
     ctx.hibernated.delete(id);
     ctx.covered.delete(id);
     if (ctx.views.has(id)) dropView(ctx, id);
@@ -9506,6 +9635,8 @@ function openPwaWindowHere(id, url = null) {
   pwaWindowOfPage.set(contents, win);
   applyChromeIdentity(contents);
   wireAdblockPage(contents);
+  // 5.5: volume da página do app (lista do painel de volume do navegador).
+  wireVolume(contents);
 
   // --- Estado da barra ---
   let pageThemeColor = null;

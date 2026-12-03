@@ -441,6 +441,14 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
     ["list", "save", "remove", "clear", "copy", "export", "import"].includes(op)
       ? ipcRenderer.invoke(`cookies:${op}`, payload)
       : Promise.resolve({ ok: false, error: "op" }),
+  // 5.5: volume por guia (electron/volume.cjs); alvo = webContents.id da guia ou do PWA.
+  volumeList: () => ipcRenderer.invoke("volume:list"),
+  volumeGet: (id) => ipcRenderer.invoke("volume:get", { id }),
+  volumeSet: (target, level) => ipcRenderer.invoke("volume:set", { target, level }),
+  volumeMute: (target, muted) => ipcRenderer.invoke("volume:mute", { target, muted }),
+  volumeRemember: (target, on) => ipcRenderer.invoke("volume:remember", { target, on }),
+  volumeFocus: (target) => ipcRenderer.invoke("volume:focus", { target }),
+  onVolume: subscribe("agzos:volume"),
 });
 
 // Conta Agzos e contas Google (electron/agzos-account.cjs): o token nunca passa por aqui.

@@ -54,6 +54,8 @@ const FLAG_DEFAULTS = Object.freeze({
   // 5.5 (bloco R): leitura limpa (extração para portais de notícia, leitura automática e
   // página limpa por site).
   reader_clean: true,
+  // 5.5: volume por guia de 0 % a 600 % (painel na camada, mundo isolado 4141).
+  volume_boost: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);

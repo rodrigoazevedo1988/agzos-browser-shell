@@ -111,6 +111,7 @@ import { comboLabel, comboOfHotkey } from "./feature-prefs";
 import { useTranslateShell, type TranslatePanelKind } from "@/features/translate/use-translate";
 import { useCastShell, type CastPanelKind } from "@/features/cast/use-cast";
 import { useCookieEditorShell, type CookiePanelKind } from "@/features/cookies/use-cookie-editor";
+import { useVolumeShell, type VolumePanelKind } from "@/features/volume/use-volume";
 import { useFlixShell } from "@/features/flix/use-flix";
 import { useYtdlpShell, type YtdlpPanelKind } from "@/features/ytdlp/use-ytdlp";
 import { useV47Shell, type PdfRequest } from "./v47-shell";
@@ -283,7 +284,8 @@ type Panel =
   | "ytdlp"
   | "reload"
   | "cast"
-  | "cookies";
+  | "cookies"
+  | "volume";
 
 /** Grant do Agzos Imagem na URL agzos://imagem?grant=… (5.0.3). */
 function imageGrantOf(url: string): string | null {
@@ -1572,6 +1574,20 @@ export function AgzosBrowser() {
     activeTabId: activeTab.id,
     activeUrl: current.url,
   });
+  // 5.5: volume por guia (0 % a 600 %): indicador nas guias, botão da barra e painel.
+  const volume = useVolumeShell({
+    desktop,
+    enabled: v48.flags?.volume_boost ?? false,
+    panel,
+    setPanel: (kind: VolumePanelKind | null) => {
+      panelRef.current = kind ?? (panelRef.current === "volume" ? null : panelRef.current);
+      setPanel((currentPanel) => kind ?? (currentPanel === "volume" ? null : currentPanel));
+    },
+    activeTabId: activeTab.id,
+    activePlaying: state.audioPlaying.includes(activeTab.id),
+    activeMuted: Boolean(activeTab.muted),
+    activeIsPage: current.kind === "page",
+  });
   // 5.4: painel lateral de Feeds ou da Agenda (divide o lado direito com os outros).
   const [dailyDock, setDailyDock] = useState<DailyDock>(null);
   // 5.3: Sessões salvas e Foco.
@@ -1983,6 +1999,15 @@ export function AgzosBrowser() {
       toggleFeedsPanel: v54f.toggleFeedsPanel,
       openAgenda: v54f.openAgenda,
       toggleAgendaPanel: v54f.toggleAgendaPanel,
+      volumeEnabled: () => volume.enabled,
+      toggleVolume: (tabId) => {
+        const anchor = document.querySelector(
+          tabId === null
+            ? ".omnibox-action.volume-button"
+            : `.browser-tab[data-tab-id="${tabId}"] .tab-volume`,
+        );
+        volume.toggle(anchor ? rectOfDom(anchor.getBoundingClientRect()) : null, tabId);
+      },
       notice: (text) => setNotice(text),
       stacksEnabled: () => stacksOn,
       statusBarEnabled: () => v54.statusBarEnabled,
@@ -2407,6 +2432,16 @@ export function AgzosBrowser() {
     onHoverEnd: preview.onHoverEnd,
     onTogglePin: (id) => dispatch({ type: "tab/toggle-pin", id }),
     onClose: requestClose,
+    // 5.5: ícone de som da guia abre o volume dela.
+    ...(volume.enabled
+      ? {
+          onVolume: (tab: Tab, element: HTMLElement) => {
+            preview.onHoverEnd(true);
+            if (justDismissed("volume")) return;
+            volume.toggle(rectOfDom(element.getBoundingClientRect()), tab.id);
+          },
+        }
+      : {}),
   };
 
   // 5.3: guia arrastada da barra para a área das páginas: borda de um pane divide, o
@@ -2488,6 +2523,7 @@ export function AgzosBrowser() {
         confirmingClose={confirmingClose}
         handlers={tabHandlers}
         selected={state.selected}
+        volumeLevels={volume.levels}
         onReorder={(id, before) => dispatch({ type: "stack/reorder", id, before })}
         onNewTab={() => {
           const last = stackMembers(state, activeStack.id).at(-1);
@@ -2501,6 +2537,7 @@ export function AgzosBrowser() {
 
   const listProps = {
     tabs: orderedTabs,
+    volumeLevels: volume.levels,
     activeId: state.activeId,
     audioPlaying: state.audioPlaying,
     hibernated: state.hibernated,
@@ -3127,7 +3164,8 @@ export function AgzosBrowser() {
   const extMenuInfo = extMenu ? extensionList.find((item) => item.dir === extMenu.dir) : null;
   const activeHost = current.kind === "page" ? hostOf(current.url) : null;
   // Tradução e yt-dlp (um por vez) ficam na frente dos painéis da casca.
-  const shellSpec = translate.spec ?? ytdlp.spec ?? castShell.spec ?? cookieEditor.spec;
+  const shellSpec =
+    translate.spec ?? ytdlp.spec ?? castShell.spec ?? cookieEditor.spec ?? volume.spec;
   const panelSpec: PanelSpec | null = shellSpec
     ? shellSpec
     : panel === "colors" && v47.colorsSpec
@@ -3400,6 +3438,17 @@ export function AgzosBrowser() {
                   onToggle: (anchor) => {
                     if (justDismissed("translate")) return;
                     translate.urlButton?.onToggle(rectOfDom(anchor));
+                  },
+                }
+              : null
+          }
+          volume={
+            volume.urlButton
+              ? {
+                  ...volume.urlButton,
+                  onToggle: (anchor) => {
+                    if (justDismissed("volume")) return;
+                    volume.urlButton?.onToggle(rectOfDom(anchor));
                   },
                 }
               : null

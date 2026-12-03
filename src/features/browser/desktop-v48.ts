@@ -38,7 +38,9 @@ export type FeatureFlagName =
   // 5.5: editor de cookies nativo.
   | "cookie_editor"
   // 5.5: leitura limpa (bloco R).
-  | "reader_clean";
+  | "reader_clean"
+  // 5.5: volume por guia de 0 % a 600 %.
+  | "volume_boost";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

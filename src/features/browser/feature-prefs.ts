@@ -24,7 +24,9 @@ export type FeatureShortcutId =
   | SpatialShortcutId
   | "ui.autohide"
   // 5.5: editor de cookies da guia.
-  | "cookies.editor";
+  | "cookies.editor"
+  // 5.5: painel de volume da guia (flag volume_boost).
+  | "volume.panel";
 
 export type SpatialDirection = "left" | "right" | "up" | "down";
 export type SpatialShortcutId = `spatial.${SpatialDirection}`;
@@ -44,6 +46,7 @@ export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback
   // 5.4: F11 sozinho é a tela cheia; Ctrl+F11 esconde as barras (como no Vivaldi).
   { id: "ui.autohide", label: "Ocultar a interface", fallback: "mod+f11" },
   { id: "cookies.editor", label: "Editor de cookies", fallback: "alt+shift+k" },
+  { id: "volume.panel", label: "Volume da guia (0 % a 600 %)", fallback: "alt+shift+v" },
 ];
 
 export const isSpatialShortcut = (id: FeatureShortcutId): id is SpatialShortcutId =>
