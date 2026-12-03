@@ -25,9 +25,13 @@
   background: transparent;
 }
 
-/* Horizontal: a moldura fica embaixo, junto com as guias soltas. */
+/* Horizontal: a moldura fica embaixo, junto com as guias soltas. Ela nunca encolhe abaixo
+   do chip + o mínimo das guias de dentro (min-width: auto): com `min-width: 0` a barra
+   cheia espremia a moldura até sobrar só o chip e as guias vazavam por cima das vizinhas. */
 .tabs .tab-group-frame {
   align-self: flex-end;
+  min-width: auto;
+  flex-shrink: 1;
   height: 37px;
   margin: 0 2px 1px;
   padding: 0 3px;

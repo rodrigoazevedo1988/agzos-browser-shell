@@ -246,3 +246,62 @@ test("5.5: grupos de abas como no Comet e renomear guia", async () => {
     await app.close();
   }
 });
+
+test("5.5: barra horizontal cheia: a moldura do grupo envolve as guias, sem invadir as vizinhas", async () => {
+  test.setTimeout(180_000);
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-g-"));
+  const { app, window } = await launch(profile);
+  try {
+    const names = "abcdefghijklmn".split("");
+    await go(window, `${origin}/${names[0]}`);
+    for (const name of names.slice(1)) {
+      await window.keyboard.press("Control+t");
+      await go(window, `${origin}/${name}`);
+      await expect(tabs(window).last()).toContainText(`Página ${name.toUpperCase()}`);
+    }
+    // Grupo no meio da barra (F, G e H), como no print do usuário.
+    await tab(window, "Página G").click();
+    await tabMenu(app, "group.new", await idOf(window, "Página G"));
+    const layer = await overlay(app);
+    const name = layer.getByRole("textbox", { name: "Nome do grupo" });
+    await name.fill("Jogos");
+    await name.press("Enter");
+    for (const other of ["Página F", "Página H"]) {
+      await tabMenu(app, "group.add:1", await idOf(window, other));
+    }
+
+    const frame = window.locator(".tabs .tab-group-frame");
+    await expect(frame.locator(".browser-tab")).toHaveCount(3);
+    const geometry = await window.evaluate(() => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const frameEl = document.querySelector(".tabs .tab-group-frame")!;
+      const strip = [
+        ...document.querySelectorAll(".tabs > .browser-tab, .tabs > .tab-group-frame"),
+      ];
+      const index = strip.indexOf(frameEl);
+      return {
+        frame: { left: box(frameEl).left, right: box(frameEl).right },
+        inner: [...frameEl.querySelectorAll(".browser-tab")].map((el) => ({
+          left: box(el).left,
+          right: box(el).right,
+          width: box(el).width,
+        })),
+        chipRight: box(frameEl.querySelector(".tab-group-chip")!).right,
+        next: strip[index + 1] ? box(strip[index + 1]!).left : null,
+      };
+    });
+    // As guias ficam dentro da moldura, depois do chip, com largura útil e sem se sobrepor.
+    let previous = geometry.chipRight - 1;
+    for (const inner of geometry.inner) {
+      expect(inner.width).toBeGreaterThanOrEqual(60);
+      expect(inner.left).toBeGreaterThanOrEqual(previous - 1);
+      expect(inner.right).toBeLessThanOrEqual(geometry.frame.right + 1);
+      previous = inner.right;
+    }
+    // A guia seguinte começa depois da moldura.
+    if (geometry.next !== null)
+      expect(geometry.next).toBeGreaterThanOrEqual(geometry.frame.right - 1);
+  } finally {
+    await app.close();
+  }
+});
