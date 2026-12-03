@@ -22,7 +22,9 @@ export type FeatureShortcutId =
   // 5.4.0: navegação espacial (flag spatial_nav). Não são comandos da casca: o main manda
   // os combos ao page-preload, que só os usa fora de campos de texto.
   | SpatialShortcutId
-  | "ui.autohide";
+  | "ui.autohide"
+  // 5.5: editor de cookies da guia.
+  | "cookies.editor";
 
 export type SpatialDirection = "left" | "right" | "up" | "down";
 export type SpatialShortcutId = `spatial.${SpatialDirection}`;
@@ -41,6 +43,7 @@ export const FEATURE_SHORTCUTS: { id: FeatureShortcutId; label: string; fallback
   { id: "spatial.down", label: "Navegação espacial: abaixo", fallback: "shift+arrowdown" },
   // 5.4: F11 sozinho é a tela cheia; Ctrl+F11 esconde as barras (como no Vivaldi).
   { id: "ui.autohide", label: "Ocultar a interface", fallback: "mod+f11" },
+  { id: "cookies.editor", label: "Editor de cookies", fallback: "alt+shift+k" },
 ];
 
 export const isSpatialShortcut = (id: FeatureShortcutId): id is SpatialShortcutId =>

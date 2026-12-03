@@ -1,0 +1,200 @@
+/* 5.5: editor de cookies da guia. Usa o vidro dos painéis (.key-panel). */
+.key-panel.cookie-panel {
+  position: fixed;
+  z-index: 40;
+  width: min(400px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cookie-panel .panel-title small {
+  display: block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.cookie-note,
+.cookie-error {
+  margin: 8px 14px 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.cookie-error {
+  color: var(--destructive, #d10a11);
+}
+.cookie-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 6px 14px;
+}
+.cookie-search,
+.cookie-field input,
+.cookie-field textarea,
+.cookie-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 13px;
+}
+.cookie-field textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.cookie-search:focus,
+.cookie-field input:focus,
+.cookie-field textarea:focus,
+.cookie-field select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+.cookie-list {
+  flex: 1 1 auto;
+  min-height: 60px;
+  margin: 0;
+  padding: 0 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+.cookie-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.cookie-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+.cookie-row:hover,
+.cookie-row:focus-within {
+  background: var(--muted);
+}
+.cookie-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cookie-main strong,
+.cookie-main .cookie-value,
+.cookie-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cookie-main strong {
+  font-size: 13px;
+}
+.cookie-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.cookie-main small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.cookie-row-actions {
+  display: flex;
+  flex: none;
+}
+.cookie-row-actions button {
+  width: 30px;
+  height: 30px;
+}
+.cookie-footer {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.cookie-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.cookie-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cookie-check input {
+  accent-color: var(--primary, #d10a11);
+}
+.cookie-form,
+.cookie-import {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+}
+.cookie-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.cookie-field > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.cookie-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.cookie-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.cookie-export {
+  position: relative;
+}
+.cookie-export-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 2;
+  display: grid;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 12px 32px oklch(0 0 0 / 20%);
+}
+.cookie-export-menu button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.cookie-export-menu button:hover,
+.cookie-export-menu button:focus-visible {
+  background: var(--muted);
+}

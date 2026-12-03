@@ -2,6 +2,7 @@ import {
   BookOpen,
   Braces,
   Camera,
+  Cookie,
   Clapperboard,
   ImagePlus,
   Crosshair,
@@ -42,7 +43,8 @@ export type ToolId =
   | "videos.open"
   | "music.open"
   | "editor.open"
-  | "imagem.open";
+  | "imagem.open"
+  | "cookies.editor";
 
 export type Tool = {
   id: ToolId;
@@ -163,6 +165,14 @@ export const TOOLS: Tool[] = [
     hint: "Camadas, textos, formas, ajustes e exportação",
     icon: ImagePlus,
     shortcut: "Ctrl+Alt+I",
+  },
+  // 5.5
+  {
+    id: "cookies.editor",
+    label: "Editor de cookies",
+    hint: "Ver, editar, importar e exportar os cookies do site",
+    icon: Cookie,
+    needsPage: true,
   },
   {
     id: "videos.open",

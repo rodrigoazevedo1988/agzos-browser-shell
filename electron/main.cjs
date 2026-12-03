@@ -40,6 +40,7 @@ const imageStudio = require("./image-studio.cjs");
 let imageStudioService = null;
 // 5.4: exportar/importar temas (.agzostheme) pelos diálogos do main.
 const themeShare = require("./theme-share.cjs");
+const cookieEditor = require("./cookie-editor.cjs");
 const {
   defaultTypeFolders,
   exportDownloads,
@@ -6618,6 +6619,38 @@ function registerIpc() {
     defaultDir: () => {
       try {
         return app.getPath("documents");
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  // 5.5 (flag cookie_editor): editor de cookies da guia, na partição dela (normal, anônima,
+  // Session Tab ou perfil Google). Só a casca da janela; a guia tem de ser dela.
+  cookieEditor.installCookieEditor({
+    ipcMain,
+    dialog,
+    fs,
+    clipboard,
+    enabled: () => featureFlags().cookie_editor !== false,
+    targetOf: (event, tabId) => {
+      const ctx = ctxOfEvent(event);
+      const contents = Number.isInteger(tabId) ? tabContents(ctx, tabId) : null;
+      if (!ctx || !contents || ctx.window.isDestroyed()) return null;
+      const ses = contents.session;
+      const partition =
+        ses === privateSession()
+          ? "private"
+          : sessionTabSessions.has(ses)
+            ? "session"
+            : ses === session.defaultSession
+              ? "default"
+              : "profile";
+      return { contents, parent: ctx.window, partition };
+    },
+    defaultDir: () => {
+      try {
+        return app.getPath("downloads");
       } catch {
         return null;
       }

@@ -428,6 +428,11 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   castControl: (sessionId, action, value) =>
     ipcRenderer.invoke("cast:control", { sessionId, action, value }),
   onCastSessions: subscribe("agzos:cast-sessions"),
+  // 5.5: editor de cookies da guia (electron/cookie-editor.cjs). Só o id da guia vai.
+  cookies: (op, payload) =>
+    ["list", "save", "remove", "clear", "copy", "export", "import"].includes(op)
+      ? ipcRenderer.invoke(`cookies:${op}`, payload)
+      : Promise.resolve({ ok: false, error: "op" }),
 });
 
 // Conta Agzos e contas Google (electron/agzos-account.cjs): o token nunca passa por aqui.
