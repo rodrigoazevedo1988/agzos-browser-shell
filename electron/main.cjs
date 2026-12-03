@@ -133,6 +133,8 @@ const { createNetCapture, sendRequest } = require("./scratchpad.cjs");
 const { POPUP_MEASURE, createExtensions, popupPlacement } = require("./extensions.cjs");
 const { createTooltip } = require("./tooltip.cjs");
 const { captureFileName, imageFileName, isPngDataUrl } = require("./capture.cjs");
+// 5.5 (bloco I): menu de imagem e visualizador com aviso na página.
+const imageMenu = require("./image-menu.cjs");
 const { probeCapabilities, versionKey } = require("./capabilities.cjs");
 const {
   FLAG_NAMES,
@@ -1047,13 +1049,11 @@ function saveAs(contents, url) {
 }
 
 /**
- * "Salvar imagem já carregada" (4.5): o arquivo sai do recurso que a página já tem (CDP
- * Page.getResourceContent), para a pasta escolhida. Se o recurso não estiver mais na
- * memória da página, cai no "Salvar como" comum.
+ * "Salvar imagem já carregada" (4.5): os bytes do recurso que a página já tem (CDP
+ * Page.getResourceContent). null quando o recurso não está mais na memória da página.
  */
-async function saveLoadedImage(contents, url) {
-  if (contents.isDestroyed() || !/^(https?:|data:image\/)/.test(url)) return;
-  let content = null;
+async function loadedImageResource(contents, url) {
+  if (contents.isDestroyed() || !/^https?:/.test(url)) return null;
   try {
     if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
     const tree = await contents.debugger.sendCommand("Page.getResourceTree");
@@ -1064,47 +1064,91 @@ async function saveLoadedImage(contents, url) {
       for (const child of node.childFrames ?? []) walk(child);
     };
     walk(tree?.frameTree);
-    const owner =
-      frames.find((node) => node.resources?.some((item) => item.url === url)) ?? frames[0];
-    if (owner) {
-      const result = await contents.debugger.sendCommand("Page.getResourceContent", {
-        frameId: owner.frame.id,
-        url,
-      });
-      const resource = owner.resources?.find((item) => item.url === url);
-      content = {
-        data: Buffer.from(result.content, result.base64Encoded ? "base64" : "utf8"),
-        mime: resource?.mimeType ?? "",
-      };
-    }
+    const owner = frames.find((node) => node.resources?.some((item) => item.url === url));
+    if (!owner) return null;
+    const result = await contents.debugger.sendCommand("Page.getResourceContent", {
+      frameId: owner.frame.id,
+      url,
+    });
+    const resource = owner.resources?.find((item) => item.url === url);
+    const buffer = Buffer.from(result.content, result.base64Encoded ? "base64" : "utf8");
+    return buffer.length ? { buffer, mime: resource?.mimeType ?? "" } : null;
   } catch {
-    content = null;
+    return null;
   }
-  if (!content?.data.length) {
-    saveAs(contents, url);
-    return;
-  }
-  const ctx = ownerCtx(contents);
-  const remembered = database?.getMeta("imageSaveDir");
-  const folder =
-    typeof remembered === "string" && fs.existsSync(remembered)
-      ? remembered
-      : app.getPath("pictures");
-  const options = {
-    title: "Salvar imagem já carregada",
-    defaultPath: path.join(folder, imageFileName(url, content.mime)),
+}
+
+/**
+ * 5.5: bytes de uma imagem blob: da página, lidos pelo preload do quadro de cima (o blob só
+ * existe na origem da página). Resposta só do mesmo webContents, com limite e prazo.
+ */
+const pendingImageBlobs = new Map();
+let imageBlobSeq = 0;
+function pageImageBlob(contents, url) {
+  return new Promise((resolve) => {
+    if (contents.isDestroyed() || !/^blob:/i.test(url)) return resolve(null);
+    const id = ++imageBlobSeq;
+    const timer = setTimeout(() => {
+      pendingImageBlobs.delete(id);
+      resolve(null);
+    }, 15000);
+    pendingImageBlobs.set(id, { contentsId: contents.id, resolve, timer });
+    contents.send("agzos:image-blob", { id, url });
+  });
+}
+
+let imageActionsService = null;
+/** Ações do menu de imagem e do visualizador (electron/image-menu.cjs). */
+function imageActions() {
+  if (imageActionsService) return imageActionsService;
+  if (!downloads) return null;
+  imageActionsService = imageMenu.createImageActions({
+    dialog,
+    clipboard,
+    fs,
+    shell,
+    downloads,
+    parentWindow: (contents) => {
+      const ctx = ownerCtx(contents);
+      return ctx && !ctx.window.isDestroyed() ? ctx.window : null;
+    },
+    imageFileName,
+    saveDir: () => {
+      const remembered = database?.getMeta("imageSaveDir");
+      return typeof remembered === "string" && fs.existsSync(remembered)
+        ? remembered
+        : downloadsDir();
+    },
+    rememberDir: (dir) => database?.setMeta("imageSaveDir", dir),
+    loadedResource: loadedImageResource,
+    pageBlob: pageImageBlob,
+    fileOfUrl: (url) =>
+      url.startsWith(`${FILE_SCHEME}:`)
+        ? pathOfFileUrl(url, fileToken())
+        : imageMenu.pathOfFileUrl(url),
+    isPrivate: (contents) => contents.session === privateSession(),
+    studio: {
+      editBytes: (contents, buffer, name) =>
+        imageStudioService?.editBytes(contents, buffer, name) ?? { ok: false, error: "read" },
+    },
+  });
+  return imageActionsService;
+}
+
+/** Itens do menu de contexto para a imagem sob o cursor (5.5: data: e blob: também). */
+function imageMenuItems(contents, params) {
+  const url = String(params.srcURL ?? "");
+  const plan = imageMenu.imageMenuPlan(imageMenu.imageSourceKind(url));
+  const run = (action) => () => void action().catch(() => {});
+  const click = {
+    open: () => openInNewTab(contents, url),
+    save: run(() => imageActions().save(contents, url)),
+    saveLoaded: run(() => imageActions().saveLoaded(contents, url)),
+    copy: run(() => imageActions().copy(contents, params.x, params.y)),
+    copyAddress: run(() => imageActions().copyAddress(contents, url)),
+    edit: run(() => imageActions().edit(contents, url)),
   };
-  const result =
-    ctx && !ctx.window.isDestroyed()
-      ? await dialog.showSaveDialog(ctx.window, options)
-      : await dialog.showSaveDialog(options);
-  if (result.canceled || !result.filePath) return;
-  try {
-    fs.writeFileSync(result.filePath, content.data);
-    database?.setMeta("imageSaveDir", path.dirname(result.filePath));
-  } catch (error) {
-    console.error("Agzos: não foi possível salvar a imagem.", error);
-  }
+  return plan.map((id) => ({ label: imageMenu.MENU_LABELS[id], click: click[id] }));
 }
 
 /** "Copiar cor do pixel": 1×1 do compositor no ponto do clique; a casca copia no formato. */
@@ -1230,6 +1274,12 @@ function buildPageContextMenu(contents, params) {
     );
   }
 
+  // 5.5: imagem logo depois do link (site, arquivo, data: e blob:), cada ação com aviso.
+  if (params.mediaType === "image") {
+    const imageItems = imageMenuItems(contents, params);
+    if (imageItems.length) template.push({ type: "separator" }, ...imageItems);
+  }
+
   if (params.mediaType === "video") {
     template.push(
       { type: "separator" },
@@ -1302,25 +1352,6 @@ function buildPageContextMenu(contents, params) {
       flixItems.push(flixItem("Enviar página ao Flix", "page", "", ""));
     }
     if (flixItems.length) template.push({ type: "separator" }, ...flixItems);
-  }
-
-  if (params.mediaType === "image" && isWebUrl(params.srcURL)) {
-    template.push(
-      { type: "separator" },
-      { label: "Abrir imagem em nova guia", click: () => openInNewTab(contents, params.srcURL) },
-      { label: "Salvar imagem como…", click: () => saveAs(contents, params.srcURL) },
-      // 4.5: grava o que o navegador já carregou (sem baixar de novo).
-      {
-        label: "Salvar imagem já carregada…",
-        click: () => void saveLoadedImage(contents, params.srcURL),
-      },
-      { label: "Copiar imagem", click: () => contents.copyImageAt(params.x, params.y) },
-      // 5.0.3: a imagem baixa pela session da guia e abre no Agzos Imagem.
-      {
-        label: "Editar imagem no Agzos",
-        click: () => void imageStudioService?.editUrl(contents, params.srcURL),
-      },
-    );
   }
 
   // Tradução: trecho selecionado (bolha), o que foi escrito no campo e a página inteira.
@@ -7241,6 +7272,32 @@ function registerIpc() {
     }
     return null;
   });
+  // 5.5: resposta do preload com os bytes de uma imagem blob: (só quem foi perguntado).
+  ipcMain.on("agzos:image-blob-reply", (event, { id, bytes } = {}) => {
+    const pending = pendingImageBlobs.get(id);
+    if (!pending || pending.contentsId !== event.sender.id) return;
+    pendingImageBlobs.delete(id);
+    clearTimeout(pending.timer);
+    const ok =
+      bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= imageMenu.MAX_IMAGE_BYTES;
+    pending.resolve(ok ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null);
+  });
+  // 5.5: "Mostrar na pasta" do aviso da página: o caminho fica no main, a página só tem o id.
+  ipcMain.on("agzos:page-toast-action", (event, { id } = {}) => {
+    if (!tabOfContents.has(event.sender.id)) return;
+    imageActions()?.reveal(event.sender, id);
+  });
+  // 5.5: botões do visualizador de imagem (Salvar, Exportar PNG, Copiar, Editar).
+  ipcMain.handle("agzos:image-viewer", async (event, { action, bytes, name } = {}) => {
+    const contents = event.sender;
+    const actions = imageActions();
+    if (!tabOfContents.has(contents.id) || !actions) return false;
+    if (action === "save") return actions.viewerSave(contents);
+    if (action === "export") return actions.viewerExport(contents, bytes, name);
+    if (action === "copy") return actions.viewerCopy(contents, bytes, ClipboardItem);
+    if (action === "edit") return actions.edit(contents, contents.getURL());
+    return false;
+  });
   // --- PWA (4.1.1) ---
   ipcMain.on("agzos:pwa-detect", (event, payload = {}) => {
     if (typeof payload.manifestUrl !== "string") return;
@@ -10520,7 +10577,10 @@ function startServices() {
   downloads = createDownloadManager({
     database,
     downloadsDir,
-    emit: (record) => broadcast("agzos:download", record),
+    emit: (record) => {
+      broadcast("agzos:download", record);
+      imageActions()?.onDownload(record);
+    },
     isPrivateSession: (ses) => ses === privateSession(),
     config: downloadsConfig,
     defaultSession: () => session.defaultSession,

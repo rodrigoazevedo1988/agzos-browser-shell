@@ -296,13 +296,24 @@ function installImageStudio({
   async function editUrl(contents, url) {
     const image = await fetchImage(contents.session, url);
     if (!image) return false;
-    const token = grants.grantBytes(image.buffer, image.name);
-    if (!token) return false;
-    openEditor(contents, token);
-    return true;
+    return editBytes(contents, image.buffer, image.name).ok;
   }
 
-  return { editUrl, grants };
+  /**
+   * 5.5: bytes já obtidos pelo menu de imagem (site, arquivo, data: ou blob:). Devolve o
+   * motivo quando não abre: `size` ou `format` (o editor abre PNG, JPEG, WebP e GIF).
+   */
+  function editBytes(contents, buffer, name = "imagem") {
+    if (!Buffer.isBuffer(buffer) || !buffer.length) return { ok: false, error: "read" };
+    if (buffer.length > MAX_IMAGE_BYTES) return { ok: false, error: "size" };
+    if (!sniffImage(buffer)) return { ok: false, error: "format" };
+    const token = grants.grantBytes(buffer, name);
+    if (!token) return { ok: false, error: "format" };
+    openEditor(contents, token);
+    return { ok: true };
+  }
+
+  return { editBytes, editUrl, grants };
 }
 
 module.exports = {
