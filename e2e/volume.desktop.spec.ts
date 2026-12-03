@@ -184,6 +184,39 @@ test("5.5: volume por guia com reforço até 600 % e queda para o volume da míd
     await expect.poll(() => report(app, both)).toMatchObject({ level: 50, limited: 0 });
     await expect(window.locator(".browser-tab.active .tab-volume-level")).toHaveText("50%");
 
+    // Barra vertical recolhida: o número some (fica na dica) e o selo fica no canto do
+    // favicon, dentro da guia, sem cair por cima do ícone.
+    const tabMenu = (action: string) =>
+      app.evaluate(({ BrowserWindow }, name) => {
+        BrowserWindow.getAllWindows()
+          .filter((win) => win.webContents.getURL().includes("/dist/index.html"))
+          .forEach((win) => win.webContents.send("agzos:tabmenu-action", { action: name }));
+      }, action);
+    await tabMenu("tabs.vertical");
+    const rail = window.locator(".tabs-rail");
+    await window.getByRole("button", { name: "Alternar barra de guias" }).click();
+    await expect(rail).toHaveClass(/collapsed/);
+    await window.mouse.move(700, 400);
+    const railTab = rail.locator(".browser-tab.active");
+    await expect(railTab.locator(".tab-volume-level")).toBeHidden();
+    await expect(railTab.locator(".tab-volume")).toHaveAttribute("title", /50%/);
+    // Mede depois da animação de recolher (a largura da guia anima).
+    await expect
+      .poll(async () => {
+        const tabBox = await railTab.boundingBox();
+        const seal = await railTab.locator(".tab-audio").boundingBox();
+        if (!tabBox || !seal) return false;
+        return (
+          seal.width <= 16 &&
+          seal.x + seal.width <= tabBox.x + tabBox.width + 0.5 &&
+          seal.y + seal.height <= tabBox.y + tabBox.height + 0.5
+        );
+      })
+      .toBe(true);
+    await window.getByRole("button", { name: "Alternar barra de guias" }).click();
+    await tabMenu("tabs.horizontal");
+    await expect(rail).toHaveCount(0);
+
     // 2) Recarregar: o nível da guia volta sozinho no documento novo.
     await panel.getByRole("button", { name: "200%", exact: true }).click();
     await expect.poll(() => report(app, both)).toMatchObject({ level: 200 });

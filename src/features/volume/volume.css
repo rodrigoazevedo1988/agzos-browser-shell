@@ -167,3 +167,24 @@
 .browser-tab.pinned .tab-volume-level {
   display: none;
 }
+
+/* Guia só com ícone (barra vertical recolhida ou fixada na horizontal): o som já vira um
+   selo no canto do favicon (styles.css); o número não cabe e caía por cima do ícone.
+   Aqui ele some (fica na dica) e o selo muda de cor quando o nível não é 100 %. */
+.tabs-rail.collapsed:not(.peek) .browser-tab .tab-volume,
+.tabs .browser-tab.pinned:not(:hover) .tab-volume {
+  display: contents;
+}
+.tabs-rail.collapsed:not(.peek) .browser-tab .tab-volume-level,
+.tabs .browser-tab.pinned:not(:hover) .tab-volume-level {
+  display: none;
+}
+.tabs-rail.collapsed:not(.peek) .browser-tab .tab-volume.boost .tab-audio,
+.tabs .browser-tab.pinned:not(:hover) .tab-volume.boost .tab-audio {
+  background: var(--primary, #d10a11);
+  color: #fff;
+}
+.tabs-rail.collapsed:not(.peek) .browser-tab .tab-volume.reduced .tab-audio,
+.tabs .browser-tab.pinned:not(:hover) .tab-volume.reduced .tab-audio {
+  color: var(--muted-foreground);
+}

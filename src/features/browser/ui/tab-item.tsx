@@ -213,7 +213,11 @@ export function TabItem({
       <span className="tab-title">{entry.title}</span>
       {handlers.onVolume && audioIcon ? (
         <span
-          className={cn("tab-volume", (volumeLevel ?? 100) > 100 && "boost")}
+          className={cn(
+            "tab-volume",
+            (volumeLevel ?? 100) > 100 && "boost",
+            (volumeLevel ?? 100) < 100 && "reduced",
+          )}
           role="button"
           aria-label={`Volume de ${entry.title}${badge ? ` (${badge})` : ""}`}
           title={badge ? `Volume da guia: ${badge}` : "Volume da guia"}
