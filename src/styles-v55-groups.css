@@ -274,3 +274,10 @@
   font-size: 12.5px;
   outline: none;
 }
+
+/* Dentro da moldura, a guia sob o mouse não cresce: fora do grupo o crescimento sai das
+   vizinhas, mas aqui a moldura crescia junto e empurrava as guias, e o clique caía numa
+   guia de fora do grupo. */
+.tabs .tab-group-frame .browser-tab:hover:not(.pinned) {
+  flex-shrink: 1;
+}

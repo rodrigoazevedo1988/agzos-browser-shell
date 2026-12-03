@@ -1433,13 +1433,23 @@ export function browserReducer(state: BrowserState, action: BrowserAction): Brow
       // Fixar: o bloco do grupo vai para o começo do workspace, logo depois das fixadas.
       if (action.pinned && !group.pinned)
         result = { ...result, tabs: groupToFront(state, group.id) };
-      // Recolher o grupo da guia ativa: a ativa passa para a primeira guia fora dele. A
-      // pilha recolhida (acordeão) continua mostrando a ativa no lugar dela.
+      // Recolher o grupo da guia ativa: a ativa passa para a guia mais próxima fora dele
+      // que não esteja num grupo recolhido (ativar uma guia de grupo recolhido abriria
+      // aquele grupo: recolher um expandia o outro). Sem nenhuma, o grupo recolhe e a ativa
+      // continua à vista no chip. A pilha recolhida (acordeão) mostra a ativa no lugar dela.
       const active = state.tabs.find((tab) => tab.id === state.activeId);
       if (next.collapsed && active?.groupId === group.id && !isStack(group)) {
-        const outside = workspaceTabs(state).find((tab) => tab.groupId !== group.id);
-        if (!outside) return state;
-        result = activate(result, outside);
+        const collapsed = new Set(
+          result.groups.filter((item) => item.collapsed).map((item) => item.id),
+        );
+        const visible = (tab: Tab) => tab.groupId === undefined || !collapsed.has(tab.groupId);
+        const list = workspaceTabs(state);
+        const first = list.findIndex((tab) => tab.groupId === group.id);
+        const last =
+          list.length - 1 - [...list].reverse().findIndex((tab) => tab.groupId === group.id);
+        const outside =
+          list.slice(last + 1).find(visible) ?? list.slice(0, first).reverse().find(visible);
+        if (outside) result = activate(result, outside);
       }
       return result;
     }

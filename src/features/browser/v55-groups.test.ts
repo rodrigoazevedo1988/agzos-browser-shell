@@ -252,6 +252,45 @@ describe("reducer dos grupos 2.0", () => {
     expect(state.groups[0]).toEqual({ id: 1, title: "", color: "grey" });
   });
 
+  it("dois grupos lado a lado: recolher um não expande o outro; dá para recolher e expandir os dois", () => {
+    let state = withPages("a", "b", "c", "d", "e");
+    state = apply(
+      state,
+      { type: "group/create", ids: [idOf(state, "b"), idOf(state, "c")] },
+      { type: "group/create", ids: [idOf(state, "d"), idOf(state, "e")] },
+    );
+    const [jogos, email] = state.groups;
+    // Recolhe "email" com a guia ativa fora dele, depois "jogos" com a ativa dentro.
+    state = apply(state, { type: "tab/activate", id: idOf(state, "a") });
+    state = apply(state, { type: "group/update", groupId: email!.id, collapsed: true });
+    state = apply(state, { type: "tab/activate", id: idOf(state, "b") });
+    state = apply(state, { type: "group/update", groupId: jogos!.id, collapsed: true });
+    expect(state.groups.map((group) => Boolean(group.collapsed))).toEqual([true, true]);
+    // A ativa foi para a guia solta "a", nunca para dentro do grupo recolhido.
+    expect(state.activeId).toBe(idOf(state, "a"));
+
+    // Só grupos (nenhuma guia solta): recolher o último mantém a ativa e não abre o outro.
+    let only = withPages("b", "c", "d", "e");
+    only = apply(
+      only,
+      { type: "group/create", ids: [idOf(only, "b"), idOf(only, "c")] },
+      { type: "group/create", ids: [idOf(only, "d"), idOf(only, "e")] },
+      { type: "tab/activate", id: idOf(only, "b") },
+    );
+    only = apply(only, { type: "group/update", groupId: only.groups[1]!.id, collapsed: true });
+    only = apply(only, { type: "group/update", groupId: only.groups[0]!.id, collapsed: true });
+    expect(only.groups.map((group) => Boolean(group.collapsed))).toEqual([true, true]);
+    expect(only.activeId).toBe(idOf(only, "b"));
+
+    // Expandir os dois.
+    state = apply(
+      state,
+      { type: "group/update", groupId: jogos!.id, collapsed: false },
+      { type: "group/update", groupId: email!.id, collapsed: false },
+    );
+    expect(state.groups.map((group) => Boolean(group.collapsed))).toEqual([false, false]);
+  });
+
   it("fixar várias guias de uma vez (e desfixar)", () => {
     let state = withPages("a", "b", "c");
     state = apply(state, { type: "group/create", ids: [idOf(state, "b")] });

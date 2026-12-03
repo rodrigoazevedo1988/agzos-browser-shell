@@ -301,6 +301,32 @@ test("5.5: barra horizontal cheia: a moldura do grupo envolve as guias, sem inva
     // A guia seguinte começa depois da moldura.
     if (geometry.next !== null)
       expect(geometry.next).toBeGreaterThanOrEqual(geometry.frame.right - 1);
+
+    // Passar o mouse numa guia do grupo não muda o tamanho da moldura nem empurra as
+    // vizinhas; o clique cai na guia que estava sob o mouse.
+    const xs = async () =>
+      window.evaluate(() =>
+        [...document.querySelectorAll(".tabs .browser-tab")].map((el) =>
+          Math.round(el.getBoundingClientRect().left),
+        ),
+      );
+    await window.mouse.move(700, 400);
+    const before = await xs();
+    const target = frame.locator(".browser-tab").nth(2);
+    const box = (await target.boundingBox())!;
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await window.waitForTimeout(400);
+    // Fora da moldura nada se mexe; dentro dela as guias se acomodam em até 4 px.
+    const after = await xs();
+    expect(after).toHaveLength(before.length);
+    after.forEach((x, i) => expect(Math.abs(x - before[i]!)).toBeLessThanOrEqual(4));
+    const expected = await target.getAttribute("data-tab-id");
+    await window.mouse.down();
+    await window.mouse.up();
+    await expect(window.locator(".tabs .browser-tab.active")).toHaveAttribute(
+      "data-tab-id",
+      expected!,
+    );
   } finally {
     await app.close();
   }
