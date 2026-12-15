@@ -774,22 +774,48 @@ function dragOptions(props: ListProps, vertical: boolean): DragOptions {
   };
 }
 
+/** Rola a fileira só o necessário para a aba caber inteira. Não usa scrollIntoView: ele
+ *  rolaria o pai também. */
+function keepTabInView(box: HTMLElement, tab: HTMLElement) {
+  const boxRect = box.getBoundingClientRect();
+  const tabRect = tab.getBoundingClientRect();
+  const left = tabRect.left - boxRect.left + box.scrollLeft;
+  const right = left + tabRect.width;
+  if (left < box.scrollLeft) box.scrollLeft = left;
+  else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth;
+}
+
+// Duração da transição de largura da aba no hover (flex/min-width, cerca de 0,24 s) com folga.
+const HOVER_GROW_MS = 400;
+
 export function TabStrip(props: ListProps) {
   const { drop, onto, detaching, dragProps } = useTabDrag(dragOptions(props, false));
   const scroller = useRef<HTMLDivElement | null>(null);
+  const growFrame = useRef(0);
   // 5.0.1: com muitas abas a fileira rola por dentro (os botões de nova aba ficam à mão) e a
-  // aba ativa volta à vista ao trocar. Não usa scrollIntoView: ele rolaria o pai também.
+  // aba ativa volta à vista ao trocar.
   useEffect(() => {
     const box = scroller.current;
     const tab = box?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!box || !tab) return;
-    const boxRect = box.getBoundingClientRect();
-    const tabRect = tab.getBoundingClientRect();
-    const left = tabRect.left - boxRect.left + box.scrollLeft;
-    const right = left + tabRect.width;
-    if (left < box.scrollLeft) box.scrollLeft = left;
-    else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth;
+    if (box && tab) keepTabInView(box, tab);
   }, [props.activeId]);
+  useEffect(() => () => cancelAnimationFrame(growFrame.current), []);
+  // 5.5.5: no hover a aba volta à largura cheia (e só então mostra o fechar). Com a fileira
+  // rolando, a última aba crescia para fora da área visível e o x ficava cortado; segue o
+  // crescimento e rola junto. A aba continua sob o cursor, pois cresce do lado do x.
+  const followHoverGrow = (event: MouseEvent<HTMLDivElement>) => {
+    const box = event.currentTarget;
+    if (box.scrollWidth <= box.clientWidth) return;
+    const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+    if (!tab || !box.contains(tab)) return;
+    cancelAnimationFrame(growFrame.current);
+    const until = performance.now() + HOVER_GROW_MS;
+    const step = () => {
+      keepTabInView(box, tab);
+      if (performance.now() < until) growFrame.current = requestAnimationFrame(step);
+    };
+    growFrame.current = requestAnimationFrame(step);
+  };
   return (
     <div
       {...dragProps}
@@ -809,6 +835,7 @@ export function TabStrip(props: ListProps) {
       <div
         ref={scroller}
         className="tabs-scroll"
+        onMouseOver={followHoverGrow}
         // Roda do mouse sobre a fileira anda de lado (só quando há o que rolar).
         onWheel={(event) => {
           const box = event.currentTarget;

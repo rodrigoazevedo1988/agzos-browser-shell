@@ -7,6 +7,15 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.5",
+    date: "2026-12-15",
+    items: [
+      "Corrigido: PDFs voltam a abrir na guia (arquivo do computador, link, dentro de página). Desde a 5.5.0 o visualizador ficava só cinza, sem as páginas.",
+      "Corrigido: com muitas guias abertas, o x da última guia à direita volta a aparecer ao passar o mouse; não precisa mais fechar com Ctrl+W.",
+      'Novo: em Configurações › Aparência, "Opacidade dos menus" (40 a 100 %) deixa os menus translúcidos, como os de pastas dos favoritos, mais sólidos e fáceis de ler.',
+    ],
+  },
+  {
     version: "5.5.4",
     date: "2026-12-03",
     items: [

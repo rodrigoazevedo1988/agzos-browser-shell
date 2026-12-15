@@ -26,6 +26,7 @@ import { TerminalDock } from "@/features/terminal/dock";
 import { TerminalView } from "@/features/terminal/view";
 import { DevtoolsDock } from "@/features/dev/devtools-dock";
 import { terminalKeepsBrowserKey } from "@/features/terminal/model";
+import { clampGlassOpacity, glassOpacityClass } from "./glass";
 import { BookmarkEditor } from "@/features/bookmarks/editor";
 import { BookmarksManager, type BookmarkActions } from "@/features/bookmarks/manager";
 import { batchProgress } from "@/features/downloads/format";
@@ -443,6 +444,7 @@ export function AgzosBrowser() {
     const root = document.documentElement;
     root.classList.toggle("dark", prefs.dark);
     root.classList.toggle("ui-glass", prefs.uiBlur);
+    root.style.setProperty("--glass-opacity", `${clampGlassOpacity(prefs.glassOpacity)}%`);
     // 5.4: com um tema ativo, o --primary do <html> é o do tema (themes/shell.ts).
     if (root.classList.contains("agz-themed")) return;
     if (prefs.accentColor && prefs.accentColor !== defaultPrefs.accentColor) {
@@ -450,7 +452,7 @@ export function AgzosBrowser() {
     } else {
       root.style.removeProperty("--primary");
     }
-  }, [prefs.dark, prefs.uiBlur, prefs.accentColor]);
+  }, [prefs.dark, prefs.uiBlur, prefs.glassOpacity, prefs.accentColor]);
 
   // 4.5: captura de tela (fotos já tiradas), modo leitura por guia e o alvo do Scratchpad.
   const [capture, setCapture] = useState<CaptureSources | null>(null);
@@ -2862,6 +2864,8 @@ export function AgzosBrowser() {
   const stageClasses = [
     prefs.dark && "dark",
     prefs.uiBlur && "ui-glass",
+    // 5.5.5: logo depois do vidro, antes que o limite de classes da camada corte.
+    prefs.uiBlur && glassOpacityClass(prefs.glassOpacity),
     state.fullscreen && "fs",
     // App do Mac sem barra de título nativa: a casca desenha a área de arrastar.
     desktop && isMac && "mac-frameless",

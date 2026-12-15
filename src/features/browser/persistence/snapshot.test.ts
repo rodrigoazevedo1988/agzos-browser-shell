@@ -228,6 +228,7 @@ describe("migração da 1.3", () => {
         backgroundBlur: 0,
         backgroundOpacity: 100,
         uiBlur: true,
+        glassOpacity: 70,
         keyBarPinned: false,
         aiModel: "",
         gestures: DEFAULT_GESTURES,

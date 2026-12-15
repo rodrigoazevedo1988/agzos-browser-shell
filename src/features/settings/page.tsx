@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import { Button } from "@/components/ui/button";
 import { commands, shortcutLabel } from "@/features/browser/commands";
+import { GLASS_OPACITY_MAX, GLASS_OPACITY_MIN } from "@/features/browser/glass";
 import type {
   PermissionType,
   PermissionValue,
@@ -398,14 +399,36 @@ export function buildSettingsRows(
       category: "aparencia",
       group: "personalizacao",
       label: "Efeitos visuais da interface",
-      keywords: "blur glassmorphism transparencia",
+      keywords: "blur glassmorphism transparencia opacidade translucido menus",
       node: (
-        <Toggle
-          label="Painéis translúcidos"
-          hint="Ativa efeitos de desfoque (glassmorphism) em menus e barra de guias"
-          checked={prefs.uiBlur}
-          onChange={(uiBlur) => setPrefs({ uiBlur })}
-        />
+        <div className="flex w-full flex-col gap-3">
+          <Toggle
+            label="Painéis translúcidos"
+            hint="Ativa efeitos de desfoque (glassmorphism) em menus e barra de guias"
+            checked={prefs.uiBlur}
+            onChange={(uiBlur) => setPrefs({ uiBlur })}
+          />
+          {prefs.uiBlur && (
+            <label className="settings-block flex-col items-start gap-2">
+              <span className="text-sm font-medium">
+                Opacidade dos menus: {prefs.glassOpacity}%
+              </span>
+              <input
+                type="range"
+                className="w-full"
+                min={GLASS_OPACITY_MIN}
+                max={GLASS_OPACITY_MAX}
+                step="5"
+                value={prefs.glassOpacity}
+                aria-label="Opacidade dos menus translúcidos"
+                onChange={(e) => setPrefs({ glassOpacity: Number(e.target.value) })}
+              />
+              <span className="text-xs text-muted-foreground">
+                Menus de favoritos e painéis: mais alto fica mais sólido e fácil de ler.
+              </span>
+            </label>
+          )}
+        </div>
       ),
     },
     {

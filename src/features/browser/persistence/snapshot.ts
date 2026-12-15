@@ -1,4 +1,5 @@
 import { parseFeaturePrefs } from "../feature-prefs";
+import { clampGlassOpacity } from "../glass";
 import { parseToolbarLayout } from "../toolbar-layout";
 import { emptyColorLibrary, parseColorLibrary, type ColorLibrary } from "@/features/colors/color";
 import { parseBookmarks } from "../bookmarks";
@@ -454,6 +455,7 @@ export function parsePrefs(value: unknown): Prefs {
         ? raw["backgroundOpacity"]
         : defaultPrefs.backgroundOpacity,
     uiBlur: typeof raw["uiBlur"] === "boolean" ? raw["uiBlur"] : defaultPrefs.uiBlur,
+    glassOpacity: clampGlassOpacity(raw["glassOpacity"]),
     aiModel: isString(raw["aiModel"]) ? raw["aiModel"].slice(0, 120) : defaultPrefs.aiModel,
     ...parseChainPrefs(raw),
     terminalOpen: bool("terminalOpen"),

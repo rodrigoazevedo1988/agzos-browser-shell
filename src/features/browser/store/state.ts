@@ -155,6 +155,8 @@ export type Prefs = {
   backgroundOpacity: number;
   /** Efeito de glassmorphism na interface. */
   uiBlur: boolean;
+  /** 5.5.5: opacidade do fundo dos menus translúcidos (40 a 100 %), com o vidro ligado. */
+  glassOpacity: number;
   /** Barra do Agzos Key (código MFA) fixada pela tachinha: não some depois de copiar. */
   keyBarPinned: boolean;
   /** Agzos AI (4.0): modelo da Groq escolhido ("" = automático). */
@@ -229,6 +231,7 @@ export const defaultPrefs: Prefs = {
   backgroundBlur: 0,
   backgroundOpacity: 100,
   uiBlur: true,
+  glassOpacity: 70,
   keyBarPinned: false,
   aiModel: "",
   gestures: DEFAULT_GESTURES,

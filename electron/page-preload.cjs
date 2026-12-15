@@ -742,9 +742,16 @@ function installGestures(top) {
 
   // Diagnóstico (5.5.0): no DevTools da página, `localStorage.agzosGestureDebug = "1"` e
   // recarregar mostra no console o que o detector viu (roda, motivo de não disparar).
+  // Só no quadro de cima em http(s): o preload roda em todo quadro, inclusive nos do
+  // visualizador de PDF (chrome-extension:// e o quadro do documento, com a origem do
+  // site, no processo da extensão). Ler localStorage ali faz o Chromium matar o renderer
+  // (bad Mojo message) e o PDF fica cinza; o try/catch não pega, a morte vem do browser.
   let debug = false;
   try {
-    debug = window.localStorage.getItem("agzosGestureDebug") === "1";
+    debug =
+      top &&
+      /^https?:$/.test(location.protocol) &&
+      window.localStorage.getItem("agzosGestureDebug") === "1";
   } catch {
     debug = false;
   }

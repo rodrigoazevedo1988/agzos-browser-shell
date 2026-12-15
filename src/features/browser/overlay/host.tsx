@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type PointerEvent, type WheelE
 
 import { cn } from "@/lib/utils";
 
+import { glassOpacityOfClasses } from "../glass";
 import { hydrateProps, type OverlayBridge, type OverlayPayload } from "./bridge";
 import { PanelView, type PanelSpec } from "./panels";
 
@@ -61,6 +62,9 @@ export function OverlayHost({ bridge }: { bridge: OverlayBridge }) {
     const list = classes.split(" ");
     root.classList.toggle("dark", list.includes("dark"));
     root.classList.toggle("ui-glass", list.includes("ui-glass"));
+    const glass = glassOpacityOfClasses(list);
+    if (glass === null) root.style.removeProperty("--glass-opacity");
+    else root.style.setProperty("--glass-opacity", `${glass}%`);
     const accent = list.find((name) => /^accent-[0-9a-f]{6}$/.test(name));
     // Com tema ativo, o --primary é o do tema (efeito abaixo).
     if (list.includes("agz-themed")) return;

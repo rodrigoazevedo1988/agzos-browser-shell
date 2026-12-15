@@ -71,6 +71,50 @@ test("5.0.5: com 14 abas em 1280 px, o título de cada aba não fixada segue leg
     .toBeGreaterThanOrEqual(40);
 });
 
+test("5.5.5: com a fileira rolando, o x da última aba aparece no hover e fecha", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (let count = 2; count <= 20; count += 1) {
+    await page.keyboard.press("Control+t");
+    await expect(tabs(page)).toHaveCount(count);
+  }
+  await tabs(page).first().click();
+  const scroller = page.locator(".tabs-scroll");
+  const last = tabs(page).last();
+  await expect(last).not.toHaveClass(/active/);
+  // Usuário rola a fileira até o fim com a roda do mouse. Mouse de verdade em tudo: o
+  // hover() do Playwright rolaria a aba para a vista e esconderia o bug.
+  const strip = (await scroller.boundingBox())!;
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + 4);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, 400);
+      return scroller.evaluate((box) => box.scrollLeft + box.clientWidth >= box.scrollWidth - 1);
+    })
+    .toBe(true);
+  await page.waitForTimeout(400);
+  const tabBox = (await last.boundingBox())!;
+  await page.mouse.move(tabBox.x + tabBox.width - 12, tabBox.y + tabBox.height / 2);
+  const close = last.locator(".tab-close");
+  // O hover alarga a aba; o x tem de ficar visível e ser o que está sob o ponto dele.
+  const hit = () =>
+    close.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      if (getComputedStyle(button).opacity !== "1") return null;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const under = document.elementFromPoint(x, y);
+      return under && button.contains(under) ? { x, y } : null;
+    });
+  await expect.poll(hit).not.toBeNull();
+  const point = (await hit())!;
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(tabs(page)).toHaveCount(19);
+});
+
 test("navega pela omnibox, volta e avança", async ({ page }) => {
   await go(page, "github.com");
   await expect(tabs(page).first()).toContainText("github.com");

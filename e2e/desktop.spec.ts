@@ -5,7 +5,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   _electron as electron,
   expect,
@@ -256,6 +256,21 @@ function v47Route(request: http.IncomingMessage, response: http.ServerResponse, 
   if (url === "/v47/doc.pdf") {
     response.writeHead(200, { "content-type": "application/pdf" });
     response.end(v47Pdf);
+    return true;
+  }
+  // 5.5.5: PDF sem ".pdf" na URL (só o Content-Type) e PDF dentro de iframe (fundo preto:
+  // o branco da contagem vem só da página desenhada pelo PDFium).
+  if (url === "/v555/extrato") {
+    response.writeHead(200, { "content-type": "application/pdf" });
+    response.end(v47Pdf);
+    return true;
+  }
+  if (url === "/v555/iframe") {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(
+      '<!doctype html><title>PDF em iframe</title><body style="margin:0;background:#000">' +
+        '<iframe src="/v47/doc.pdf" style="border:0;width:100vw;height:100vh"></iframe>',
+    );
     return true;
   }
   if (url === "/v47/link-pdf") {
@@ -6090,6 +6105,48 @@ test("4.7: PDF Tools (ícone PDF na barra, organizar, senha AES-256, exportar, O
     await window.getByRole("button", { name: "Executar OCR" }).click();
     await expect(window.locator(".pdf-text")).toContainText("AGZOS", { timeout: 60_000 });
     await expect(head).toContainText("com senha");
+  } finally {
+    await app.close();
+  }
+});
+
+test("5.5.5: PDF (file://, http, sem extensão, em iframe) mostra as páginas na guia", async () => {
+  // O preload roda em todo quadro; ler localStorage no quadro chrome-extension:// do
+  // visualizador fazia o Chromium matar o renderer e o PDF ficava só cinza.
+  const profile = tempProfile();
+  const file = path.join(profile, "Extrato WATTECH.pdf");
+  fs.writeFileSync(file, v47Pdf);
+  const urls = [
+    pathToFileURL(file).href,
+    `${origin}/v47/doc.pdf`,
+    `${origin}/v555/extrato`,
+    `${origin}/v555/iframe`,
+  ];
+  const { app, window } = await launch(profile);
+  try {
+    for (const url of urls) {
+      await go(window, url);
+      // Página branca desenhada pelo PDFium (o estado quebrado só tem cinza e escuro).
+      await expect
+        .poll(
+          () =>
+            app.evaluate(async ({ webContents }, target) => {
+              const contents = webContents.getAllWebContents().find((c) => c.getURL() === target);
+              if (!contents) return 0;
+              // Antes da primeira pintura o capturePage lança UnknownVizError.
+              const image = await contents.capturePage().catch(() => null);
+              if (!image) return 0;
+              const bitmap = image.toBitmap();
+              let white = 0;
+              for (let i = 0; i < bitmap.length; i += 4) {
+                if (bitmap[i]! > 250 && bitmap[i + 1]! > 250 && bitmap[i + 2]! > 250) white++;
+              }
+              return white;
+            }, url),
+          { timeout: 20_000, message: url },
+        )
+        .toBeGreaterThan(5_000);
+    }
   } finally {
     await app.close();
   }
