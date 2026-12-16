@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { AVATAR_MAX_BYTES, avatarUploadProblem } from "./avatar.ts";
 import { randomBytes } from "node:crypto";
+import { createAdminRouter } from "./admin/router.ts";
 import { canSee, catalogFor, iconOf } from "./catalog.ts";
 import { createLimiter } from "./rate-limit.ts";
 import {
@@ -752,8 +753,13 @@ export function createApp({
 
   let lastSweep = 0;
 
+  // CMS em /browser-admin: fora de API_PREFIX, com Origin e cookie próprios (ver admin/router.ts).
+  const adminRouter = createAdminRouter({ db, now, config });
+
   async function handle(request: Request, ip: string): Promise<Response> {
     const url = new URL(request.url);
+    const admin = await adminRouter(request, ip);
+    if (admin) return admin;
     if (!url.pathname.startsWith(`${API_PREFIX}/`)) {
       return fail(404, "not_found", MESSAGES.notFound);
     }
