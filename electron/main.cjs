@@ -5899,9 +5899,11 @@ function stopTeachRearm(contents) {
   if (stop) stop();
 }
 
-function originOf(url) {
+// Origem http(s) real; "" para vazio, about:blank ou esquema sem origem (primeira carga pendente).
+function teachOriginOf(url) {
   try {
-    return new URL(url).origin;
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : "";
   } catch {
     return "";
   }
@@ -5909,11 +5911,16 @@ function originOf(url) {
 
 function startTeachRearm(contents, token) {
   stopTeachRearm(contents);
-  const origin = originOf(contents.getURL());
+  let origin = teachOriginOf(contents.getURL());
   const onLoad = () => {
     if (contents.isDestroyed()) return;
     // Outra origem: o escolhido não valeria para a página monitorada. Cancela.
-    if (!origin || originOf(contents.getURL()) !== origin) {
+    const now = teachOriginOf(contents.getURL());
+    // Armado antes da primeira navegação confirmar: a primeira origem real vale como a armada.
+    if (!origin && now) origin = now;
+    // Ainda sem origem real (about:blank antes da primeira carga): espera a próxima.
+    if (!now && !origin) return;
+    if (!now || now !== origin) {
       const where = tabOfContents.get(contents.id);
       stop();
       if (where) send(where.ctx, "agzos:page-watch-taught", { tabId: where.id, cancel: true });

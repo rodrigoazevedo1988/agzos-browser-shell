@@ -40,9 +40,12 @@ test.beforeAll(async () => {
       );
       return;
     }
-    if (url.startsWith("/lista")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><html><head><title>Lista JS</title>
+    if (url.startsWith("/lista") || url.startsWith("/lenta")) {
+      // /lenta demora 3,2 s para responder (guia ainda sem a primeira navegação confirmada).
+      const delay = url.startsWith("/lenta") ? 3200 : 0;
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><html><head><title>Lista JS</title>
         <style>body{margin:0;font:16px sans-serif}.card{display:block;width:260px;height:80px;margin:8px;border:1px solid #888}</style></head>
         <body><div id="app"></div><script>
         const n = ${listCount};
@@ -60,6 +63,7 @@ test.beforeAll(async () => {
           app.append(a);
         }
         </script></body></html>`);
+      }, delay);
       return;
     }
     res.writeHead(404);
@@ -326,6 +330,36 @@ test("ensinar: navegar para outra origem cancela e não arma o seletor lá", asy
       id,
     );
     expect(picker).toBe("undefined");
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("ensinar: site lento (primeira carga depois de armar) não cancela", async () => {
+  test.setTimeout(150_000);
+  const { app, window, profile } = await launch();
+  try {
+    listCount = 3;
+    const { panel } = await openWatch(window, `${origin}/lenta`);
+    await expect(panel.locator(".feeds-watch-card")).toHaveCount(3, { timeout: 60_000 });
+    await panel.getByRole("button", { name: "Escolher itens na página" }).click();
+    await expect
+      .poll(() => tabContentsId(app, `${origin}/lenta`), { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    const id = await tabContentsId(app, `${origin}/lenta`);
+    const hasPicker = () =>
+      app.evaluate(
+        ({ webContents }, target) =>
+          webContents
+            .fromId(target)!
+            .executeJavaScriptInIsolatedWorld(4142, [
+              { code: "typeof window.__agzosPageWatchTeach" },
+            ]),
+        id,
+      );
+    await expect.poll(hasPicker, { timeout: 30_000 }).toBe("function");
+    await expect(window.getByText("Escolha de itens cancelada.")).toHaveCount(0);
   } finally {
     await app.close();
     fs.rmSync(profile, { recursive: true, force: true });
