@@ -685,6 +685,30 @@ describe("5.5.6 monitor de páginas: feeds.cjs convive com assinaturas watch", (
     expect(library.subscriptions.filter((sub) => sub.watch)).toHaveLength(WATCH_LIMIT);
   });
 
+  it("OPML exportado declara o namespace agzos no root antes de qualquer uso", () => {
+    const library = addSubscription(
+      emptyFeedsLibrary(),
+      {
+        url: "https://site.test/lista",
+        title: "Lista",
+        watch: { mode: "render", every: 15, selector: "ul > li" },
+      },
+      1,
+    );
+    const xml = exportOpml(library, 0);
+    const root = xml.match(/<opml\b[^>]*>/)?.[0] ?? "";
+    expect(root).toContain('xmlns:agzos="https://agzosagency.com.br/ns/opml"');
+    const declaredAt = xml.indexOf("xmlns:agzos=");
+    expect(declaredAt).toBeGreaterThan(xml.indexOf("<opml"));
+    expect(declaredAt).toBeLessThan(xml.indexOf("<opml") + root.length);
+    const first = xml.indexOf("agzos:");
+    expect(first).toBeGreaterThan(-1);
+    expect(first).toBeGreaterThan(declaredAt);
+    expect(parseOpml(xml)[0]?.watch?.mode).toBe("render");
+    // Sem monitor também sai com a declaração (inofensiva).
+    expect(exportOpml(emptyFeedsLibrary(), 0)).toContain('xmlns:agzos="');
+  });
+
   it("OPML de outros leitores continua importando como antes", () => {
     const other = `<opml version="1.0"><body><outline text="Tech"><outline type="rss" text="Um" xmlUrl="https://um.test/rss" htmlUrl="https://um.test/"/></outline></body></opml>`;
     expect(parseOpml(other)).toEqual([

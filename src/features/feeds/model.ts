@@ -277,7 +277,7 @@ export function exportOpml(library: FeedsLibrary, now = Date.now()): string {
     `${indent}<outline type="${sub.watch ? "link" : "rss"}" text="${xmlEscape(sub.title)}" title="${xmlEscape(sub.title)}" xmlUrl="${xmlEscape(sub.url)}"${sub.siteUrl ? ` htmlUrl="${xmlEscape(sub.siteUrl)}"` : ""}${sub.watch ? ` agzos:watch="${xmlEscape(JSON.stringify(sub.watch))}"` : ""}/>`;
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<opml version="2.0">',
+    '<opml version="2.0" xmlns:agzos="https://agzosagency.com.br/ns/opml">',
     "  <head>",
     "    <title>Feeds do Agzos Browser</title>",
     `    <dateCreated>${new Date(now).toUTCString()}</dateCreated>`,
