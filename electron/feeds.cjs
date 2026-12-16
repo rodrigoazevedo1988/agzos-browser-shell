@@ -649,6 +649,16 @@ const looksLikeHtml = (result) =>
 
 // --- Cache -----------------------------------------------------------------------------
 
+/** Mais novos primeiro; sem data e com o mesmo `seenAt`, o `rank` da página (0 = mais novo) desempata. */
+function newestFirst(a, b) {
+  const diff = (b.published ?? b.seenAt ?? 0) - (a.published ?? a.seenAt ?? 0);
+  if (diff) return diff;
+  if (a.published === undefined && b.published === undefined) {
+    return (a.rank ?? Infinity) - (b.rank ?? Infinity) || 0;
+  }
+  return 0;
+}
+
 /** Junta os itens novos aos guardados (mais novos primeiro, no máximo ITEMS_PER_FEED). */
 function mergeItems(previous, fresh, now) {
   const byId = new Map();
@@ -659,9 +669,7 @@ function mergeItems(previous, fresh, now) {
     const old = byId.get(item.id);
     byId.set(item.id, { ...item, seenAt: old?.seenAt ?? now });
   }
-  const sorted = [...byId.values()].sort(
-    (a, b) => (b.published ?? b.seenAt ?? 0) - (a.published ?? a.seenAt ?? 0),
-  );
+  const sorted = [...byId.values()].sort(newestFirst);
   return sorted.slice(0, ITEMS_PER_FEED);
 }
 
@@ -736,6 +744,8 @@ function summaryOf(feedUrl, feed, item) {
     image: item.image,
     enclosure: item.enclosure,
     snippet: item.snippet,
+    rank: typeof item.rank === "number" ? item.rank : undefined,
+    baseline: item.baseline === true ? true : undefined,
   };
 }
 
@@ -930,7 +940,7 @@ function createFeedService({
       };
       for (const item of feed.items ?? []) list.push(summaryOf(url, feed, item));
     }
-    list.sort((a, b) => (b.published ?? b.seenAt ?? 0) - (a.published ?? a.seenAt ?? 0));
+    list.sort(newestFirst);
     return { feeds, items: list };
   }
 

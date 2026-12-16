@@ -35,6 +35,8 @@ import {
 } from "./model";
 import { useFeedItems, useFeedsLibrary } from "./store";
 import { setWatchDraft, useWatchDraft } from "./watch-draft";
+import { watchListTitle, watchListWhen } from "./watch-item";
+import { WatchItemPanel } from "./watch-item-panel";
 import { EveryPicker, WatchPanel } from "./watch-panel";
 
 /** O que a lista mostra: tudo, só não lidos, uma pasta ou um feed. */
@@ -115,6 +117,7 @@ export function FeedsPage({
     return items;
   }, [items, read, scope, subscribed]);
 
+  const selectedWatch = selected ? snapshot.feeds[selected.feedUrl]?.watch === true : false;
   const currentFeed = scope.kind === "feed" ? subscribed.get(scope.url) : undefined;
   const currentFolder =
     scope.kind === "folder" ? library.folders.find((folder) => folder.id === scope.id) : undefined;
@@ -573,6 +576,7 @@ export function FeedsPage({
           <ul className="feeds-items">
             {visible.map((item) => {
               const isUnread = !read.has(item.id);
+              const watched = snapshot.feeds[item.feedUrl]?.watch === true;
               return (
                 <li key={`${item.feedUrl}#${item.id}`}>
                   <button
@@ -584,12 +588,38 @@ export function FeedsPage({
                     )}
                     onClick={() => open(item)}
                   >
-                    <strong>{item.title}</strong>
-                    <span>
-                      {subscribed.get(item.feedUrl)?.title ?? item.feedTitle}
-                      {item.published ? ` · ${dateOf(item.published)}` : ""}
-                    </span>
-                    {item.snippet && <small>{item.snippet}</small>}
+                    {watched ? (
+                      <>
+                        {item.image && /^https?:\/\//i.test(item.image) && (
+                          <img
+                            className="feeds-item-thumb"
+                            src={item.image}
+                            alt=""
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            draggable={false}
+                          />
+                        )}
+                        <div className="feeds-item-text">
+                          <strong>
+                            {watchListTitle(item, snapshot.feeds[item.feedUrl]?.siteUrl)}
+                          </strong>
+                          <span>
+                            {subscribed.get(item.feedUrl)?.title ?? item.feedTitle}
+                            {watchListWhen(item) ? ` · ${watchListWhen(item)}` : ""}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <strong>{item.title}</strong>
+                        <span>
+                          {subscribed.get(item.feedUrl)?.title ?? item.feedTitle}
+                          {item.published ? ` · ${dateOf(item.published)}` : ""}
+                        </span>
+                      </>
+                    )}
+                    {!watched && item.snippet && <small>{item.snippet}</small>}
                   </button>
                 </li>
               );
@@ -603,7 +633,27 @@ export function FeedsPage({
         </section>
 
         <article className="feeds-reader" aria-label="Leitura">
-          {selected ? (
+          {selected && selectedWatch && !content?.content ? (
+            <>
+              <header>
+                <p>{subscribed.get(selected.feedUrl)?.title ?? selected.feedTitle}</p>
+              </header>
+              <WatchItemPanel
+                item={selected}
+                siteUrl={snapshot.feeds[selected.feedUrl]?.siteUrl}
+                onOpenUrl={onOpenUrl}
+              />
+              <div className="feeds-reader-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => markRead([selected.id], read.has(selected.id) ? false : true)}
+                >
+                  {read.has(selected.id) ? "Marcar como não lido" : "Marcar como lido"}
+                </Button>
+              </div>
+            </>
+          ) : selected ? (
             <>
               <header>
                 <p>

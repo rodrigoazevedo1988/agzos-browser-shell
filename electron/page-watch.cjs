@@ -92,6 +92,7 @@ function createPageWatchService({
     let html = "";
     let blocked = false;
     let items = [];
+    let poor = false;
     let lightFailed = "";
     if (watch.mode !== "render") {
       const light = await fetchLimited(fetchImpl, url, {
@@ -100,13 +101,30 @@ function createPageWatchService({
       if (light.ok && !light.notModified) {
         html = light.text ?? "";
         blocked = isBlocked(html);
-        if (!blocked) items = extractItems(html, light.url || url, selector).items;
+        if (!blocked) {
+          const found = extractItems(html, light.url || url, selector);
+          items = found.items;
+          poor = found.poor === true;
+        }
       } else {
         lightFailed = lightError(light.error);
       }
     }
     // Erro leve (403/429/503, rede) conta como 0 itens: o modo auto tenta o navegador escondido.
-    if (!lightFailed && !needsRender(watch.mode, items.length, blocked)) {
+    const lightOk = !lightFailed && !needsRender(watch.mode, items.length, blocked);
+    // 5.5.7: a rota leve achou itens, mas quase sem título nem imagem (a página desenha no
+    // navegador): no modo auto tenta o navegador e só o usa se ele render algo melhor.
+    const lightPoor = lightOk && poor && watch.mode === "auto" && items.length > 0;
+    if (lightOk && !lightPoor) return { ok: true, items, route, html };
+    if (lightPoor) {
+      const drawnPoor = await renderSerial(url);
+      if (drawnPoor && drawnPoor.ok && !isBlocked(String(drawnPoor.html ?? ""))) {
+        const found = extractItems(String(drawnPoor.html ?? ""), url, selector);
+        const withImage = (list) => list.filter((item) => item.image).length;
+        if (found.items.length && (!found.poor || withImage(found.items) > withImage(items))) {
+          return { ok: true, items: found.items, route: "render", html: String(drawnPoor.html) };
+        }
+      }
       return { ok: true, items, route, html };
     }
     route = "render";
@@ -121,11 +139,12 @@ function createPageWatchService({
   function toItem(url, raw) {
     return {
       id: itemId(url, raw.key),
-      title: raw.title || raw.text || raw.url || "",
+      title: raw.title || raw.text || "",
       url: raw.url,
       image: raw.image,
       snippet: raw.text,
       published: raw.published,
+      rank: raw.rank,
       content: "",
     };
   }

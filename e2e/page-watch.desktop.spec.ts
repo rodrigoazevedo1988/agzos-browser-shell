@@ -22,6 +22,7 @@ let server: http.Server;
 let origin = "";
 let blogCount = 4;
 let listCount = 3;
+let galleryMax = 150;
 
 const articles = (count: number) =>
   Array.from(
@@ -64,6 +65,30 @@ test.beforeAll(async () => {
         }
         </script></body></html>`);
       }, delay);
+      return;
+    }
+    if (url.startsWith("/galeria")) {
+      // 5.5.7: ids em ordem crescente no script (sem título nem imagem); os cartões dos 100
+      // mais novos são desenhados por JS, o mais novo primeiro.
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><head><title>Galeria Inventada</title>
+        <style>body{margin:0;font:16px sans-serif}.card{display:block;width:260px;height:60px;margin:6px}.pic{width:100%;height:100%}</style></head>
+        <body><div id="app"></div><script>
+        window.GALERIA = { ids: [${Array.from({ length: galleryMax }, (_, i) => i + 1).join(",")}] };
+        </script><script>
+        const app = document.getElementById("app");
+        const all = window.GALERIA.ids;
+        for (const id of all.slice(-100).reverse()) {
+          const a = document.createElement("a");
+          a.className = "card";
+          a.href = "/g/" + id;
+          const pic = document.createElement("div");
+          pic.className = "pic";
+          pic.style.backgroundImage = "url(/img/" + id + ".png)";
+          a.append(pic);
+          app.append(a);
+        }
+        </script></body></html>`);
       return;
     }
     res.writeHead(404);
@@ -360,6 +385,47 @@ test("ensinar: site lento (primeira carga depois de armar) não cancela", async 
       );
     await expect.poll(hasPicker, { timeout: 30_000 }).toBe("function");
     await expect(window.getByText("Escolha de itens cancelada.")).toHaveCount(0);
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("galeria com ids no script: itens mais novos com miniatura, painel e item novo", async () => {
+  test.setTimeout(150_000);
+  const { app, window, profile } = await launch();
+  try {
+    galleryMax = 150;
+    const { feeds, panel } = await openWatch(window, `${origin}/galeria-render`);
+    await expect(panel.locator(".feeds-watch-card").first()).toBeVisible({ timeout: 40_000 });
+    await panel.getByRole("button", { name: "Assinar", exact: true }).click();
+    await expect(window.getByText(/^Monitorando:/)).toBeVisible();
+    await feeds.getByRole("button", { name: "Checar agora" }).click();
+
+    const first = feeds.locator(".feeds-item").first();
+    await expect(first.locator(".feeds-item-thumb")).toHaveAttribute("src", /\/img\/150\.png$/, {
+      timeout: 40_000,
+    });
+    await first.click();
+    const reader = feeds.getByRole("article", { name: "Leitura" });
+    await expect(reader.locator(".feeds-watch-cover img")).toHaveAttribute(
+      "src",
+      /\/img\/150\.png$/,
+    );
+    await expect(reader.getByText("Já estava na página quando você assinou")).toBeVisible();
+    await expect(reader.getByRole("button", { name: "Abrir no site" }).last()).toBeVisible();
+    expect(await notices(window)).toBe(0);
+
+    galleryMax = 151;
+    await feeds.getByRole("button", { name: "Checar agora" }).click();
+    await expect(feeds.locator(".feeds-item").first().locator(".feeds-item-thumb")).toHaveAttribute(
+      "src",
+      /\/img\/151\.png$/,
+      { timeout: 40_000 },
+    );
+    await feeds.locator(".feeds-item").first().click();
+    await expect(reader.getByText(/^Detectado em /)).toBeVisible();
+    await expect.poll(() => notices(window), { timeout: 5000 }).toBe(1);
   } finally {
     await app.close();
     fs.rmSync(profile, { recursive: true, force: true });

@@ -14,6 +14,10 @@ export type FeedItem = {
   image?: string;
   enclosure?: { url: string; type?: string };
   snippet?: string;
+  /** 5.5.7: posição na página monitorada (0 = mais novo). */
+  rank?: number;
+  /** 5.5.7: já estava na página quando a assinatura foi criada. */
+  baseline?: boolean;
 };
 
 export type FeedItemContent = FeedItem & { content: string };

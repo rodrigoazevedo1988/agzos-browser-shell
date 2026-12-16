@@ -6,6 +6,7 @@ import type { DesktopBridge } from "@/features/browser/desktop";
 import { cn } from "@/lib/utils";
 
 import { setRead } from "./model";
+import { watchListTitle } from "./watch-item";
 import { useFeedItems, useFeedsLibrary } from "./store";
 
 const PANEL_ITEMS = 40;
@@ -107,7 +108,11 @@ export function FeedsPanel({
                     void update((current) => setRead(current, [item.id], true));
                   }}
                 >
-                  <strong>{item.title}</strong>
+                  <strong>
+                    {snapshot.feeds[item.feedUrl]?.watch
+                      ? watchListTitle(item, snapshot.feeds[item.feedUrl]?.siteUrl)
+                      : item.title}
+                  </strong>
                   <span>
                     {titles.get(item.feedUrl) ?? item.feedTitle}
                     {item.published ? ` · ${timeOf(item.published)}` : ""}

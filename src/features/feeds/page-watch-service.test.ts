@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 
 type Entry = {
   title?: string;
-  items: { id: string; title: string; baseline?: boolean }[];
+  items: {
+    id: string;
+    title: string;
+    baseline?: boolean;
+    image?: string;
+    seenAt?: number;
+    rank?: number;
+  }[];
   seen?: string[];
   failures?: number;
   lastRoute?: string;
@@ -258,5 +265,77 @@ describe("serviço do monitor de páginas", () => {
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys.every((key) => key.length <= 160)).toBe(true);
     expect(shown).toHaveLength(2);
+  });
+
+  const bare = (n: number[]) =>
+    `<html><head><title>Galeria</title></head><body><main>${n
+      .map((i) => `<a class="card" href="/g/${i}"> </a>`)
+      .join("")}</main></body></html>`;
+  const pics = (n: number[]) =>
+    `<html><head><title>Galeria</title></head><body><main>${n
+      .map(
+        (i) =>
+          `<a class="card" href="/g/${i}"><div style="background-image:url(/i/${i}.jpg)"></div></a>`,
+      )
+      .join("")}</main></body></html>`;
+
+  it("leve pobre: tenta o navegador e usa o resultado melhor", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, pics(ids(1, 6)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, route: "render" });
+    expect(t.rendered).toEqual([URL_A]);
+    const entry = t.cache.get(URL_A)!;
+    expect(entry.lastRoute).toBe("render");
+    expect(entry.items.every((item) => item.image)).toBe(true);
+  });
+
+  it("leve pobre e navegador também pobre: fica com o leve", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, bare(ids(1, 6)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, route: "light" });
+    expect(t.rendered).toEqual([URL_A]);
+    expect(t.cache.get(URL_A)!.lastRoute).toBe("light");
+    expect(t.cache.get(URL_A)!.items).toHaveLength(6);
+  });
+
+  it("segunda checagem atualiza imagem sem perder seenAt/baseline nem notificar", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, bare(ids(1, 6)));
+    await t.svc.check(URL_A);
+    const first = t.cache.get(URL_A)!.items.map((item) => ({ ...item }));
+    expect(first.every((item) => !item.image && item.baseline)).toBe(true);
+    t.clock.at += 60_000;
+    t.bodies.set(URL_A, pics(ids(1, 6)));
+    const result = await t.svc.check(URL_A);
+    expect(result.added).toBe(0);
+    expect(t.notes).toHaveLength(0);
+    const items = t.cache.get(URL_A)!.items;
+    expect(items).toHaveLength(6);
+    for (const item of items) {
+      expect(item.image).toMatch(/\/i\/\d+\.jpg$/);
+      expect(item.baseline).toBe(true);
+      expect(item.seenAt).toBe(first[0]!.seenAt);
+    }
+  });
+
+  it("grava rank e ordena por ele quando o seenAt é igual", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, pics(ids(1, 6)));
+    await t.svc.check(URL_A);
+    const items = t.cache.get(URL_A)!.items;
+    expect(items.map((item) => item.rank)).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("mergeItems desempata itens sem data e com o mesmo seenAt pelo rank", () => {
+    const { mergeItems } = require("../../../electron/feeds.cjs") as {
+      mergeItems(a: unknown, b: unknown[], now: number): { id: string }[];
+    };
+    const fresh = [2, 0, 1].map((rank) => ({ id: `i${rank}`, title: "", rank }));
+    expect(mergeItems([], fresh, 5).map((item) => item.id)).toEqual(["i0", "i1", "i2"]);
   });
 });
