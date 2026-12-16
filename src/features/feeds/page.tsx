@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
 import { cn } from "@/lib/utils";
 
-import { subscribeFeed } from "./actions";
+import { offersWatch, subscribeFeed, teachWhenReady, updateWatch } from "./actions";
 import { feedErrorText, type FeedItem, type FeedItemContent } from "./bridge";
 import { FeedContent } from "./content";
 import {
@@ -34,6 +34,8 @@ import {
   type FeedSubscription,
 } from "./model";
 import { useFeedItems, useFeedsLibrary } from "./store";
+import { patchWatchDraft, setWatchDraft, useWatchDraft } from "./watch-draft";
+import { EveryPicker, WatchPanel } from "./watch-panel";
 
 /** O que a lista mostra: tudo, só não lidos, uma pasta ou um feed. */
 type Scope =
@@ -62,11 +64,18 @@ export function FeedsPage({
   desktop,
   onOpenUrl,
   onNotice,
+  watchEnabled = false,
+  onOpenForTeach,
 }: {
   desktop: DesktopBridge | null;
   onOpenUrl: (url: string) => void;
   onNotice: (text: string) => void;
+  /** 5.5.6: monitor de páginas sem RSS (só no app, com a flag page_watch). */
+  watchEnabled?: boolean;
+  /** Abre a URL numa guia e devolve o id dela (para "Escolher itens na página"). */
+  onOpenForTeach?: (url: string) => number;
 }) {
+  const draft = useWatchDraft();
   const { library, loaded, update } = useFeedsLibrary();
   const signature = library.subscriptions.map((sub) => sub.url).join(" ");
   const { snapshot, reload } = useFeedItems(signature);
@@ -143,6 +152,14 @@ export function FeedsPage({
     const result = await subscribeFeed(desktop, address, folderForNew || null);
     setBusy(false);
     if (!result.ok) {
+      if (watchEnabled && desktop && offersWatch(result.error)) {
+        const url = /^[a-z][a-z0-9+.-]*:/i.test(address.trim())
+          ? address.trim()
+          : `https://${address.trim()}`;
+        setWatchDraft({ url, every: 60 });
+        onNotice("Esta página não tem feed. Veja a prévia para monitorá-la.");
+        return;
+      }
       onNotice(result.message);
       return;
     }
@@ -225,6 +242,7 @@ export function FeedsPage({
         >
           <Rss aria-hidden="true" />
           <span>{sub.title}</span>
+          {sub.watch && <em className="feeds-watch-badge">Monitorado</em>}
           {status?.error && <em className="feeds-error-dot" aria-label="Com erro" />}
           {count > 0 && <small>{count}</small>}
         </button>
@@ -347,6 +365,22 @@ export function FeedsPage({
         )}
       </header>
 
+      {draft && watchEnabled && onOpenForTeach && (
+        <WatchPanel
+          key={`${draft.url}#${draft.editId ?? ""}`}
+          desktop={desktop}
+          draft={draft}
+          folderId={folderForNew || null}
+          onOpenForTeach={onOpenForTeach}
+          onNotice={onNotice}
+          onSaved={(url) => {
+            setAddress("");
+            setScope({ kind: "feed", url });
+            reload();
+          }}
+        />
+      )}
+
       <div className="feeds-body">
         <nav className="feeds-nav" aria-label="Feeds assinados">
           <ul>
@@ -453,6 +487,16 @@ export function FeedsPage({
                       </option>
                     ))}
                   </select>
+                  {currentFeed.watch && watchEnabled && (
+                    <WatchEdit
+                      desktop={desktop}
+                      sub={currentFeed}
+                      route={snapshot.feeds[currentFeed.url]?.lastRoute}
+                      onOpenForTeach={onOpenForTeach}
+                      onNotice={onNotice}
+                      onChecked={reload}
+                    />
+                  )}
                   <Button
                     size="icon"
                     variant="ghost"
@@ -616,5 +660,64 @@ export function FeedsPage({
         </article>
       </div>
     </div>
+  );
+}
+
+/** Edição de uma página monitorada: intervalo, escolher os itens de novo, checar agora. */
+function WatchEdit({
+  desktop,
+  sub,
+  route,
+  onOpenForTeach,
+  onNotice,
+  onChecked,
+}: {
+  desktop: DesktopBridge | null;
+  sub: FeedSubscription;
+  route: "light" | "render" | undefined;
+  onOpenForTeach: ((url: string) => number) | undefined;
+  onNotice: (text: string) => void;
+  onChecked: () => void;
+}) {
+  const watch = sub.watch;
+  const [checking, setChecking] = useState(false);
+  if (!watch) return null;
+  const reteach = () => {
+    if (!desktop || !onOpenForTeach) return;
+    const tabId = onOpenForTeach(sub.url);
+    setWatchDraft({ url: sub.url, every: watch.every, editId: sub.id, teachTab: tabId });
+    void teachWhenReady(desktop, tabId).then((ok) => {
+      if (!ok) {
+        patchWatchDraft({ teachTab: undefined });
+        onNotice("Não foi possível ligar a escolha de itens nessa guia.");
+      }
+    });
+  };
+  const checkNow = async () => {
+    if (!desktop || checking) return;
+    setChecking(true);
+    const result = await desktop.pageWatchCheck(sub.url).catch(() => null);
+    setChecking(false);
+    if (result && !result.ok && result.error) onNotice(feedErrorText(result.error));
+    onChecked();
+  };
+  return (
+    <>
+      <EveryPicker
+        value={watch.every}
+        onChange={(every) => void updateWatch(desktop, sub.id, sub.url, { ...watch, every })}
+      />
+      <Button size="sm" variant="ghost" onClick={reteach} disabled={!onOpenForTeach}>
+        Escolher itens de novo
+      </Button>
+      <Button size="sm" variant="ghost" disabled={checking} onClick={() => void checkNow()}>
+        {checking ? "Checando…" : "Checar agora"}
+      </Button>
+      {route && (
+        <small className="feeds-watch-route">
+          Última checagem: {route === "render" ? "navegador" : "leve"}
+        </small>
+      )}
+    </>
   );
 }

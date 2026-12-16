@@ -41,13 +41,26 @@ export type FeedResolveResult =
 /** Feed anunciado pela página da guia (ícone na barra de endereço). */
 export type PageFeed = { url: string; title?: string };
 
+/** Item da prévia de uma página monitorada (até 5). */
+export type PageWatchItem = {
+  key: string;
+  url?: string;
+  title?: string;
+  image?: string;
+  text?: string;
+};
+
 export type PageWatchResult = {
   ok: boolean;
   error?: string;
-  route?: string;
-  items?: { id?: string; title: string; url: string; text?: string }[];
+  route?: "light" | "render" | string;
+  items?: PageWatchItem[];
   [key: string]: unknown;
 };
+
+export type PageWatchTaught =
+  | { tabId: number; selector: string; count: number; sample: string }
+  | { tabId: number; cancel: true };
 
 export type DesktopFeeds = {
   feedsResolve(url: string): Promise<FeedResolveResult>;
@@ -56,13 +69,7 @@ export type DesktopFeeds = {
   pageWatchCheck(url: string): Promise<PageWatchResult>;
   /** Liga o modo "Escolher itens na página" na guia; a resposta vem em `onPageWatchTaught`. */
   pageWatchTeach(tabId: number): Promise<{ ok: boolean; token?: string; error?: string }>;
-  onPageWatchTaught(
-    callback: (
-      payload:
-        | { tabId: number; selector: string; count: number; sample: string }
-        | { tabId: number; cancel: true },
-    ) => void,
-  ): () => void;
+  onPageWatchTaught(callback: (payload: PageWatchTaught) => void): () => void;
   feedsRefresh(options?: {
     urls?: string[];
     force?: boolean;
@@ -91,6 +98,15 @@ export const FEED_ERRORS: Record<string, string> = {
   "no-feed": "Nenhum feed encontrado nesta página.",
   disabled: "O leitor de feeds está desligado.",
   window: "Abra pelo navegador.",
+  // 5.5.6: monitor de páginas sem RSS.
+  blocked: "Abra o site numa guia uma vez e tente de novo.",
+  empty: "A página mudou; escolha os itens de novo.",
+  limit: "Limite de 50 páginas monitoradas.",
+  rate: "Muitas checagens em pouco tempo. Tente de novo daqui a pouco.",
+  render: "Não foi possível abrir a página para ler os itens.",
+  http: "O site recusou a leitura da página.",
+  size: "A página é grande demais.",
+  "not-watched": "Esta página não está monitorada.",
 };
 
 export const feedErrorText = (error: string | undefined) =>

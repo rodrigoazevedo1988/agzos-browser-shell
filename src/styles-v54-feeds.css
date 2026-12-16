@@ -554,3 +554,68 @@
     z-index: 2;
   }
 }
+
+/* 5.5.6: monitor de páginas sem RSS */
+.feeds-watch-badge {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  margin-left: auto;
+}
+.feeds-watch {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 0 16px 12px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 10px;
+}
+.feeds-watch h2,
+.feeds-watch p {
+  margin: 0;
+}
+.feeds-watch-url {
+  font-size: 12px;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+.feeds-watch-controls,
+.feeds-watch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.feeds-watch-count,
+.feeds-watch-route {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.feeds-watch-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.feeds-watch-card {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  overflow: hidden;
+}
+.feeds-watch-card img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.feeds-watch-card span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

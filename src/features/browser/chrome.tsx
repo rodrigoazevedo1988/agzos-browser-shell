@@ -1614,6 +1614,7 @@ export function AgzosBrowser() {
     flags: v48.flags,
     activeTabId: activeTab.id,
     activePrivate: Boolean(activeTab.private),
+    activeUrl: current.kind === "page" && /^https?:\/\//i.test(current.url) ? current.url : null,
     dock: dailyDock,
     setDock: setDailyDock,
     setNotice,
@@ -3897,6 +3898,13 @@ export function AgzosBrowser() {
                         <FeedsPage
                           desktop={desktop}
                           onOpenUrl={(url) => openUrl(url, true)}
+                          watchEnabled={Boolean(desktop) && (v48.flags?.page_watch ?? true)}
+                          onOpenForTeach={(url) => {
+                            // O id da guia nova é o próximo do reducer (a ação é síncrona).
+                            const id = stateRef.current.nextId;
+                            openUrl(url, true);
+                            return id;
+                          }}
                           onNotice={setNotice}
                         />
                       </Suspense>

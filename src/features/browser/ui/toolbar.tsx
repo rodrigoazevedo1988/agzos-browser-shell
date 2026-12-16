@@ -113,7 +113,14 @@ export type ToolbarProps = {
     onToggle: (anchor: DOMRect) => void;
   } | null;
   /** 5.4: a página anuncia um feed RSS/Atom: assinar (ou abrir os Feeds, se já assina). */
-  feed?: { subscribed: boolean; busy: boolean; title: string; onClick: () => void } | null;
+  feed?: {
+    subscribed: boolean;
+    busy: boolean;
+    title: string;
+    /** 5.5.6: página sem RSS; a ação é monitorar a página. */
+    watch?: boolean;
+    onClick: () => void;
+  } | null;
   /** 4.1.1: site com manifesto e service worker: instalar como app (ou abrir o instalado). */
   pwa?: { name: string; installed: boolean; onClick: () => void } | null;
   dark: boolean;
@@ -706,10 +713,16 @@ export const Toolbar = forwardRef<HTMLInputElement, ToolbarProps>(
                 title={
                   props.feed.subscribed
                     ? "Você assina este feed: abrir os Feeds"
-                    : `Assinar o feed${props.feed.title ? ` "${props.feed.title}"` : " desta página"}`
+                    : props.feed.watch
+                      ? "Monitorar esta página"
+                      : `Assinar o feed${props.feed.title ? ` "${props.feed.title}"` : " desta página"}`
                 }
                 aria-label={
-                  props.feed.subscribed ? "Abrir os Feeds" : "Assinar o feed desta página"
+                  props.feed.subscribed
+                    ? "Abrir os Feeds"
+                    : props.feed.watch
+                      ? "Monitorar esta página"
+                      : "Assinar o feed desta página"
                 }
               >
                 <Rss />

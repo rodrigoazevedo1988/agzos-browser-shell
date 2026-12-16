@@ -11,6 +11,7 @@ import { subscribeFeed } from "@/features/feeds/actions";
 import type { PageFeed } from "@/features/feeds/bridge";
 import { FEEDS_TITLE, FEEDS_URL } from "@/features/feeds/model";
 import { useFeedsLibrary } from "@/features/feeds/store";
+import { applyTaught, setWatchDraft } from "@/features/feeds/watch-draft";
 
 import type { DesktopBridge } from "./desktop";
 import type { FeatureFlags } from "./desktop-v48";
@@ -22,6 +23,7 @@ export function useV54FeedsShell({
   flags,
   activeTabId,
   activePrivate,
+  activeUrl,
   dock,
   setDock,
   setNotice,
@@ -33,6 +35,8 @@ export function useV54FeedsShell({
   flags: FeatureFlags | null;
   activeTabId: number;
   activePrivate: boolean;
+  /** URL http(s) da página da guia ativa (null em páginas internas). */
+  activeUrl: string | null;
   dock: DailyDock;
   setDock: (dock: DailyDock) => void;
   setNotice: (text: string) => void;
@@ -92,6 +96,27 @@ export function useV54FeedsShell({
     }
   }, [dock, feedsEnabled, calendarEnabled, setDock]);
 
+  // 5.5.6: monitor de páginas sem RSS (só no app, com a flag).
+  const watchEnabled = Boolean(desktop) && (flags?.page_watch ?? true);
+  const openFeedsRef = useRef(openFeeds);
+  openFeedsRef.current = openFeeds;
+  useEffect(() => {
+    if (!desktop || !watchEnabled) return;
+    return desktop.onPageWatchTaught((payload) => {
+      if ("cancel" in payload) {
+        applyTaught({ tabId: payload.tabId });
+        setNotice("Escolha de itens cancelada.");
+      } else if (applyTaught(payload)) {
+        setNotice(
+          payload.count === 1
+            ? "1 item encontrado. Confirme em Feeds."
+            : `${payload.count} itens encontrados. Confirme em Feeds.`,
+        );
+      } else return;
+      openFeedsRef.current();
+    });
+  }, [desktop, watchEnabled, setNotice]);
+
   const [subscribing, setSubscribing] = useState(false);
   const feeds = feedsEnabled && desktop && !activePrivate ? (pageFeeds[activeTabId] ?? []) : [];
   const first = feeds[0];
@@ -123,6 +148,21 @@ export function useV54FeedsShell({
       }
     : null;
 
+  const watchedHere = activeUrl ? subscribedUrls.has(activeUrl) : false;
+  const watchButton =
+    !feedButton && feedsEnabled && watchEnabled && !activePrivate && activeUrl
+      ? {
+          subscribed: watchedHere,
+          busy: false,
+          title: "",
+          watch: true,
+          onClick: () => {
+            if (!watchedHere) setWatchDraft({ url: activeUrl, every: 60 });
+            openFeeds();
+          },
+        }
+      : null;
+
   return {
     feedsEnabled,
     calendarEnabled,
@@ -133,6 +173,6 @@ export function useV54FeedsShell({
     feedsPanelOpen: dock === "feeds" && feedsEnabled,
     agendaPanelOpen: dock === "agenda" && calendarEnabled,
     closeDock: () => setDock(null),
-    feedButton,
+    feedButton: feedButton ?? watchButton,
   };
 }
