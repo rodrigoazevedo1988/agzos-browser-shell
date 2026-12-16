@@ -8,20 +8,22 @@ import { blockedAddress, manifestIcons, pageIcons } from "../scripts/seed-icons.
 import { setAdmin } from "../scripts/make-admin.ts";
 
 const PASSWORD = "senha-forte-123";
-const ORIGIN = "http://127.0.0.1";
-const BASE = `${ORIGIN}/browser-admin`;
+const API_BASE = "http://127.0.0.1";
+const ADMIN_HOST = "admin.test";
+const ORIGIN = `http://${ADMIN_HOST}`;
+const BASE = ORIGIN;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const SVG = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>");
 
 async function setup() {
   let clock = 1_700_000_000_000;
   const db = openDatabase(":memory:");
-  const app = createApp({ db, config: {}, now: () => clock });
+  const app = createApp({ db, config: { adminHost: ADMIN_HOST }, now: () => clock });
   const tokens = new Map<string, string>();
   const codes = new Map<string, string[]>();
   const signup = async (email: string) => {
     const response = await app.handle(
-      new Request(`${ORIGIN}${API_PREFIX}/signup`, {
+      new Request(`${API_BASE}${API_PREFIX}/signup`, {
         method: "POST",
         headers: { "X-Agzos-Client": "t", "Content-Type": "application/json" },
         body: JSON.stringify({ name: "Ana", email, password: PASSWORD, device: "t" }),
@@ -78,7 +80,7 @@ async function setup() {
   const catalog = async () => {
     const token = await signup(`c${Math.random().toString(36).slice(2)}@x.com`);
     const response = await app.handle(
-      new Request(`${ORIGIN}${API_PREFIX}/catalog`, {
+      new Request(`${API_BASE}${API_PREFIX}/catalog`, {
         headers: { "X-Agzos-Client": "t", Authorization: `Bearer ${token}` },
       }),
       "10.0.0.3",
@@ -162,7 +164,7 @@ describe("login do CMS", () => {
   it("origem vem de X-Forwarded-Proto atrás do nginx", async () => {
     const t = await setup();
     const response = await t.raw("POST", "/api/login", {
-      headers: { Origin: "https://127.0.0.1", "X-Forwarded-Proto": "https" },
+      headers: { Origin: "https://admin.test", "X-Forwarded-Proto": "https" },
       body: JSON.stringify({ email: "admin@x.com", password: PASSWORD }),
     });
     expect(response.status).toBe(200);
@@ -398,8 +400,6 @@ describe("páginas estáticas e API do navegador", () => {
     }
     expect((await t.raw("GET", "/../src/db.ts")).status).toBe(404);
     expect((await t.raw("GET", "/segredo.txt")).status).toBe(404);
-    const redirect = await t.app.handle(new Request(`${ORIGIN}/browser-admin`), "10.0.0.2");
-    expect(redirect.status).toBe(308);
   });
 
   it("páginas não têm script nem estilo em linha nem innerHTML", async () => {
@@ -413,13 +413,13 @@ describe("páginas estáticas e API do navegador", () => {
   it("a API do navegador continua recusando Origin de navegador", async () => {
     const t = await setup();
     const response = await t.app.handle(
-      new Request(`${ORIGIN}${API_PREFIX}/catalog`, {
+      new Request(`${API_BASE}${API_PREFIX}/catalog`, {
         headers: { "X-Agzos-Client": "t", Origin: "https://evil.example" },
       }),
       "10.0.0.2",
     );
     expect(response.status).toBe(403);
-    const other = await t.app.handle(new Request(`${ORIGIN}/outra-coisa`), "10.0.0.2");
+    const other = await t.app.handle(new Request(`${API_BASE}/outra-coisa`), "10.0.0.2");
     expect(other.status).toBe(404);
   });
 });
@@ -503,7 +503,7 @@ describe("reforço do CMS", () => {
     const t = await setup();
     for (let i = 0; i < 4; i += 1) {
       await t.app.handle(
-        new Request(`${ORIGIN}${API_PREFIX}/login`, {
+        new Request(`${API_BASE}${API_PREFIX}/login`, {
           method: "POST",
           headers: { "X-Agzos-Client": "t", "Content-Type": "application/json" },
           body: JSON.stringify({ email: "admin@x.com", password: "errada-errada" }),
@@ -520,7 +520,7 @@ describe("reforço do CMS", () => {
     const s = await t.session();
     const token = await t.token("admin@x.com");
     const change = await t.app.handle(
-      new Request(`${ORIGIN}${API_PREFIX}/password/change`, {
+      new Request(`${API_BASE}${API_PREFIX}/password/change`, {
         method: "POST",
         headers: {
           "X-Agzos-Client": "t",
@@ -538,7 +538,7 @@ describe("reforço do CMS", () => {
     const s2 = await t2.session();
     const codes = await t2.codes("admin@x.com");
     const reset = await t2.app.handle(
-      new Request(`${ORIGIN}${API_PREFIX}/password/recover`, {
+      new Request(`${API_BASE}${API_PREFIX}/password/recover`, {
         method: "POST",
         headers: { "X-Agzos-Client": "t", "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -569,5 +569,66 @@ describe("reforço do CMS", () => {
     expect((await t.raw("GET", "/")).headers.get("strict-transport-security")).toBe(
       "max-age=31536000",
     );
+  });
+});
+
+describe("host próprio do CMS", () => {
+  it("Host errado: 404 em toda rota do CMS, inclusive o prefixo antigo", async () => {
+    const t = await setup();
+    for (const host of [
+      "http://127.0.0.1",
+      "https://agzosagency.com.br",
+      "http://admin.test.evil.com",
+    ]) {
+      for (const route of [
+        "/",
+        "/admin.js",
+        "/admin.css",
+        "/api/items",
+        "/api/session",
+        "/browser-admin/",
+        "/browser-admin/api/login",
+      ]) {
+        for (const method of ["GET", "POST"]) {
+          const response = await t.app.handle(
+            new Request(`${host}${route}`, { method, headers: { Origin: host } }),
+            "10.0.0.2",
+          );
+          expect(response.status).toBe(404);
+          expect(response.headers.get("content-security-policy")).toBeNull();
+        }
+      }
+    }
+  });
+
+  it("Host certo com Origin certo funciona; Origin do site principal é 403 nas escritas", async () => {
+    const t = await setup();
+    const s = await t.session();
+    expect((await s.call("GET", "/items")).status).toBe(200);
+    expect(
+      (await s.call("POST", "/items", item, { Origin: "https://agzosagency.com.br" })).status,
+    ).toBe(403);
+    expect(
+      (await s.call("POST", "/items", item, { Origin: "https://admin.agzosagency.com.br" })).status,
+    ).toBe(403);
+    const login = await t.raw("POST", "/api/login", {
+      headers: { Origin: "https://agzosagency.com.br" },
+      body: JSON.stringify({ email: "admin@x.com", password: PASSWORD }),
+    });
+    expect(login.status).toBe(403);
+    expect((await t.raw("GET", "/")).status).toBe(200);
+  });
+
+  it("o host esperado vem da configuração, não do Host da requisição", async () => {
+    const t = await setup();
+    const response = await t.app.handle(
+      new Request("https://admin.agzosagency.com.br/api/login", {
+        method: "POST",
+        headers: { Origin: "https://admin.agzosagency.com.br" },
+        body: JSON.stringify({ email: "admin@x.com", password: PASSWORD }),
+      }),
+      "10.0.0.2",
+    );
+    expect(response.status).toBe(404);
   });
 });

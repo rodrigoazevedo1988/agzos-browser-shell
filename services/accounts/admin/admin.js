@@ -1,7 +1,7 @@
 // CMS do Agzos Browser. Sem framework; todo o DOM nasce de createElement/textContent.
 "use strict";
 
-const API = "/browser-admin/api";
+const API = "/api";
 const root = document.getElementById("root");
 const state = { csrf: "", email: "", tab: "items" };
 

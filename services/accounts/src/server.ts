@@ -15,7 +15,10 @@ const allowedOrigins = (env["ALLOWED_ORIGINS"] ?? "")
   .filter(Boolean);
 
 const db = openDatabase(dbFile);
-const app = createApp({ db, config: { allowedOrigins } });
+const app = createApp({
+  db,
+  config: { allowedOrigins, adminHost: env["ADMIN_HOST"] ?? "admin.agzosagency.com.br" },
+});
 
 const server = Bun.serve({
   port,

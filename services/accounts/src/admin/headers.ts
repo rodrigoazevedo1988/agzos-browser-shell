@@ -27,10 +27,10 @@ export function cookieToken(header: string | null): string | null {
   return null;
 }
 
-/** Origem do próprio site: o nginx manda o esquema real em X-Forwarded-Proto. */
-export function siteOrigin(request: Request): string {
-  const url = new URL(request.url);
+/** Origem do CMS: o host vem da configuração (nunca da requisição); o esquema, do nginx. */
+export function siteOrigin(request: Request, adminHost: string): string {
   const proto = request.headers.get("x-forwarded-proto");
-  const scheme = proto === "https" || proto === "http" ? proto : url.protocol.replace(":", "");
-  return `${scheme}://${url.host}`;
+  const scheme =
+    proto === "https" || proto === "http" ? proto : new URL(request.url).protocol.replace(":", "");
+  return `${scheme}://${adminHost}`;
 }

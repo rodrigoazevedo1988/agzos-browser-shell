@@ -33,6 +33,8 @@ export type AppConfig = {
   recoverLockMs: number;
   maxBodyBytes: number;
   allowedOrigins: string[];
+  /** Host exclusivo do CMS; qualquer outro Host nunca chega ao router do admin. */
+  adminHost: string;
 };
 
 export const DEFAULT_CONFIG: AppConfig = {
@@ -43,6 +45,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   recoverLockMs: 60 * 60 * 1000,
   maxBodyBytes: 16 * 1024,
   allowedOrigins: [],
+  adminHost: "admin.agzosagency.com.br",
 };
 
 type Plan = "free" | "premium";
@@ -756,7 +759,7 @@ export function createApp({
 
   let lastSweep = 0;
 
-  // CMS em /browser-admin: fora de API_PREFIX, com Origin e cookie próprios (ver admin/router.ts).
+  // CMS no host próprio (adminHost): fora de API_PREFIX, com Origin e cookie próprios (ver admin/router.ts).
   const adminRouter = createAdminRouter({
     db,
     now,

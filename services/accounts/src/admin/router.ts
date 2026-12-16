@@ -26,7 +26,6 @@ import {
 } from "./headers.ts";
 import { IDLE_MS, MAX_MS, createSessions, type AdminSession } from "./session.ts";
 
-export const ADMIN_PREFIX = "/browser-admin";
 const JSON_MAX = 64 * 1024;
 const PAGE_SIZE = 50;
 const STATIC_DIR = path.resolve(import.meta.dir, "../../admin");
@@ -38,6 +37,8 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 };
 
 export type AdminConfig = {
+  /** Único Host em que o CMS responde (ex.: admin.agzosagency.com.br). */
+  adminHost: string;
   loginLockThreshold: number;
   loginLockMs: number;
   idleMs?: number;
@@ -568,7 +569,9 @@ export function createAdminRouter({
     const origin = request.headers.get("origin");
     // Escrita sem Origin também é recusada: o navegador sempre manda em POST/PUT/DELETE.
     if (
-      write ? origin !== siteOrigin(request) : origin !== null && origin !== siteOrigin(request)
+      write
+        ? origin !== siteOrigin(request, config.adminHost)
+        : origin !== null && origin !== siteOrigin(request, config.adminHost)
     ) {
       throw new HttpError(403, "forbidden", M.forbidden);
     }
@@ -629,14 +632,9 @@ export function createAdminRouter({
 
   return async function handleAdmin(request, ip) {
     const url = new URL(request.url);
-    if (url.pathname === ADMIN_PREFIX) {
-      return new Response(null, {
-        status: 308,
-        headers: { ...SECURITY_HEADERS, Location: `${ADMIN_PREFIX}/` },
-      });
-    }
-    if (!url.pathname.startsWith(`${ADMIN_PREFIX}/`)) return null;
-    const route = url.pathname.slice(ADMIN_PREFIX.length);
+    // Só no host do CMS: no site principal (/wiki, /talkie...) nada disto existe.
+    if (url.host.toLowerCase() !== config.adminHost.toLowerCase()) return null;
+    const route = url.pathname;
     try {
       if (route.startsWith("/api/")) {
         return await api(request, ip, route.slice(4).replace(/\/+$/, "") || "/", url);
