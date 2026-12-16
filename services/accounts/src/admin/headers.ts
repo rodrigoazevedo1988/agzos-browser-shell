@@ -1,4 +1,4 @@
-// Cabeçalhos do CMS (/browser-admin): CSP estrita, sem iframe, sem cache e sem referrer.
+// Cabeçalhos do CMS (host próprio do CMS): CSP estrita, sem iframe, sem cache e sem referrer.
 export const COOKIE_NAME = "__Host-agzos-admin";
 
 export const SECURITY_HEADERS: Record<string, string> = {

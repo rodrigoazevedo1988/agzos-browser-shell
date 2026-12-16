@@ -1,4 +1,4 @@
-// CMS do navegador em /browser-admin (5.5.8). Fica fora de API_PREFIX: o app.ts despacha
+// CMS do navegador em admin.agzosagency.com.br (5.5.8). Fica fora de API_PREFIX: o app.ts despacha
 // para cá antes da checagem de Origin/X-Agzos-Client da API. Login com a conta Agzos
 // (is_admin = 1), cookie __Host-agzos-admin, CSRF em X-Agzos-CSRF e Origin igual ao do site
 // em toda escrita. Toda escrita aceita grava uma linha em admin_audit.
@@ -199,6 +199,9 @@ export function createAdminRouter({
   const emailLogin =
     limiters?.email ??
     createLimiter({ limit: config.loginLockThreshold, windowMs: config.loginLockMs, now });
+  const loginFailed = db.query(
+    "UPDATE users SET failed_logins = ?, login_locked_until = ? WHERE id = ?",
+  );
   const userByEmail = db.query("SELECT * FROM users WHERE email = ?");
 
   const audit = (
@@ -256,6 +259,7 @@ export function createAdminRouter({
           name: string;
           password_hash: string;
           is_admin: number;
+          failed_logins: number;
           login_locked_until: number;
         } | null)
       : null;
@@ -268,11 +272,18 @@ export function createAdminRouter({
         : (await verifySecret(password || "x", await dummyPasswordHash()), false);
     if (!ok || !user) {
       emailLogin.hit(key);
+      if (user) {
+        // Mesmo contador por conta do login da API: o bloqueio é um só.
+        const failures = user.failed_logins + 1;
+        const lock = failures >= config.loginLockThreshold;
+        loginFailed.run(lock ? 0 : failures, lock ? now() + config.loginLockMs : 0, user.id);
+      }
       throw new HttpError(401, "invalid_login", M.invalidLogin);
     }
     // Só depois da senha certa: não revela quais e-mails são de administradores.
     if (user.is_admin !== 1) throw new HttpError(403, "not_admin", M.notAdmin);
     emailLogin.reset(key);
+    loginFailed.run(0, 0, user.id);
     // Um token de sessão que o navegador já mandou não sobrevive ao novo login.
     sessions.end(cookieToken(request.headers.get("cookie")));
     const { token, csrf } = sessions.create(user.id, idleMs);

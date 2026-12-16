@@ -63,35 +63,55 @@ export function manifestIcons(json: string, base: string): string[] {
   }
 }
 
+const blockedV4 = (a: number, b: number): boolean =>
+  a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  a >= 224 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  (a === 192 && b === 0) ||
+  (a === 198 && (b === 18 || b === 19));
+
+/** IPv6 em 8 grupos de 16 bits (aceita :: e IPv4 pontuado no fim); null se não for IPv6. */
+function hextets(address: string): number[] | null {
+  if (isIP(address) !== 6) return null;
+  let text = address.toLowerCase().split("%")[0] ?? "";
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [, a = 0, b = 0, c = 0, d = 0] = dotted.map(Number);
+    text =
+      text.slice(0, dotted.index) + ((a << 8) | b).toString(16) + ":" + ((c << 8) | d).toString(16);
+  }
+  const [head = "", tail] = text.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const fill = tail === undefined ? 0 : 8 - left.length - right.length;
+  const all = [...left, ...Array<string>(Math.max(fill, 0)).fill("0"), ...right];
+  return all.length === 8 ? all.map((part) => Number.parseInt(part, 16)) : null;
+}
+
 /** Endereço que um ícone nunca pode usar: loopback, privado, link-local, CGNAT, único-local etc. */
 export function blockedAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  const ip = mapped?.[1] ?? address;
-  if (isIP(ip) === 4) {
-    const [a = 0, b = 0] = ip.split(".").map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 192 && b === 0) ||
-      (a === 198 && (b === 18 || b === 19))
-    );
+  if (isIP(address) === 4) {
+    const [a = 0, b = 0] = address.split(".").map(Number);
+    return blockedV4(a, b);
   }
-  if (isIP(ip) === 6) {
-    const first = Number.parseInt(ip.split(":")[0] || "0", 16);
-    return (
-      /^(::|::1)$/.test(ip) ||
-      (first & 0xfe00) === 0xfc00 || // fc00::/7 único-local
-      (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
-      (first & 0xff00) === 0xff00 // multicast
-    );
-  }
-  return true;
+  const g = hextets(address);
+  if (!g) return true;
+  const v4 = (): boolean => blockedV4((g[6] ?? 0) >> 8, (g[6] ?? 0) & 255);
+  const zeros = (count: number) => g.slice(0, count).every((part) => part === 0);
+  if (zeros(6)) return true; // ::, ::1 e ::/96 (IPv4 compatível, obsoleto)
+  if (zeros(5) && g[5] === 0xffff) return v4(); // ::ffff:0:0/96 (IPv4 mapeado)
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((part) => part === 0)) return v4();
+  const first = g[0] ?? 0;
+  return (
+    (first & 0xfe00) === 0xfc00 || // fc00::/7 único-local
+    (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (first & 0xff00) === 0xff00 // multicast
+  );
 }
 
 /** Só segue para hosts cujos endereços resolvidos são todos públicos. */

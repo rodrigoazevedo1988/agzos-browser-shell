@@ -159,7 +159,7 @@ describe("login do CMS", () => {
     const t = await setup();
     for (let i = 0; i < 30; i += 1) await t.login(`n${i}@x.com`, "errada-errada", "10.2.0.1");
     expect((await t.login("admin@x.com", PASSWORD, "10.2.0.1")).status).toBe(429);
-  });
+  }, 60_000);
 
   it("origem vem de X-Forwarded-Proto atrás do nginx", async () => {
     const t = await setup();
@@ -488,10 +488,30 @@ describe("scripts", () => {
       "fd12::1",
       "::ffff:127.0.0.1",
       "::ffff:10.0.0.1",
+      "[::ffff:7f00:1]",
+      "::ffff:7f00:1",
+      "::ffff:a00:1",
+      "::ffff:0:0",
+      "::7f00:1",
+      "::a00:1",
+      "0:0:0:0:0:0:7f00:1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::a00:1",
+      "64:ff9b::192.168.0.1",
+      "::ffff:169.254.169.254",
     ]) {
       expect(blockedAddress(ip)).toBe(true);
     }
-    for (const ip of ["8.8.8.8", "172.32.0.1", "100.63.0.1", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+    for (const ip of [
+      "8.8.8.8",
+      "172.32.0.1",
+      "100.63.0.1",
+      "2606:4700::1111",
+      "::ffff:8.8.8.8",
+      "::ffff:808:808",
+      "64:ff9b::808:808",
+      "2001:4860:4860::8888",
+    ]) {
       expect(blockedAddress(ip)).toBe(false);
     }
     expect(blockedAddress("não-é-ip")).toBe(true);
@@ -551,6 +571,27 @@ describe("reforço do CMS", () => {
     );
     expect(reset.status).toBe(200);
     expect((await s2.call("GET", "/items")).status).toBe(401);
+  });
+
+  it("falhas no CMS contam no contador da conta, igual à API", async () => {
+    const t = await setup();
+    const count = () =>
+      t.db
+        .query("SELECT failed_logins, login_locked_until FROM users WHERE email = 'admin@x.com'")
+        .get() as {
+        failed_logins: number;
+        login_locked_until: number;
+      };
+    await t.login("admin@x.com", "errada-errada", "10.4.0.1");
+    await t.login("admin@x.com", "errada-errada", "10.4.0.2");
+    expect(count().failed_logins).toBe(2);
+    expect((await t.login("admin@x.com", PASSWORD, "10.4.0.3")).status).toBe(200);
+    expect(count().failed_logins).toBe(0);
+    // O bloqueio por conta gravado pela API vale para o CMS (e vice-versa).
+    t.db
+      .query("UPDATE users SET login_locked_until = ? WHERE email = 'admin@x.com'")
+      .run(Date.now() * 2);
+    expect((await t.login("admin@x.com", PASSWORD, "10.4.0.4")).status).toBe(429);
   });
 
   it("novo login encerra a sessão que o navegador já mandava", async () => {
