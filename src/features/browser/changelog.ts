@@ -7,6 +7,17 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.8",
+    date: "2026-12-16",
+    items: [
+      "Novo: Serviços Agzos. Com a conta Agzos conectada, os produtos Agzos aparecem em Conta › Serviços, no menu ⋯, na nova guia e nas sugestões da barra de endereço. Cada um abre numa guia, no painel lateral ou como app.",
+      'Novo: "Instalar como app" cria o app de qualquer serviço, inclusive dos que não têm manifesto próprio, com nome e ícone vindos do catálogo. O cartão passa a mostrar "App instalado".',
+      "Novo: fixe serviços na barra lateral para abrir com um clique no painel lateral.",
+      "Novo: a lista de serviços, os avisos e os destaques são atualizados pela Agzos sem precisar de nova versão do navegador. A lista fica guardada e continua aparecendo sem internet.",
+      'Novo: em Configurações › Apps, a seção "Serviços Agzos" escolhe onde os serviços aparecem e permite desligar o recurso.',
+    ],
+  },
+  {
     version: "5.5.7",
     date: "2026-12-16",
     items: [
