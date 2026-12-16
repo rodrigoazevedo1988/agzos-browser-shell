@@ -43,7 +43,9 @@ export type FeatureFlagName =
   | "volume_boost"
   // 5.5: grupos de abas 2.0 e renomear guia.
   | "tab_groups_v2"
-  | "tab_rename";
+  | "tab_rename"
+  // 5.5.6: monitor de páginas sem RSS (assinaturas com `watch`).
+  | "page_watch";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

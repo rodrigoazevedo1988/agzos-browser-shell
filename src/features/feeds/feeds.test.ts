@@ -12,7 +12,9 @@ import {
   parseOpml,
   removeFolder,
   setRead,
+  setWatch,
   unreadByFeed,
+  WATCH_LIMIT,
 } from "./model";
 import { sanitizeHtml, textOfNodes, type SafeNode } from "./sanitize";
 
@@ -438,5 +440,94 @@ describe("5.4 feeds: HTML do item vira árvore segura (nunca innerHTML)", () => 
     );
     expect(tags(nodes)).toEqual(["h3", "ul", "li", "li", "blockquote", "pre", "div", "div"]);
     expect(JSON.stringify(nodes)).toContain("  x\\n y");
+  });
+});
+
+describe("5.5.6 monitor de páginas: campo watch nas assinaturas", () => {
+  it("parseFeedsLibrary mantém watch válido", () => {
+    const library = parseFeedsLibrary({
+      subscriptions: [
+        {
+          id: "a",
+          url: "https://a.com/lista",
+          watch: { mode: "render", every: 15, selector: "ul.g > li" },
+        },
+      ],
+    });
+    expect(library.subscriptions[0]?.watch).toEqual({
+      mode: "render",
+      every: 15,
+      selector: "ul.g > li",
+    });
+  });
+
+  it("watch inválido cai no padrão", () => {
+    const library = parseFeedsLibrary({
+      subscriptions: [{ id: "a", url: "https://a.com/lista", watch: { mode: "x", every: 7 } }],
+    });
+    expect(library.subscriptions[0]?.watch).toEqual({ mode: "auto", every: 60 });
+  });
+
+  it("seletor acima de 500 chars é descartado", () => {
+    const library = parseFeedsLibrary({
+      subscriptions: [
+        {
+          id: "a",
+          url: "https://a.com/lista",
+          watch: { mode: "render", every: 360, selector: "x".repeat(501) },
+        },
+      ],
+    });
+    expect(library.subscriptions[0]?.watch).toEqual({ mode: "render", every: 360 });
+  });
+
+  it("watch que não é objeto some", () => {
+    const library = parseFeedsLibrary({
+      subscriptions: [{ id: "a", url: "https://a.com/lista", watch: "ul.g" }],
+    });
+    expect("watch" in library.subscriptions[0]!).toBe(false);
+  });
+
+  it("addSubscription respeita WATCH_LIMIT", () => {
+    const watch = { mode: "auto" as const, every: 60 as const };
+    let library = emptyFeedsLibrary();
+    for (let i = 0; i < WATCH_LIMIT; i += 1) {
+      library = addSubscription(library, { url: `https://p${i}.com/`, watch }, 1, `w${i}`);
+    }
+    expect(library.subscriptions.filter((sub) => sub.watch)).toHaveLength(WATCH_LIMIT);
+    const full = library;
+    expect(addSubscription(full, { url: "https://extra.com/", watch }, 1, "extra")).toBe(full);
+    // Sem watch, a assinatura comum continua entrando.
+    expect(
+      addSubscription(full, { url: "https://comum.com/rss" }, 1, "comum").subscriptions,
+    ).toHaveLength(WATCH_LIMIT + 1);
+  });
+
+  it("setWatch troca só a assinatura do id", () => {
+    let library = addSubscription(
+      emptyFeedsLibrary(),
+      { url: "https://a.com/lista", title: "A" },
+      1,
+      "a",
+    );
+    library = addSubscription(library, { url: "https://b.com/lista", title: "B" }, 2, "b");
+    const next = setWatch(library, "a", { mode: "render", every: 15, selector: "ul.g > li" });
+    expect(next.subscriptions.find((sub) => sub.id === "a")?.watch).toEqual({
+      mode: "render",
+      every: 15,
+      selector: "ul.g > li",
+    });
+    expect(next.subscriptions.find((sub) => sub.id === "b")).toEqual(library.subscriptions[1]);
+    expect(next.subscriptions.find((sub) => sub.id === "b")).not.toHaveProperty("watch");
+  });
+
+  it("setWatch não passa do WATCH_LIMIT", () => {
+    const watch = { mode: "auto" as const, every: 60 as const };
+    let library = emptyFeedsLibrary();
+    for (let i = 0; i < WATCH_LIMIT; i += 1) {
+      library = addSubscription(library, { url: `https://p${i}.com/`, watch }, 1, `w${i}`);
+    }
+    library = addSubscription(library, { url: "https://comum.com/" }, 1, "comum");
+    expect(setWatch(library, "comum", watch)).toBe(library);
   });
 });

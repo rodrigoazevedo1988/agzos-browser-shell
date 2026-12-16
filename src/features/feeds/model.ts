@@ -13,6 +13,12 @@ const NAME_LIMIT = 160;
 
 export type FeedFolder = { id: string; name: string };
 
+/**
+ * 5.5.6 monitor de páginas: página sem RSS vigiada pelo próprio app. "auto" tenta achar a lista
+ * pelo HTML; "render" renderiza a página (view oculta) e aplica o seletor. `every` em minutos.
+ */
+export type FeedWatch = { selector?: string; mode: "auto" | "render"; every: 15 | 60 | 360 };
+
 export type FeedSubscription = {
   id: string;
   url: string;
@@ -20,6 +26,7 @@ export type FeedSubscription = {
   folderId: string | null;
   siteUrl?: string;
   addedAt: number;
+  watch?: FeedWatch;
 };
 
 export type FeedsLibrary = {
@@ -38,6 +45,24 @@ export const emptyFeedsLibrary = (): FeedsLibrary => ({
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Assinaturas com `watch` no máximo (cada uma vira uma renderização periódica). */
+export const WATCH_LIMIT = 50;
+const SELECTOR_LIMIT = 500;
+const WATCH_EVERY: FeedWatch["every"][] = [15, 60, 360];
+
+/** Valor do disco ou do IPC validado; o que não presta cai no padrão, e não ser objeto some. */
+export function parseWatch(value: unknown): FeedWatch | undefined {
+  if (!isObject(value)) return undefined;
+  const mode = value["mode"] === "render" ? "render" : "auto";
+  const every = WATCH_EVERY.find((minutes) => minutes === value["every"]) ?? 60;
+  const selector = typeof value["selector"] === "string" ? value["selector"].trim() : "";
+  return {
+    mode,
+    every,
+    ...(selector && selector.length <= SELECTOR_LIMIT ? { selector } : {}),
+  };
+}
 
 const cleanName = (value: unknown, limit = NAME_LIMIT) =>
   typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, limit) : "";
@@ -81,6 +106,7 @@ export function parseFeedsLibrary(value: unknown): FeedsLibrary {
     if (!id || !url || subscriptions.some((sub) => sub.id === id || sub.url === url)) continue;
     const folderId = typeof raw["folderId"] === "string" ? raw["folderId"] : null;
     const siteUrl = httpUrl(raw["siteUrl"]);
+    const watch = parseWatch(raw["watch"]);
     subscriptions.push({
       id,
       url,
@@ -88,6 +114,7 @@ export function parseFeedsLibrary(value: unknown): FeedsLibrary {
       folderId: folderId && folderIds.has(folderId) ? folderId : null,
       ...(siteUrl ? { siteUrl } : {}),
       addedAt: typeof raw["addedAt"] === "number" ? raw["addedAt"] : 0,
+      ...(watch ? { watch } : {}),
     });
     if (subscriptions.length >= FEEDS_LIMIT) break;
   }
@@ -105,9 +132,18 @@ export function hostLabel(url: string): string {
   }
 }
 
+const watchedCount = (library: FeedsLibrary) =>
+  library.subscriptions.filter((sub) => sub.watch).length;
+
 export function addSubscription(
   library: FeedsLibrary,
-  feed: { url: string; title?: string; siteUrl?: string; folderId?: string | null },
+  feed: {
+    url: string;
+    title?: string;
+    siteUrl?: string;
+    folderId?: string | null;
+    watch?: FeedWatch;
+  },
   now: number,
   id = newFeedsId("feed"),
 ): FeedsLibrary {
@@ -115,6 +151,8 @@ export function addSubscription(
   if (!url || library.subscriptions.length >= FEEDS_LIMIT) return library;
   const existing = library.subscriptions.find((sub) => sub.url === url);
   if (existing) return library;
+  const watch = parseWatch(feed.watch);
+  if (watch && watchedCount(library) >= WATCH_LIMIT) return library;
   const folderId =
     feed.folderId && library.folders.some((folder) => folder.id === feed.folderId)
       ? feed.folderId
@@ -131,8 +169,23 @@ export function addSubscription(
         folderId,
         ...(siteUrl ? { siteUrl } : {}),
         addedAt: now,
+        ...(watch ? { watch } : {}),
       },
     ],
+  };
+}
+
+/** Troca só o `watch` da assinatura do id; passar do WATCH_LIMIT devolve a biblioteca igual. */
+export function setWatch(library: FeedsLibrary, id: string, watch: FeedWatch): FeedsLibrary {
+  const next = parseWatch(watch);
+  const target = library.subscriptions.find((sub) => sub.id === id);
+  if (!next || !target) return library;
+  if (!target.watch && watchedCount(library) >= WATCH_LIMIT) return library;
+  return {
+    ...library,
+    subscriptions: library.subscriptions.map((sub) =>
+      sub.id === id ? { ...sub, watch: next } : sub,
+    ),
   };
 }
 

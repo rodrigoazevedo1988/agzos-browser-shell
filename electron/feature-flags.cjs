@@ -63,6 +63,8 @@ const FLAG_DEFAULTS = Object.freeze({
   tab_groups_v2: true,
   // 5.5: "Renomear guia" (nome próprio na barra, guardado na sessão).
   tab_rename: true,
+  // 5.5.6: monitor de páginas sem RSS
+  page_watch: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
