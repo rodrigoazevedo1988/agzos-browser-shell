@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
 
-import { previewWatch, subscribeWatch, teachWhenReady, updateWatch } from "./actions";
+import { previewWatch, subscribeWatch, startTeach, updateWatch } from "./actions";
 import { feedErrorText, type PageWatchItem } from "./bridge";
 import type { FeedWatch } from "./model";
 import { patchWatchDraft, setWatchDraft, type WatchDraft } from "./watch-draft";
@@ -91,12 +91,9 @@ export function WatchPanel({
     if (!desktop || teachTab !== undefined) return;
     const tabId = onOpenForTeach(url);
     patchWatchDraft({ teachTab: tabId });
-    void teachWhenReady(desktop, tabId).then((ok) => {
-      if (!ok) {
-        patchWatchDraft({ teachTab: undefined });
-        onNotice("Não foi possível ligar a escolha de itens nessa guia.");
-      }
-    });
+    startTeach(desktop, tabId, () =>
+      onNotice("Não foi possível ligar a escolha de itens nessa guia."),
+    );
   };
 
   const watchOf = (): FeedWatch => ({
@@ -123,7 +120,9 @@ export function WatchPanel({
           onNotice(result.message);
           return;
         }
-        onNotice(`Monitorando: ${result.title}.`);
+        onNotice(
+          result.already ? `Você já assina "${result.title}".` : `Monitorando: ${result.title}.`,
+        );
       }
       setWatchDraft(null);
       onSaved(url);
@@ -168,7 +167,7 @@ export function WatchPanel({
       )}
       {teachTab === undefined && preview.state === "ok" && (
         <ul className="feeds-watch-cards">
-          {preview.items.map((item) => {
+          {preview.items.slice(0, 5).map((item) => {
             const image = imageOf(item.image);
             return (
               <li key={item.key} className="feeds-watch-card">

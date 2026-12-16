@@ -3,8 +3,9 @@
 import type { DesktopBridge } from "@/features/browser/desktop";
 
 import { feedErrorText, type PageWatchResult } from "./bridge";
-import { addSubscription, setWatch, type FeedWatch } from "./model";
+import { addSubscription, setRead, setWatch, type FeedWatch } from "./model";
 import { updateFeedsLibrary } from "./store";
+import { getWatchDraft, patchWatchDraft } from "./watch-draft";
 
 export type SubscribeResult =
   | { ok: true; title: string; url: string; already: boolean }
@@ -45,7 +46,8 @@ export async function previewWatch(
 }
 
 export type SubscribeWatchResult =
-  { ok: true; title: string; url: string } | { ok: false; message: string; error: string };
+  | { ok: true; title: string; url: string; already?: boolean }
+  | { ok: false; message: string; error: string };
 
 /** Grava a assinatura com `watch` e pede a primeira leitura (a base: nada vira "novo"). */
 export async function subscribeWatch(
@@ -58,18 +60,30 @@ export async function subscribeWatch(
   if (!desktop) return { ok: false, message: feedErrorText("window"), error: "window" };
   const name = title?.trim() || hostName(url);
   let limited = false;
+  let already = false;
   const saved = await updateFeedsLibrary((library) => {
-    // A página já assinada vira edição do `watch`.
+    // Já assinada: se for RSS comum não vira monitor (sem conversão); se já é monitor, edita.
     const known = library.subscriptions.find((sub) => sub.url === url);
+    if (known && !known.watch) {
+      already = true;
+      return library;
+    }
     const next = known
       ? setWatch(library, known.id, watch)
       : addSubscription(library, { url, title: name, siteUrl: url, folderId, watch }, Date.now());
     limited = next === library;
     return next;
   });
+  if (already) return { ok: true, title: name, url, already: true };
   if (limited) return { ok: false, message: feedErrorText("limit"), error: "limit" };
   if (!saved) return { ok: false, message: "Não foi possível gravar a assinatura.", error: "save" };
-  await desktop.pageWatchCheck(url).catch(() => null);
+  const first = await desktop.pageWatchCheck(url).catch(() => null);
+  // A primeira checagem é a base: os itens dela já entram como lidos.
+  if (first?.ok) {
+    const snapshot = await desktop.feedsItems().catch(() => null);
+    const ids = snapshot?.items.filter((item) => item.feedUrl === url).map((item) => item.id) ?? [];
+    if (ids.length) await updateFeedsLibrary((library) => setRead(library, ids, true));
+  }
   return { ok: true, title: name, url };
 }
 
@@ -99,11 +113,23 @@ function hostName(url: string) {
  * até a guia aceitar. Roda fora do React: a página de Feeds sai da tela quando a guia abre.
  */
 export async function teachWhenReady(desktop: DesktopBridge, tabId: number): Promise<boolean> {
+  const current = () => getWatchDraft()?.teachTab === tabId;
   await new Promise((resolve) => setTimeout(resolve, 2500));
   for (let attempt = 0; attempt < 8; attempt += 1) {
+    // Cancelou, trocou de rascunho ou a guia já respondeu: não arma mais nada.
+    if (!current()) return true;
     const result = await desktop.pageWatchTeach(tabId).catch(() => null);
     if (result?.ok) return true;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  return false;
+  return !current();
+}
+
+/** Abre o modo ensinar e, se falhar, limpa `teachTab` só se o rascunho ainda for este. */
+export function startTeach(desktop: DesktopBridge, tabId: number, onFail: () => void) {
+  void teachWhenReady(desktop, tabId).then((ok) => {
+    if (ok || getWatchDraft()?.teachTab !== tabId) return;
+    patchWatchDraft({ teachTab: undefined });
+    onFail();
+  });
 }

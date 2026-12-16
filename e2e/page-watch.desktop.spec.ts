@@ -136,7 +136,7 @@ test("monitorar página estática: assina, vê item novo e recebe um aviso", asy
     blogCount = 5;
     await feeds.getByRole("button", { name: "Checar agora" }).click();
     await expect(feeds.locator(".feeds-item")).toHaveCount(5, { timeout: 30_000 });
-    await expect(nav.getByRole("button", { name: /Não lidos/ })).toContainText("5");
+    await expect(nav.getByRole("button", { name: /Não lidos/ })).toContainText("1");
     await expect(feeds.locator(".feeds-item", { hasText: "Post número 5" })).toHaveClass(/unread/);
     expect(await notices(window)).toBe(1);
 

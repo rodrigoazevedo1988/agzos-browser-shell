@@ -49,3 +49,6 @@ export function applyTaught(payload: { tabId: number; selector?: string; count?:
   );
   return Boolean(payload.selector);
 }
+
+/** A guia é a que o rascunho abriu para ensinar. */
+export const isTeachTab = (tabId: number) => draft?.teachTab === tabId;

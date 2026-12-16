@@ -11,7 +11,7 @@ import { subscribeFeed } from "@/features/feeds/actions";
 import type { PageFeed } from "@/features/feeds/bridge";
 import { FEEDS_TITLE, FEEDS_URL } from "@/features/feeds/model";
 import { useFeedsLibrary } from "@/features/feeds/store";
-import { applyTaught, setWatchDraft } from "@/features/feeds/watch-draft";
+import { applyTaught, isTeachTab, setWatchDraft } from "@/features/feeds/watch-draft";
 
 import type { DesktopBridge } from "./desktop";
 import type { FeatureFlags } from "./desktop-v48";
@@ -103,6 +103,7 @@ export function useV54FeedsShell({
   useEffect(() => {
     if (!desktop || !watchEnabled) return;
     return desktop.onPageWatchTaught((payload) => {
+      if (!isTeachTab(payload.tabId)) return;
       if ("cancel" in payload) {
         applyTaught({ tabId: payload.tabId });
         setNotice("Escolha de itens cancelada.");

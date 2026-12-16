@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
 import { cn } from "@/lib/utils";
 
-import { offersWatch, subscribeFeed, teachWhenReady, updateWatch } from "./actions";
+import { offersWatch, subscribeFeed, startTeach, updateWatch } from "./actions";
 import { feedErrorText, type FeedItem, type FeedItemContent } from "./bridge";
 import { FeedContent } from "./content";
 import {
@@ -34,7 +34,7 @@ import {
   type FeedSubscription,
 } from "./model";
 import { useFeedItems, useFeedsLibrary } from "./store";
-import { patchWatchDraft, setWatchDraft, useWatchDraft } from "./watch-draft";
+import { setWatchDraft, useWatchDraft } from "./watch-draft";
 import { EveryPicker, WatchPanel } from "./watch-panel";
 
 /** O que a lista mostra: tudo, só não lidos, uma pasta ou um feed. */
@@ -686,12 +686,9 @@ function WatchEdit({
     if (!desktop || !onOpenForTeach) return;
     const tabId = onOpenForTeach(sub.url);
     setWatchDraft({ url: sub.url, every: watch.every, editId: sub.id, teachTab: tabId });
-    void teachWhenReady(desktop, tabId).then((ok) => {
-      if (!ok) {
-        patchWatchDraft({ teachTab: undefined });
-        onNotice("Não foi possível ligar a escolha de itens nessa guia.");
-      }
-    });
+    startTeach(desktop, tabId, () =>
+      onNotice("Não foi possível ligar a escolha de itens nessa guia."),
+    );
   };
   const checkNow = async () => {
     if (!desktop || checking) return;
