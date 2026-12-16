@@ -61,6 +61,7 @@ export async function subscribeWatch(
   const name = title?.trim() || hostName(url);
   let limited = false;
   let already = false;
+  let isNew = false;
   const saved = await updateFeedsLibrary((library) => {
     // Já assinada: se for RSS comum não vira monitor (sem conversão); se já é monitor, edita.
     const known = library.subscriptions.find((sub) => sub.url === url);
@@ -68,6 +69,7 @@ export async function subscribeWatch(
       already = true;
       return library;
     }
+    isNew = !known;
     const next = known
       ? setWatch(library, known.id, watch)
       : addSubscription(library, { url, title: name, siteUrl: url, folderId, watch }, Date.now());
@@ -78,8 +80,9 @@ export async function subscribeWatch(
   if (limited) return { ok: false, message: feedErrorText("limit"), error: "limit" };
   if (!saved) return { ok: false, message: "Não foi possível gravar a assinatura.", error: "save" };
   const first = await desktop.pageWatchCheck(url).catch(() => null);
-  // A primeira checagem é a base: os itens dela já entram como lidos.
-  if (first?.ok) {
+  // Só na assinatura nova a primeira checagem é a base (itens já lidos); reassinar um
+  // monitor existente não apaga os não lidos.
+  if (isNew && first?.ok) {
     const snapshot = await desktop.feedsItems().catch(() => null);
     const ids = snapshot?.items.filter((item) => item.feedUrl === url).map((item) => item.id) ?? [];
     if (ids.length) await updateFeedsLibrary((library) => setRead(library, ids, true));
