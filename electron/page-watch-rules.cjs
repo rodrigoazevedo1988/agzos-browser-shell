@@ -437,13 +437,22 @@ function createMatcher(steps) {
 
 // --- Item a partir de um bloco do DOM ---
 
+const DATE_MIN = Date.UTC(2000, 0, 1);
+const DATE_SLACK = 2 * 24 * 3600 * 1000;
+
+/** Só datas plausíveis (2000-01-01 até agora + 2 dias): nunca inventa nem aceita lixo. */
 function dateOf(value) {
+  const inRange = (time) =>
+    Number.isFinite(time) && time >= DATE_MIN && time <= Date.now() + DATE_SLACK ? time : undefined;
   if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 0 ? (value < 1e11 ? value * 1000 : value) : undefined;
+    // Abaixo de 1e11 é segundos (1e11 s seria o ano 5138); acima, milissegundos.
+    return inRange(value > 0 && value < 1e11 ? value * 1000 : value);
   }
   if (typeof value === "string" && value.trim()) {
-    const time = Date.parse(value.trim());
-    return Number.isFinite(time) ? time : undefined;
+    const text = value.trim();
+    if (/^\d{9,13}$/.test(text)) return dateOf(Number(text));
+    if (/^\d+(\.\d+)?$/.test(text)) return undefined;
+    return inRange(Date.parse(text));
   }
   return undefined;
 }
@@ -466,6 +475,34 @@ function imageOfEl(img, pageUrl) {
   return undefined;
 }
 
+/** `background-image:url(...)` (aspas opcionais) de um atributo style. */
+function backgroundOfEl(el, pageUrl) {
+  const style = el.attrs.style;
+  if (!style || style.length > 2000) return undefined;
+  const match = /background(?:-image)?\s*:[^;]*?url\(\s*(["']?)([^"')]+)\1\s*\)/i.exec(style);
+  if (!match || match[2].startsWith("data:")) return undefined;
+  return httpUrl(match[2].trim(), pageUrl);
+}
+
+/** Imagem do bloco: `<img>`/`<source>` (src, data-src, srcset...) e, sem eles, fundo por style. */
+function blockImage(block, pageUrl) {
+  let img = null;
+  let image;
+  let background;
+  for (const el of elements(block, MAX_BLOCK_NODES)) {
+    if (el.tag === "img" || el.tag === "source") {
+      const found = imageOfEl(el, pageUrl);
+      if (el.tag === "img" && !img) img = el;
+      if (found) {
+        image = found;
+        break;
+      }
+    }
+    if (!background) background = backgroundOfEl(el, pageUrl);
+  }
+  return { img, image: image || background };
+}
+
 function itemOfBlock(block, pageUrl) {
   const validLink = (el) => {
     if (el.tag !== "a" || !el.attrs.href) return false;
@@ -475,8 +512,7 @@ function itemOfBlock(block, pageUrl) {
   const heading = firstEl(block, (el) => /^h[1-6]$/.test(el.tag));
   const anchor = (heading && firstEl(heading, validLink)) || firstEl(block, validLink);
   const url = anchor ? httpUrl(anchor.attrs.href, pageUrl) : undefined;
-  const img = firstEl(block, (el) => el.tag === "img");
-  const image = img ? imageOfEl(img, pageUrl) : undefined;
+  const { img, image } = blockImage(block, pageUrl);
   if (!url && !image) return null;
   const title =
     clip(heading ? textOf(heading) : "") ||
@@ -496,6 +532,16 @@ function itemOfBlock(block, pageUrl) {
   return item.key ? item : null;
 }
 
+// Id numérico de itens de JSON (só inteiro ou texto só de dígitos), para ordenar sem data.
+const numericIds = new WeakMap();
+
+const FINISH_POOL = 5000;
+
+/**
+ * Tira repetidos, põe os mais novos primeiro e só então corta em 100 (listas em JSON vêm
+ * muitas vezes do mais antigo para o mais novo): por `published` se >= 80 % têm, senão por id
+ * numérico se >= 80 % têm, senão a ordem do documento. Cada item ganha `rank` (0 = mais novo).
+ */
 function finish(items) {
   const seen = new Set();
   const out = [];
@@ -503,9 +549,26 @@ function finish(items) {
     if (!item || !item.key || seen.has(item.key)) continue;
     seen.add(item.key);
     out.push(item);
-    if (out.length >= MAX_ITEMS) break;
+    if (out.length >= FINISH_POOL) break;
   }
-  return out;
+  const share = (test) => out.filter(test).length >= out.length * 0.8;
+  let value = null;
+  if (out.length && share((item) => typeof item.published === "number")) {
+    value = (item) => (typeof item.published === "number" ? item.published : -Infinity);
+  } else if (out.length && share((item) => numericIds.has(item))) {
+    value = (item) => (numericIds.has(item) ? numericIds.get(item) : -Infinity);
+  }
+  const ordered = value
+    ? out
+        .map((item, at) => ({ item, at, v: value(item) }))
+        .sort((a, b) => (a.v === b.v ? a.at - b.at : b.v > a.v ? 1 : -1))
+        .map((entry) => entry.item)
+    : out;
+  const top = ordered.slice(0, MAX_ITEMS);
+  top.forEach((item, index) => {
+    item.rank = index;
+  });
+  return top;
 }
 
 function fromSelector(root, selector, pageUrl) {
@@ -557,6 +620,11 @@ const DATE_FIELDS = [
   "date",
   "created",
   "createdAt",
+  "timestamp",
+  "uploaded",
+  "added",
+  "date_added",
+  "postedAt",
 ];
 const ID_FIELDS = ["id", "pid", "slug", "uuid"];
 
@@ -567,6 +635,88 @@ function pick(obj, names) {
     if (typeof value === "number" && Number.isFinite(value)) return value;
   }
   return undefined;
+}
+
+/** Primeiro campo de data com valor plausível (número fora da faixa não bloqueia os seguintes). */
+function dateField(obj) {
+  for (const name of DATE_FIELDS) {
+    const time = dateOf(obj[name]);
+    if (time) return time;
+  }
+  return undefined;
+}
+
+// Ajuste por site: sites cujo JSON embutido lista só ids (sem título, url nem imagem) e cujos
+// endereços de miniatura/arquivo seguem um molde. Chave = host sem "www."; `{id}` vem de
+// `idField` e as demais variáveis do objeto raiz do mesmo bloco JSON. É só dado: sites novos
+// entram aqui, sem código novo espalhado.
+const SITE_HINTS = {
+  "wikifeet.com": {
+    idField: "pid",
+    image: "https://thumbs.wikifeet.com/{id}.jpg",
+    url: "https://pics.wikifeet.com/{cname}-Feet-{id}.jpg",
+    vars: { cname: { jsonPath: ["cname"], transform: "dashName" } },
+  },
+};
+
+const HINT_TRANSFORMS = {
+  dashName: (text) =>
+    text
+      .trim()
+      .replace(/\s+/g, "-")
+      .replace(/[^A-Za-z-]/g, ""),
+};
+
+function hintOf(pageUrl) {
+  try {
+    const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
+    return Object.prototype.hasOwnProperty.call(SITE_HINTS, host) ? SITE_HINTS[host] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve as variáveis do molde no objeto raiz; as que faltam ficam de fora. */
+function hintVars(hint, rootValue) {
+  const vars = {};
+  const raw = {};
+  for (const [name, spec] of Object.entries(hint.vars || {})) {
+    let at = rootValue;
+    for (const key of spec.jsonPath) at = isPlain(at) ? at[key] : undefined;
+    if (typeof at !== "string" || !at.trim()) continue;
+    const apply = HINT_TRANSFORMS[spec.transform];
+    const text = apply ? apply(at) : at.trim();
+    if (text) {
+      vars[name] = text;
+      raw[name] = clip(at);
+    }
+  }
+  return { vars, raw };
+}
+
+function fillTemplate(template, values) {
+  let missing = false;
+  const out = template.replace(/\{(\w+)\}/g, (_all, name) => {
+    if (values[name] === undefined) missing = true;
+    return values[name] ?? "";
+  });
+  return missing ? undefined : out;
+}
+
+/** Aplica o molde do site a um item que só tem id (não mexe no que a página já trouxe). */
+function applyHint(item, entry, hint, resolved, pageUrl) {
+  const idValue = entry[hint.idField];
+  if (typeof idValue !== "string" && typeof idValue !== "number") return;
+  const id = String(idValue);
+  if (!/^[\w-]{1,40}$/.test(id)) return;
+  const values = { ...resolved.vars, id };
+  if (!item.image && hint.image) {
+    const image = httpUrl(fillTemplate(hint.image, values) || "", pageUrl);
+    if (image) item.image = image;
+  }
+  const url = hint.url ? httpUrl(fillTemplate(hint.url, values) || "", pageUrl) : undefined;
+  if (url) item.url = url;
+  if (!item.title && resolved.raw.cname) item.title = clip(`${resolved.raw.cname} · #${id}`);
 }
 
 function imageField(obj, pageUrl) {
@@ -629,8 +779,14 @@ function itemOfObject(input, pageUrl) {
   if (title) item.title = title;
   if (image) item.image = image;
   if (text) item.text = text;
-  const published = dateOf(pick(obj, DATE_FIELDS));
+  const published = dateField(obj);
   if (published) item.published = published;
+  if (
+    (typeof idValue === "number" && Number.isSafeInteger(idValue) && idValue >= 0) ||
+    (typeof idValue === "string" && /^\d{1,15}$/.test(idValue))
+  ) {
+    numericIds.set(item, Number(idValue));
+  }
   return item;
 }
 
@@ -722,10 +878,18 @@ function biggestArray(value) {
 
 function fromJson(scripts, pageUrl) {
   let best = [];
+  const hint = hintOf(pageUrl);
   for (const value of jsonBlocks(scripts)) {
     const array = biggestArray(value);
     if (!array) continue;
-    const items = finish(array.map((entry) => itemOfObject(entry, pageUrl)));
+    const resolved = hint ? hintVars(hint, value) : null;
+    const items = finish(
+      array.map((entry) => {
+        const item = itemOfObject(entry, pageUrl);
+        if (item && hint) applyHint(item, entry, hint, resolved, pageUrl);
+        return item;
+      }),
+    );
     if (items.length > best.length) best = items;
   }
   return best;
@@ -837,22 +1001,30 @@ function fromDom(root, pageUrl) {
   return best;
 }
 
-/** Extrai os itens da página; a ordem das fontes está na spec. Nunca lança. */
+/** Item sem título e sem imagem quase não diz nada: o serviço tenta a rota navegador. */
+function isPoor(items) {
+  return (
+    items.length > 0 && items.filter((item) => !item.title && !item.image).length * 2 > items.length
+  );
+}
+
+/** Extrai os itens da página (mais novos primeiro, com `rank`); a ordem das fontes está na spec. Nunca lança. */
 function extractItems(html, pageUrl, selector) {
-  const none = { items: [], source: "none" };
+  const none = { items: [], source: "none", poor: false };
   try {
     const base = httpUrl(String(pageUrl ?? ""));
     if (!base) return none;
     const { root, scripts } = parseHtml(html);
+    const done = (items, source) => ({ items, source, poor: isPoor(items) });
     if (typeof selector === "string" && selector.trim()) {
-      return { items: fromSelector(root, selector.trim(), base), source: "selector" };
+      return done(fromSelector(root, selector.trim(), base), "selector");
     }
     const ld = fromJsonLd(scripts, base);
-    if (ld.length) return { items: ld, source: "jsonld" };
+    if (ld.length) return done(ld, "jsonld");
     const json = fromJson(scripts, base);
-    if (json.length) return { items: json, source: "json" };
+    if (json.length) return done(json, "json");
     const dom = fromDom(root, base);
-    if (dom.length) return { items: dom, source: "dom" };
+    if (dom.length) return done(dom, "dom");
     return none;
   } catch {
     return none;

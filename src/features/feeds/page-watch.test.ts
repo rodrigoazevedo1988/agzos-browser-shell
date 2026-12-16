@@ -10,6 +10,7 @@ type RawItem = {
   image?: string;
   text?: string;
   published?: number;
+  rank?: number;
 };
 type PathNode = {
   tag: string;
@@ -25,7 +26,11 @@ const rules = require("../../../electron/page-watch-rules.cjs") as {
     html: string,
     pageUrl: string,
     selector?: string,
-  ): { items: RawItem[]; source: "selector" | "jsonld" | "json" | "dom" | "none" };
+  ): {
+    items: RawItem[];
+    source: "selector" | "jsonld" | "json" | "dom" | "none";
+    poor: boolean;
+  };
   isBlocked(html: string, status?: number): boolean;
   itemKey(
     raw: { url?: string; id?: string | number; title?: string; image?: string },
@@ -64,9 +69,11 @@ describe("monitor de páginas: regras de extração", () => {
     const out = rules.extractItems(fixture("next.html"), "https://video.example.test/");
     expect(out.source).toBe("json");
     expect(out.items).toHaveLength(8);
-    expect(out.items[2]?.title).toBe("Video 3");
-    expect(out.items[2]?.image).toBe("https://video.example.test/t/3.jpg");
-    expect(out.items[2]?.url).toBe("https://video.example.test/watch/3");
+    // 5.5.7: ids numéricos crescentes no JSON, então o mais novo (maior id) vem primeiro.
+    expect(out.items[0]?.title).toBe("Video 8");
+    expect(out.items[5]?.title).toBe("Video 3");
+    expect(out.items[5]?.image).toBe("https://video.example.test/t/3.jpg");
+    expect(out.items[5]?.url).toBe("https://video.example.test/watch/3");
   });
 
   it("shop: fonte jsonld, 6 itens", () => {
@@ -93,7 +100,7 @@ describe("monitor de páginas: regras de extração", () => {
       "https://example.test/",
       "ul.nada > li",
     );
-    expect(out).toEqual({ items: [], source: "selector" });
+    expect(out).toEqual({ items: [], source: "selector", poor: false });
   });
 
   it("cloudflare: isBlocked true; status 403 com cf-chl também", () => {
@@ -108,6 +115,7 @@ describe("monitor de páginas: regras de extração", () => {
     expect(rules.extractItems(fixture("no-list.html"), "https://example.test/")).toEqual({
       items: [],
       source: "none",
+      poor: false,
     });
   });
 
@@ -117,8 +125,13 @@ describe("monitor de páginas: regras de extração", () => {
     expect(rules.extractItems(html, "https://example.test/x")).toEqual({
       items: [],
       source: "none",
+      poor: false,
     });
-    expect(rules.extractItems("<div", "not a url")).toEqual({ items: [], source: "none" });
+    expect(rules.extractItems("<div", "not a url")).toEqual({
+      items: [],
+      source: "none",
+      poor: false,
+    });
   });
 
   it("itemKey tira utm_source e fbclid", () => {
@@ -217,5 +230,97 @@ describe("monitor de páginas: ajustes do modo ensinar", () => {
     expect(teach).toContain('removeEventListener("mousedown", onSwallow');
     expect(page.extractSource()).toContain("window.scrollTo(x0, y0)");
     expect(() => new Function(`return ${teach}`)).not.toThrow();
+  });
+});
+
+describe("monitor de páginas: mais novos primeiro, imagens e datas (5.5.7)", () => {
+  const gallery = fixture("gallery-ids.html");
+  const maxPid = 5000 + 149 * 3;
+
+  it("site com molde: 100 mais novos, imagem, url e título pelo molde", () => {
+    const out = rules.extractItems(gallery, "https://wikifeet.com/Fulana_Exemplo");
+    expect(out.source).toBe("json");
+    expect(out.items).toHaveLength(100);
+    expect(out.poor).toBe(false);
+    const first = out.items[0];
+    expect(first?.key).toBe(String(maxPid));
+    expect(first?.image).toBe(`https://thumbs.wikifeet.com/${maxPid}.jpg`);
+    expect(first?.url).toBe(`https://pics.wikifeet.com/Fulana-Exemplo-Feet-${maxPid}.jpg`);
+    expect(first?.title).toBe(`Fulana Exemplo · #${maxPid}`);
+    expect(out.items.map((item) => item.rank)).toEqual(Array.from({ length: 100 }, (_, i) => i));
+    // Os três itens `new` são os três maiores pids.
+    expect(out.items.slice(0, 3).map((item) => item.key)).toEqual([
+      String(maxPid),
+      String(maxPid - 3),
+      String(maxPid - 6),
+    ]);
+  });
+
+  it("mesmo HTML em outro host: mais novos primeiro, sem imagem, poor", () => {
+    const out = rules.extractItems(gallery, "https://example.test/Fulana_Exemplo");
+    expect(out.items).toHaveLength(100);
+    expect(out.items[0]?.key).toBe(String(maxPid));
+    expect(out.items[0]?.image).toBeUndefined();
+    expect(out.poor).toBe(true);
+  });
+
+  it("DOM: background-image e data-src viram imagem", () => {
+    const html = `<ul>${[1, 2, 3]
+      .map(
+        (n) =>
+          `<li class="card"><a href="/p/${n}">Item ${n}</a><div style="background-image: url('/bg/${n}.jpg')"></div></li>`,
+      )
+      .join("")}</ul>
+      <ul>${[1, 2, 3]
+        .map(
+          (n) =>
+            `<li class="other"><a href="/q/${n}"><img data-src="/lazy/${n}.jpg" alt="Q${n}"></a></li>`,
+        )
+        .join("")}</ul>`;
+    const bg = rules.extractItems(html.split("</ul>")[0] + "</ul>", "https://dom.example.test/");
+    expect(bg.items[0]?.image).toBe("https://dom.example.test/bg/1.jpg");
+    const lazy = rules.extractItems(html.split("</ul>")[1] + "</ul>", "https://dom.example.test/");
+    expect(lazy.items[1]?.image).toBe("https://dom.example.test/lazy/2.jpg");
+  });
+
+  it("JSON com timestamp em segundos e ISO ordena por data; número fora da faixa é ignorado", () => {
+    const data = [
+      { id: "a", title: "A", timestamp: 1700000000 },
+      { id: "b", title: "B", published: "2024-05-01T10:00:00Z" },
+      { id: "c", title: "C", timestamp: 1800000000 },
+      { id: "d", title: "D", timestamp: 5 },
+    ];
+    const html = `<script type="application/json">${JSON.stringify(data)}</script>`;
+    const out = rules.extractItems(html, "https://json.example.test/");
+    // "c" (2027) e "d" (5) estão fora da faixa: só 2/4 com data, fica a ordem do documento.
+    expect(out.items.map((item) => item.key)).toEqual(["a", "b", "c", "d"]);
+    expect(out.items[0]?.published).toBe(1700000000 * 1000);
+    expect(out.items[1]?.published).toBe(Date.parse("2024-05-01T10:00:00Z"));
+    expect(out.items[3]?.published).toBeUndefined();
+    const more = [
+      data[0],
+      data[1],
+      { id: "c", title: "C", timestamp: 1780000000 },
+      { id: "e", title: "E", createdAt: 1600000000000 },
+    ];
+    const sorted = rules.extractItems(
+      `<script type="application/json">${JSON.stringify(more)}</script>`,
+      "https://json.example.test/",
+    );
+    expect(sorted.items.map((item) => item.key)).toEqual(["c", "b", "a", "e"]);
+  });
+
+  it("lista DOM sem datas mantém a ordem do documento, rank crescente", () => {
+    const html = `<ul>${[1, 2, 3, 4]
+      .map((n) => `<li class="r"><a href="/n/${n}">Notícia ${n}</a></li>`)
+      .join("")}</ul>`;
+    const out = rules.extractItems(html, "https://dom.example.test/");
+    expect(out.items.map((item) => item.title)).toEqual([
+      "Notícia 1",
+      "Notícia 2",
+      "Notícia 3",
+      "Notícia 4",
+    ]);
+    expect(out.items.map((item) => item.rank)).toEqual([0, 1, 2, 3]);
   });
 });
