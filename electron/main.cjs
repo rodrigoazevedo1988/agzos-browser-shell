@@ -187,11 +187,13 @@ const {
   icnsFromPngs,
   icoFromPngs,
   iconCandidates,
+  hasManifestLink,
   installability,
   linuxDesktopEntry,
   macBundleFiles,
   parseManifest,
   pwaArgOf,
+  recordFromCatalog,
   scopeContains,
   pwaIconFile,
   shortcutPaths,
@@ -9611,6 +9613,17 @@ async function installPwa(ctx, tabId) {
     return { ok: true, id: manifest.id, opened: true };
   }
   const image = await fetchPwaIcon(info.session, manifest.icons);
+  const result = await installPwaRecord(ctx, manifest, image);
+  if (result.ok) emitPwa(contents);
+  return result;
+}
+
+/**
+ * Cauda comum da instalação: confirmação, atalhos/app do Mac, registro e abertura. `manifest`
+ * traz id, name, startUrl, scope, origin, themeColor, backgroundColor e display (manifesto lido
+ * da guia ou registro montado do catálogo); `image` é o ícone já como NativeImage.
+ */
+async function installPwaRecord(ctx, manifest, image, { agzosService = null } = {}) {
   if (!skipPwaConfirm()) {
     const { response } = await dialog.showMessageBox(ctx.window, {
       type: "none",
@@ -9639,6 +9652,7 @@ async function installPwa(ctx, tabId) {
     shortcuts: {},
     bounds: null,
     zoom: 0,
+    ...(agzosService ? { agzosService } : {}),
   };
   // Mac (4.8.3): app próprio (clone do Agzos); se a montagem falhar, o lançador de antes.
   if (macPwaAppsOn()) {
@@ -9658,7 +9672,6 @@ async function installPwa(ctx, tabId) {
   }
   pwaStore.put(record);
   broadcast("agzos:pwa-changed", {});
-  emitPwa(contents);
   openPwaWindow(record.id);
   return { ok: true, id: record.id };
 }
@@ -12036,9 +12049,97 @@ function registerServicesIpc() {
     const result = await agzosServicesClient.refresh();
     return { ...result, ...agzosServicesClient.list() };
   });
-  // Task 4 implementa abrir e instalar.
-  for (const channel of ["services:open", "services:install", "services:install-extension"]) {
-    ipcMain.handle(channel, () => ({ ok: false, error: "unsupported" }));
+  const usable = (event, slug) => {
+    if (!shell(event) || !agzosServicesClient || !featureFlags().agzos_services) {
+      return { error: "unsupported" };
+    }
+    if (typeof slug !== "string") return { error: "missing" };
+    const item = agzosServicesClient.item(slug);
+    if (!item) return { error: "missing" };
+    if (item.locked || !item.url) return { error: "locked" };
+    return { item };
+  };
+  const installedOf = (slug) => pwaStore?.list().find((entry) => entry.agzosService === slug);
+
+  ipcMain.handle("services:open", (event, { slug, mode } = {}) => {
+    const found = usable(event, slug);
+    if (found.error) return { ok: false, error: found.error };
+    const { item } = found;
+    const ctx = ctxOfEvent(event);
+    const how = ["tab", "panel", "pwa"].includes(mode) ? mode : item.openMode;
+    if (how === "panel") {
+      if (!item.allowPanel) return { ok: false, error: "no-panel" };
+      return {
+        ok: true,
+        panel: { id: `svc-${item.slug}`, name: item.name, url: item.url, icon: item.icon ?? null },
+      };
+    }
+    if (how === "pwa") {
+      const record = installedOf(item.slug);
+      if (record && openPwaWindow(record.id)) return { ok: true, opened: "pwa" };
+      send(ctx, "agzos:open-request", { url: item.url });
+      return { ok: true, opened: "tab", installable: true };
+    }
+    send(ctx, "agzos:open-request", { url: item.url });
+    return { ok: true, opened: "tab" };
+  });
+
+  ipcMain.handle("services:install", async (event, { slug } = {}) => {
+    const found = usable(event, slug);
+    if (found.error) return { ok: false, error: found.error };
+    const { item } = found;
+    const ctx = ctxOfEvent(event);
+    try {
+      const record = recordFromCatalog(item);
+      if (!record) return { ok: false, error: "invalid" };
+      const existing = installedOf(item.slug) ?? pwaStore?.get(record.id);
+      if (existing && openPwaWindow(existing.id))
+        return { ok: true, id: existing.id, opened: true };
+      // Site com manifesto próprio segue o caminho da guia (pwa:check / pwa:install).
+      if (await pageHasManifest(item.url)) {
+        send(ctx, "agzos:open-request", { url: item.url });
+        return { ok: true, viaTab: true };
+      }
+      let image = nativeImage.createFromDataURL(
+        typeof item.icon === "string" && item.icon.startsWith("data:image/png") ? item.icon : "",
+      );
+      if (image.isEmpty()) {
+        image = nativeImage.createFromPath(path.join(__dirname, "icons", "icon.png"));
+      }
+      return await installPwaRecord(ctx, record, image, { agzosService: item.slug });
+    } catch (error) {
+      console.error("Agzos: serviços: instalar falhou.", error?.message ?? error);
+      return { ok: false, error: "failed" };
+    }
+  });
+
+  ipcMain.handle("services:install-extension", async (event, { slug } = {}) => {
+    const found = usable(event, slug);
+    if (found.error) return { ok: false, error: found.error };
+    if (!extensions) return { ok: false, error: "unsupported" };
+    const { item } = found;
+    if (item.extensionStoreId) {
+      return extensionsChanged(extensions.installFromStore(item.extensionStoreId));
+    }
+    if (item.extensionCrxUrl) {
+      return extensionsChanged(extensions.installFromCrxUrl(item.extensionCrxUrl));
+    }
+    return { ok: false, error: "no-extension" };
+  });
+}
+
+/** O HTML inicial do site declara `<link rel="manifest">`? Sem rede ou com erro: não. */
+async function pageHasManifest(url) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 6000);
+  try {
+    const response = await net.fetch(url, { signal: ac.signal });
+    if (!response.ok) return false;
+    return hasManifestLink((await response.text()).slice(0, 262_144));
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -350,9 +350,18 @@ function createExtensions({
       return { ok: false, error: [204, 404].includes(error?.status) ? "notfound" : "download" };
     }
     if (!data?.length) return { ok: false, error: "notfound" };
+    return writeCrx(data, dir, storeId);
+  }
+
+  /**
+   * .crx já baixado → pasta `dir`. Com `expectedId` vale só a prova cujo id é esse (loja);
+   * sem ele (pacote de endereço próprio) exige ao menos uma chave de autor.
+   */
+  function writeCrx(data, dir, expectedId) {
     let crx;
     try {
-      crx = parseCrx(data, storeId);
+      crx = parseCrx(data, expectedId);
+      if (!expectedId && !crx.publicKey) throw new Error("proof");
     } catch (error) {
       return { ok: false, error: error?.message === "proof" ? "proof" : "package" };
     }
@@ -384,7 +393,7 @@ function createExtensions({
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: "write" };
     }
-    return { ok: true };
+    return { ok: true, publicKey: crx.publicKey };
   }
 
   /**
@@ -503,6 +512,36 @@ function createExtensions({
       const fetched = await fetchStore(storeId, dir);
       if (!fetched.ok) return fetched;
       const result = await add(dir, { source: "store", storeId });
+      if (!result.ok) {
+        records = records.filter((record) => record.dir !== dir);
+        save();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      return result;
+    },
+    /** 5.5.8: .crx de endereço próprio (https), com o mesmo exame de pacote da loja. */
+    async installFromCrxUrl(url) {
+      let parsed;
+      try {
+        parsed = new URL(String(url));
+      } catch {
+        return { ok: false, error: "url" };
+      }
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+        return { ok: false, error: "url" };
+      }
+      let data;
+      try {
+        data = await download(parsed.href);
+      } catch {
+        return { ok: false, error: "download" };
+      }
+      if (!data?.length) return { ok: false, error: "download" };
+      const dir = path.join(extensionsDir, `crx-${hash(parsed.href).slice(0, 16)}`);
+      if (find(dir)) return { ok: false, error: "exists" };
+      const written = writeCrx(data, dir, null);
+      if (!written.ok) return written;
+      const result = await add(dir, { source: "store", storeId: null });
       if (!result.ok) {
         records = records.filter((record) => record.dir !== dir);
         save();

@@ -295,6 +295,52 @@ function shortcutPaths({ platform, home, env, name, id }) {
 
 // --- Lista dos apps instalados (meta:pwaApps) ---
 
+const SERVICE_SLUG_RE = /^[a-z0-9-]{2,26}$/;
+
+/**
+ * 5.5.8: app a partir de um item do catálogo cujo site não tem manifesto. O ícone do catálogo
+ * é um data: PNG (o `parseManifest` só aceita http(s)), então o registro sai direto do item e
+ * o ícone segue à parte como NativeImage. Devolve null se a URL não presta.
+ */
+function recordFromCatalog(item, now = Date.now()) {
+  if (!isObject(item) || item.locked || typeof item.url !== "string") return null;
+  if (typeof item.slug !== "string" || !SERVICE_SLUG_RE.test(item.slug)) return null;
+  const startUrl = resolveUrl(item.url);
+  if (!startUrl || startUrl.protocol !== "https:") return null;
+  const start = startUrl.href;
+  let scope = new URL(".", startUrl).href;
+  const wanted = typeof item.scope === "string" ? resolveUrl(item.scope) : null;
+  if (wanted && wanted.origin === startUrl.origin && scopeContains(wanted.href, start)) {
+    scope = wanted.href;
+  }
+  return {
+    id: appIdOf(start),
+    name: String(item.name ?? "").slice(0, 80) || startUrl.hostname,
+    startUrl: start,
+    scope,
+    origin: startUrl.origin,
+    themeColor: null,
+    backgroundColor: null,
+    display: "standalone",
+    installedAt: now,
+    shortcuts: {},
+    bounds: null,
+    zoom: 0,
+    agzosService: item.slug,
+  };
+}
+
+/** A página declara um manifesto (`<link rel="manifest">`)? Só olha o texto, nada executa. */
+function hasManifestLink(html) {
+  const head = String(html ?? "").slice(0, 262_144);
+  for (const tag of head.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const value = (rel?.[1] ?? rel?.[2] ?? rel?.[3] ?? "").toLowerCase().split(/\s+/);
+    if (value.includes("manifest")) return true;
+  }
+  return false;
+}
+
 function parseApps(value) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
@@ -319,6 +365,10 @@ function parseApps(value) {
       zoom: Number.isFinite(item.zoom) ? Math.max(-8, Math.min(8, item.zoom)) : 0,
       // 4.8.5: Picture-in-Picture ao minimizar (desligado por padrão; só `true` liga).
       autoPip: item.autoPip === true,
+      // 5.5.8: app que veio do catálogo de Serviços Agzos.
+      ...(typeof item.agzosService === "string" && SERVICE_SLUG_RE.test(item.agzosService)
+        ? { agzosService: item.agzosService }
+        : {}),
     });
     if (result.length >= MAX_APPS) break;
   }
@@ -381,6 +431,7 @@ module.exports = {
   appIdOf,
   createPwaStore,
   fileNameOf,
+  hasManifestLink,
   hexColor,
   icnsFromPngs,
   icoFromPngs,
@@ -393,6 +444,7 @@ module.exports = {
   parseManifest,
   pwaArgOf,
   pwaIconFile,
+  recordFromCatalog,
   scopeContains,
   shortcutPaths,
   writeMacBundle,
