@@ -32,6 +32,7 @@ function createAgzosServices({
   log = (message) => console.log(message),
 }) {
   let running = null;
+  let runningEmail = null;
   let timer = null;
 
   function stored() {
@@ -128,6 +129,8 @@ function createAgzosServices({
     if (account.state()?.email !== state.email) return { ok: false, error: "account-changed" };
     if (result.status === 304) {
       if (cache) database.setMeta(META_KEY, { ...cache, fetchedAt: now() });
+      // "Atualizado há X" muda na tela; as flags não mudaram.
+      onChange({ flags: false });
       return { ok: true };
     }
     if (!isObject(result.data)) return { ok: false, error: OFFLINE };
@@ -153,12 +156,28 @@ function createAgzosServices({
   }
 
   function refresh() {
-    running ??= run()
-      .catch(() => ({ ok: false, error: OFFLINE }))
-      .finally(() => {
+    const email = account.state()?.email ?? null;
+    // Pedido em andamento de outra conta não serve: a resposta dele será descartada.
+    if (running && runningEmail === email) return running;
+    const previous = running;
+    const start = async () => {
+      if (previous) await previous.catch(() => {});
+      let result = await run().catch(() => ({ ok: false, error: OFFLINE }));
+      // A conta trocou durante o pedido: refaz para a conta atual.
+      if (result.error === "account-changed" && account.state()?.email) {
+        result = await run().catch(() => ({ ok: false, error: OFFLINE }));
+      }
+      return result;
+    };
+    runningEmail = email;
+    const mine = start().finally(() => {
+      if (running === mine) {
         running = null;
-      });
-    return running;
+        runningEmail = null;
+      }
+    });
+    running = mine;
+    return mine;
   }
 
   if (intervalMs > 0) {

@@ -37,6 +37,7 @@ export const FLAG_NAMES: readonly string[] = [
   "reader_clean",
   "paywall_bypass",
   "volume_boost",
+  "tab_groups_v2",
   "tab_rename",
   "page_watch",
   "agzos_services",

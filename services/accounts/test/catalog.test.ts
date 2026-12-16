@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { API_PREFIX, createApp } from "../src/app.ts";
 import {
   FLAG_NAMES,
@@ -298,5 +299,13 @@ describe("validação", () => {
   it("catalogFor devolve vazio de avisos sem dados", () => {
     const { db } = setup();
     expect(catalogFor(db, { plan: "free", email: "a@b.co" }, NOW).notices).toEqual([]);
+  });
+});
+
+describe("flags do navegador", () => {
+  it("a lista do servidor tem os mesmos nomes de electron/feature-flags.cjs", () => {
+    const require = createRequire(import.meta.url);
+    const browser = require("../../../electron/feature-flags.cjs") as { FLAG_NAMES: string[] };
+    expect([...FLAG_NAMES].sort()).toEqual([...browser.FLAG_NAMES].sort());
   });
 });

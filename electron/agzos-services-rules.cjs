@@ -199,7 +199,27 @@ function matchServices(input, items) {
   return found;
 }
 
+const REFRESH_MIN_MS = 30 * 1000;
+
+/** Limite de buscas pedidas pela casca: uma a cada 30 s por chave (e-mail da conta). */
+function createRefreshThrottle({ now = Date.now, minMs = REFRESH_MIN_MS } = {}) {
+  const last = new Map();
+  return {
+    allow(key) {
+      const id = String(key ?? "");
+      const at = now();
+      const before = last.get(id);
+      if (before !== undefined && at - before < minMs) return false;
+      last.clear();
+      last.set(id, at);
+      return true;
+    },
+  };
+}
+
 module.exports = {
+  REFRESH_MIN_MS,
+  createRefreshThrottle,
   MATCH_LIMIT,
   OPEN_MODES,
   PLACEMENTS,

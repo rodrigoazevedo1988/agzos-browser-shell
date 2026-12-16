@@ -127,6 +127,40 @@ function servicesOf(value) {
   };
 }
 
+/** Corpo como bytes; com `maxBytes`, null se o Content-Length ou o corpo lido passar do limite. */
+async function readBytes(response, maxBytes) {
+  if (!(maxBytes > 0)) return new Uint8Array(await response.arrayBuffer());
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  if (!response.body?.getReader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.length > maxBytes ? null : bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
 function createAgzosAccount({
   userDataDir,
   safeStorage,
@@ -266,6 +300,7 @@ function createAgzosAccount({
       type = null,
       reply = "json",
       headers: extraHeaders = null,
+      maxBytes = 0,
     } = {},
   ) {
     const headers = { ...(extraHeaders ?? {}), "X-Agzos-Client": `agzos-browser/${clientVersion}` };
@@ -298,7 +333,8 @@ function createAgzosAccount({
       return { ok: true, status: 304, data: {}, ...(etag ? { etag } : {}) };
     if (response.ok && reply === "bytes") {
       try {
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        const bytes = await readBytes(response, maxBytes);
+        if (!bytes) return { ok: false, status: 0, error: MESSAGES.invalid, code: "too_big" };
         return { ok: true, status: response.status, bytes, ...(etag ? { etag } : {}) };
       } catch {
         return { ok: false, status: 0, error: MESSAGES.offline };
@@ -532,8 +568,8 @@ function createAgzosAccount({
      * Pedido autenticado só para o main (catálogo de serviços, 5.5.8): `headers` leva o
      * If-None-Match, 304 volta como { ok: true, status: 304 } e `etag` vem na resposta.
      */
-    authedRequest(method, route, { headers = null, reply = "json" } = {}) {
-      return request(method, route, undefined, { auth: true, headers, reply });
+    authedRequest(method, route, { headers = null, reply = "json", maxBytes = 0 } = {}) {
+      return request(method, route, undefined, { auth: true, headers, reply, maxBytes });
     },
 
     async services() {
@@ -569,6 +605,7 @@ function createAgzosAccount({
 }
 
 module.exports = {
+  readBytes,
   DEFAULT_BASE_URL,
   TOKEN_FILE,
   AVATAR_FILE,

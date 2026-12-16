@@ -221,6 +221,7 @@ const {
 } = require("./agzos-account.cjs");
 const googleProfiles = require("./google-profiles.cjs");
 const { createAgzosServices } = require("./agzos-services.cjs");
+const { createRefreshThrottle } = require("./agzos-services-rules.cjs");
 
 const DUCK_AI_URL = "https://duck.ai/chat";
 const PRIVATE_PARTITION = "agzos-anonima";
@@ -11952,7 +11953,6 @@ function purgeRemovedProfiles() {
   profileStore.clearPurge(done);
 }
 
-/** No início (antes das janelas): lista de perfis, limpeza e conferência da sessão. */
 /** PNG/JPEG/WebP por assinatura (o servidor já confere; aqui de novo, sem confiar). */
 function iconTypeOk(bytes) {
   const b = Buffer.from(bytes);
@@ -11972,7 +11972,10 @@ function agzosServicesService() {
     database,
     fetchIcon: async ({ slug, etag }) => {
       const route = `/catalog/icon/${encodeURIComponent(slug)}?v=${encodeURIComponent(etag)}`;
-      const result = await accountService().authedRequest("GET", route, { reply: "bytes" });
+      const result = await accountService().authedRequest("GET", route, {
+        reply: "bytes",
+        maxBytes: ICON_MAX,
+      });
       if (!result?.ok || !result.bytes || result.bytes.length > ICON_MAX) return null;
       if (!iconTypeOk(result.bytes)) return null;
       // Recodifica no main: a casca só recebe o PNG que o nativeImage produziu.
@@ -11993,6 +11996,7 @@ function agzosServicesService() {
   return agzosServicesClient;
 }
 
+/** No início (antes das janelas): lista de perfis, limpeza e conferência da sessão. */
 function startAccounts() {
   if (!pwaHost) agzosServicesService();
   profileStore = googleProfiles.createProfileStore({ database });
@@ -12015,6 +12019,8 @@ function registerServicesIpc() {
       event.senderFrame === event.sender.mainFrame,
     );
   const empty = { items: [], notices: [], fetchedAt: null, loggedIn: false };
+  // No máximo uma busca de rede a cada 30 s por conta; antes disso devolve a lista atual.
+  const throttle = createRefreshThrottle();
   ipcMain.handle("services:list", (event) =>
     shell(event) && agzosServicesClient && featureFlags().agzos_services
       ? agzosServicesClient.list()
@@ -12023,6 +12029,9 @@ function registerServicesIpc() {
   ipcMain.handle("services:refresh", async (event) => {
     if (!shell(event) || !agzosServicesClient || !featureFlags().agzos_services) {
       return { ok: false, error: "unsupported" };
+    }
+    if (!throttle.allow(accountService().state().email)) {
+      return { ok: true, ...agzosServicesClient.list() };
     }
     const result = await agzosServicesClient.refresh();
     return { ...result, ...agzosServicesClient.list() };
