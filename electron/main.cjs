@@ -136,6 +136,7 @@ const paywall = require("./paywall.cjs");
 const { createTranslateService, registerTranslateIpc } = require("./translate-service.cjs");
 const { createNetCapture, sendRequest } = require("./scratchpad.cjs");
 const { POPUP_MEASURE, createExtensions, popupPlacement } = require("./extensions.cjs");
+const { isSafeHttps, readBodyLimited } = require("./crx.cjs");
 const { createTooltip } = require("./tooltip.cjs");
 const { captureFileName, imageFileName, isPngDataUrl } = require("./capture.cjs");
 // 5.5 (bloco I): menu de imagem e visualizador com aviso na página.
@@ -4215,6 +4216,37 @@ function startExtensions() {
           throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
         }
         return Buffer.from(await response.arrayBuffer());
+      },
+      // 5.5.8: .crx de endereço próprio: https em cada salto, sem cookies, 20 MB, 30 s.
+      downloadUrl: async (url) => {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 30_000);
+        try {
+          let target = url;
+          for (let hop = 0; hop < 4; hop += 1) {
+            if (!isSafeHttps(target)) throw new Error("https");
+            const response = await net.fetch(target, {
+              redirect: "manual",
+              credentials: "omit",
+              signal: ac.signal,
+            });
+            const location = response.headers.get("location");
+            if (response.status >= 300 && response.status < 400 && location) {
+              target = new URL(location, target).href;
+              continue;
+            }
+            if (!response.ok) {
+              throw Object.assign(new Error(`HTTP ${response.status}`), {
+                status: response.status,
+              });
+            }
+            if (response.url && !isSafeHttps(response.url)) throw new Error("https");
+            return await readBodyLimited(response, 20 * 1024 * 1024);
+          }
+          throw new Error("redirects");
+        } finally {
+          clearTimeout(timer);
+        }
       },
       fetchText: async (url) => {
         const response = await net.fetch(url);
@@ -12133,9 +12165,12 @@ async function pageHasManifest(url) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 6000);
   try {
-    const response = await net.fetch(url, { signal: ac.signal });
+    const response = await net.fetch(url, { signal: ac.signal, credentials: "omit" });
     if (!response.ok) return false;
-    return hasManifestLink((await response.text()).slice(0, 262_144));
+    // Redirecionou para outra origem: o que vale é a do item, então não conta.
+    if (response.url && new URL(response.url).origin !== new URL(url).origin) return false;
+    const body = await readBodyLimited(response, 256 * 1024, { truncate: true });
+    return hasManifestLink(body.toString("utf8"));
   } catch {
     return false;
   } finally {

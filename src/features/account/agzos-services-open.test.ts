@@ -23,11 +23,19 @@ const rules = require(path.join(electronDir, "agzos-services-rules.cjs")) as {
 };
 const crx = require(path.join(electronDir, "crx.cjs")) as {
   extensionIdOfKey(key: Buffer): string;
+  parseCrx(buffer: Buffer, expectedId?: string | null): { zip: Buffer; publicKey: string };
+  isSafeHttps(value: string): boolean;
+  readBodyLimited(
+    response: unknown,
+    max: number,
+    options?: { truncate?: boolean },
+  ): Promise<Buffer>;
 };
 const extensions = require(path.join(electronDir, "extensions.cjs")) as {
   createExtensions(deps: object): {
     installFromCrxUrl(url: string): Promise<{ ok: boolean; error?: string; id?: string }>;
-    list(): { id: string | null; name: string; loaded: boolean }[];
+    checkUpdates(): Promise<number>;
+    list(): { id: string | null; name: string; loaded: boolean; source: string }[];
   };
 };
 
@@ -161,6 +169,141 @@ describe("installFromCrxUrl", () => {
       ok: false,
       error: "exists",
     });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+const varint = (value: number) => {
+  const bytes: number[] = [];
+  let rest = value;
+  while (rest > 0x7f) {
+    bytes.push((rest & 0x7f) | 0x80);
+    rest >>>= 7;
+  }
+  bytes.push(rest);
+  return Buffer.from(bytes);
+};
+const field = (number: number, data: Buffer) =>
+  Buffer.concat([varint(number * 8 + 2), varint(data.length), data]);
+
+/** CRX3 com provas na ordem dada e, opcionalmente, signed_header_data.crx_id. */
+function crx3(zip: Buffer, keys: Buffer[], crxId?: Buffer) {
+  const parts = keys.map((key) => field(2, field(1, key)));
+  if (crxId) parts.push(field(10000, field(1, crxId)));
+  const header = Buffer.concat(parts);
+  const head = Buffer.alloc(12);
+  head.write("Cr24", 0, "latin1");
+  head.writeUInt32LE(3, 4);
+  head.writeUInt32LE(header.length, 8);
+  return Buffer.concat([head, header, zip]);
+}
+const idBytes = (id: string) =>
+  Buffer.from(
+    [...id].reduce<number[]>((acc, ch, i) => {
+      if (i % 2 === 0) acc.push((ch.charCodeAt(0) - 97) << 4);
+      else acc[acc.length - 1]! |= ch.charCodeAt(0) - 97;
+      return acc;
+    }, []),
+  );
+
+describe("parseCrx sem id esperado (pacote de endereço próprio)", () => {
+  const google = Buffer.from("chave-do-google");
+  const author = Buffer.from("chave-do-autor");
+  const zip = Buffer.from("zip-de-teste-com-tamanho");
+  it("vale a chave cujo id é o crx_id, mesmo sendo a segunda", () => {
+    const parsed = crx.parseCrx(
+      crx3(zip, [google, author], idBytes(crx.extensionIdOfKey(author))),
+      null,
+    );
+    expect(parsed.publicKey).toBe(author.toString("base64"));
+  });
+  it("crx_id que não casa com nenhuma chave: proof", () => {
+    expect(() =>
+      crx.parseCrx(
+        crx3(zip, [google, author], idBytes(crx.extensionIdOfKey(Buffer.from("x")))),
+        null,
+      ),
+    ).toThrow("proof");
+  });
+  it("sem crx_id e duas chaves: proof; com uma só: ela", () => {
+    expect(() => crx.parseCrx(crx3(zip, [google, author]), null)).toThrow("proof");
+    expect(crx.parseCrx(crx3(zip, [author]), null).publicKey).toBe(author.toString("base64"));
+  });
+  it("sem nenhuma chave: proof", () => {
+    expect(() => crx.parseCrx(crx3(zip, []), null)).toThrow("proof");
+  });
+});
+
+describe("guardas de download", () => {
+  it("isSafeHttps só aceita https sem credenciais", () => {
+    expect(crx.isSafeHttps("https://x.example/a.crx")).toBe(true);
+    expect(crx.isSafeHttps("http://x.example/a.crx")).toBe(false);
+    expect(crx.isSafeHttps("https://u:p@x.example/")).toBe(false);
+    expect(crx.isSafeHttps("lixo")).toBe(false);
+  });
+  const stream = (chunks: number[]) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const size of chunks) controller.enqueue(new Uint8Array(size).fill(65));
+          controller.close();
+        },
+      }),
+    );
+  it("readBodyLimited recusa acima do limite e corta quando truncate", async () => {
+    await expect(crx.readBodyLimited(stream([600, 600]), 1000)).rejects.toThrow("toolarge");
+    expect((await crx.readBodyLimited(stream([600, 600]), 1000, { truncate: true })).length).toBe(
+      1000,
+    );
+    expect((await crx.readBodyLimited(stream([10, 20]), 1000)).length).toBe(30);
+  });
+});
+
+describe("extensão por URL", () => {
+  it("grava source url e a checagem de atualização a ignora", async () => {
+    const key = Buffer.from("autor-update");
+    const zip = makeZip([
+      {
+        name: "manifest.json",
+        data: Buffer.from(
+          JSON.stringify({
+            manifest_version: 3,
+            name: "U",
+            version: "1",
+            update_url: "https://x.example/up.xml",
+          }),
+        ),
+      },
+    ]);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-svcext-"));
+    const loaded = new Set<string>();
+    const fetchText = vi.fn(async () => "");
+    const manager = extensions.createExtensions({
+      ses: {
+        extensions: {
+          loadExtension: async (dir: string) => {
+            const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+            const id = crx.extensionIdOfKey(Buffer.from(m.key, "base64"));
+            loaded.add(id);
+            return { id };
+          },
+          removeExtension: () => {},
+          getExtension: () => ({}),
+        },
+      },
+      fs,
+      store: { get: () => [], set: () => {} },
+      download: async () => makeCrx(zip, key),
+      fetchText,
+      extensionsDir: path.join(root, "Extensions"),
+      chromeVersion: "144.0.0.0",
+    });
+    await expect(manager.installFromCrxUrl("https://x.example/a.crx")).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(manager.list()[0]!.source).toBe("url");
+    await expect(manager.checkUpdates()).resolves.toBe(0);
+    expect(fetchText).not.toHaveBeenCalled();
     fs.rmSync(root, { recursive: true, force: true });
   });
 });

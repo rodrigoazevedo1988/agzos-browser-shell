@@ -111,6 +111,31 @@ function extensionIdOfKey(key) {
 }
 
 /**
+ * Sem id esperado (pacote de endereço próprio): vale a prova cujo id é o `crx_id` do cabeçalho
+ * assinado (CrxFileHeader.signed_header_data, campo 10000 → SignedData.crx_id, 16 bytes).
+ * Sem `crx_id`, só se houver uma única chave. Nunca a primeira por ser a primeira.
+ */
+function authorKeyOf(headerBytes, keys) {
+  let crxId = null;
+  try {
+    const signed = protoFields(headerBytes).find((item) => item.field === 10000 && item.wire === 2);
+    if (signed) {
+      const id = protoFields(signed.value).find((item) => item.field === 1 && item.wire === 2);
+      crxId = id && id.value.length === 16 ? id.value : null;
+    }
+  } catch {
+    return null;
+  }
+  if (crxId) {
+    const wanted = [...crxId]
+      .map((b) => String.fromCharCode(97 + (b >> 4), 97 + (b & 15)))
+      .join("");
+    return keys.find((item) => extensionIdOfKey(item) === wanted) ?? null;
+  }
+  return keys.length === 1 ? keys[0] : null;
+}
+
+/**
  * .crx → { zip, publicKey }. A chave pública (base64) vai para o "key" do manifest: o id da
  * extensão fica o mesmo da loja (algumas dependem dele). O CRX3 da loja traz duas provas,
  * a do autor e a do próprio Google (igual em todas): vale a chave cujo id é `expectedId`.
@@ -144,9 +169,11 @@ function parseCrx(buffer, expectedId = null) {
   } catch {
     keys.length = 0;
   }
-  const key = expectedId ? keys.find((item) => extensionIdOfKey(item) === expectedId) : keys[0];
-  if (expectedId && !key) throw new Error("proof");
-  return { zip: buffer.subarray(start), publicKey: key ? key.toString("base64") : null };
+  let key;
+  if (expectedId) key = keys.find((item) => extensionIdOfKey(item) === expectedId);
+  else key = authorKeyOf(buffer.subarray(12, start), keys);
+  if (!key) throw new Error("proof");
+  return { zip: buffer.subarray(start), publicKey: key.toString("base64") };
 }
 
 /** Nome de arquivo do zip seguro para gravar (sem "..", sem caminho absoluto). */
@@ -203,6 +230,8 @@ function unzip(buffer) {
 }
 
 module.exports = {
+  isSafeHttps,
+  readBodyLimited,
   compareVersions,
   crxDownloadUrl,
   extensionIdOfKey,
@@ -213,3 +242,42 @@ module.exports = {
   unzip,
   updateCheckUrl,
 };
+
+/** Endereço https sem credenciais (cada salto de um download de pacote passa por aqui). */
+function isSafeHttps(value) {
+  try {
+    const url = new URL(String(value));
+    return url.protocol === "https:" && !url.username && !url.password && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lê o corpo de uma resposta aos pedaços. Passou de `max`: com `truncate` devolve o que coube,
+ * sem ele recusa (erro "toolarge"). Nunca junta o corpo inteiro antes de cortar.
+ */
+async function readBodyLimited(response, max, { truncate = false } = {}) {
+  const chunks = [];
+  let size = 0;
+  const reader = response.body?.getReader?.();
+  if (!reader) throw new Error("body");
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const piece = Buffer.from(value);
+    if (size + piece.length > max) {
+      if (!truncate) {
+        await reader.cancel().catch(() => {});
+        throw new Error("toolarge");
+      }
+      chunks.push(piece.subarray(0, max - size));
+      size = max;
+      await reader.cancel().catch(() => {});
+      break;
+    }
+    chunks.push(piece);
+    size += piece.length;
+  }
+  return Buffer.concat(chunks);
+}

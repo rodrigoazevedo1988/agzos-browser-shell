@@ -136,7 +136,7 @@ function parseRecords(value) {
       name: typeof item.name === "string" ? item.name.slice(0, 120) : "",
       version: typeof item.version === "string" ? item.version.slice(0, 40) : "",
       enabled: item.enabled !== false,
-      source: item.source === "store" ? "store" : "unpacked",
+      source: item.source === "store" || item.source === "url" ? item.source : "unpacked",
       storeId: typeof item.storeId === "string" && ID_RE.test(item.storeId) ? item.storeId : null,
       // 4.6: fixada na barra e hosts onde ela não tem acesso.
       pinned: item.pinned === true,
@@ -288,6 +288,7 @@ function createExtensions({
   fs,
   store,
   download,
+  downloadUrl = null,
   fetchText = null,
   extensionsDir,
   chromeVersion,
@@ -361,7 +362,6 @@ function createExtensions({
     let crx;
     try {
       crx = parseCrx(data, expectedId);
-      if (!expectedId && !crx.publicKey) throw new Error("proof");
     } catch (error) {
       return { ok: false, error: error?.message === "proof" ? "proof" : "package" };
     }
@@ -532,7 +532,7 @@ function createExtensions({
       }
       let data;
       try {
-        data = await download(parsed.href);
+        data = await (downloadUrl ?? download)(parsed.href);
       } catch {
         return { ok: false, error: "download" };
       }
@@ -541,7 +541,7 @@ function createExtensions({
       if (find(dir)) return { ok: false, error: "exists" };
       const written = writeCrx(data, dir, null);
       if (!written.ok) return written;
-      const result = await add(dir, { source: "store", storeId: null });
+      const result = await add(dir, { source: "url", storeId: null });
       if (!result.ok) {
         records = records.filter((record) => record.dir !== dir);
         save();
@@ -558,7 +558,7 @@ function createExtensions({
       for (const record of records) {
         const info = readManifest(record.dir, fs);
         const id = record.storeId ?? (info.manifest?.key ? record.id : null);
-        if (info.error || !info.updateUrl || !id) continue;
+        if (record.source === "url" || info.error || !info.updateUrl || !id) continue;
         try {
           const offered = parseUpdateCheck(
             await fetchText(updateCheckUrl(info.updateUrl, id, info.version, chromeVersion)),
@@ -621,7 +621,10 @@ function createExtensions({
       records = records.filter((item) => item !== record);
       fs.rmSync(runtimeOf(record), { recursive: true, force: true });
       // Só a pasta que o app criou (loja) é apagada; a descompactada é do usuário.
-      if (record.source === "store" && record.dir.startsWith(extensionsDir + path.sep)) {
+      if (
+        (record.source === "store" || record.source === "url") &&
+        record.dir.startsWith(extensionsDir + path.sep)
+      ) {
         fs.rmSync(record.dir, { recursive: true, force: true });
       }
       errors.delete(dir);
