@@ -149,12 +149,24 @@ describe("serviço do monitor de páginas", () => {
     expect(t.notes).toHaveLength(0);
   });
 
-  it("erro http soma falha e não notifica", async () => {
+  it("erro http no auto cai no render e usa os itens dele", async () => {
+    const t = setup();
+    t.status.set(URL_A, 403);
+    t.renderHtml.set(URL_A, page(ids(1, 5)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, route: "render" });
+    expect(t.rendered).toEqual([URL_A]);
+    expect(t.cache.get(URL_A)!.lastRoute).toBe("render");
+  });
+
+  it("erro http e render também falhando soma falha e não notifica", async () => {
     const t = setup();
     t.status.set(URL_A, 403);
     const result = await t.svc.check(URL_A);
-    expect(result).toMatchObject({ ok: false, error: "http" });
+    expect(t.rendered).toEqual([URL_A]);
+    expect(result).toMatchObject({ ok: false, error: "render", route: "render" });
     expect(t.cache.get(URL_A)!.failures).toBe(1);
+    expect(t.notes).toHaveLength(0);
   });
 
   it("várias assinaturas vencidas geram um aviso por site", async () => {
@@ -178,6 +190,9 @@ describe("serviço do monitor de páginas", () => {
     for (const url of urls) results.push(await t.svc.check(url));
     expect(results.slice(0, 20).every((r) => r.ok)).toBe(true);
     expect(results[20]).toMatchObject({ ok: false, error: "rate" });
+    const waiting = t.cache.get(urls[20]!)!;
+    expect(waiting).toMatchObject({ error: "rate", items: [], title: "r20.test" });
+    expect(waiting.failures ?? 0).toBe(0);
     t.clock.at += 61 * 60000;
     expect((await t.svc.check(urls[20]!)).ok).toBe(true);
   });

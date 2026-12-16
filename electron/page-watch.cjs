@@ -105,10 +105,10 @@ function createPageWatchService({
         lightFailed = lightError(light.error);
       }
     }
+    // Erro leve (403/429/503, rede) conta como 0 itens: o modo auto tenta o navegador escondido.
     if (!lightFailed && !needsRender(watch.mode, items.length, blocked)) {
       return { ok: true, items, route, html };
     }
-    if (lightFailed) return { ok: false, route, error: lightFailed };
     route = "render";
     const drawn = await renderSerial(url);
     if (!drawn || !drawn.ok) return { ok: false, route, error: (drawn && drawn.error) || "render" };
@@ -150,7 +150,7 @@ function createPageWatchService({
     const result = await fetchPage(url, watch);
     if (!result.ok) {
       if (result.error === "rate") {
-        if (previous) failEntry(url, previous, "rate", undefined, false);
+        failEntry(url, previous, "rate", undefined, false);
       } else {
         failEntry(url, previous, result.error, result.route);
       }
