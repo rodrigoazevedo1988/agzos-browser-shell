@@ -204,3 +204,18 @@ describe("monitor de páginas: mundo 4142", () => {
     expect(() => new Function(`return ${src}`)).not.toThrow();
   });
 });
+
+describe("monitor de páginas: ajustes do modo ensinar", () => {
+  const page = require("../../../electron/page-watch-page.cjs") as {
+    extractSource(s?: string): string;
+    teachSource(t: string): string;
+  };
+  it("âncora forçada, restaura rolagem e engole mousedown/pointerdown", () => {
+    const teach = page.teachSource("t");
+    expect(teach).toContain("Math.max(same, 2)");
+    expect(teach).toContain('"pointerdown", onSwallow');
+    expect(teach).toContain('removeEventListener("mousedown", onSwallow');
+    expect(page.extractSource()).toContain("window.scrollTo(x0, y0)");
+    expect(() => new Function(`return ${teach}`)).not.toThrow();
+  });
+});

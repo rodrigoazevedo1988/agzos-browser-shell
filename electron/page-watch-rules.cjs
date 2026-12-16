@@ -13,6 +13,10 @@ const { absoluteHttp, decodeEntities } = require("./feeds.cjs");
 const PAGE_WATCH_WORLD = 4142;
 const MAX_HTML = 5 * 1024 * 1024;
 const MAX_NODES = 200000;
+const MAX_DEPTH = 512;
+const MAX_BLOCK_NODES = 2000;
+const MAX_BLOCKS = 3000;
+const MAX_STEPS = 12;
 const MAX_JSON_BLOCK = 2 * 1024 * 1024;
 const MAX_ITEMS = 100;
 const TEXT_LIMIT = 300;
@@ -207,6 +211,19 @@ function parseHtml(input) {
   const root = { tag: "#root", attrs: {}, children: [], parent: null };
   const scripts = [];
   const stack = [root];
+  // Quantas vezes cada tag está aberta na pilha: fechamento sem par não varre a pilha.
+  const openCount = new Map();
+  const rawClose = new Map();
+  const pushOpen = (node) => {
+    stack.push(node);
+    openCount.set(node.tag, (openCount.get(node.tag) || 0) + 1);
+  };
+  const popTo = (length) => {
+    while (stack.length > length) {
+      const gone = stack.pop();
+      openCount.set(gone.tag, (openCount.get(gone.tag) || 1) - 1);
+    }
+  };
   let count = 0;
   let index = 0;
   const top = () => stack[stack.length - 1];
@@ -239,10 +256,12 @@ function parseHtml(input) {
         .slice(open + 2, end)
         .trim()
         .toLowerCase();
-      for (let i = stack.length - 1; i > 0; i--) {
-        if (stack[i].tag === name) {
-          stack.length = i;
-          break;
+      if (openCount.get(name) > 0) {
+        for (let i = stack.length - 1; i > 0; i--) {
+          if (stack[i].tag === name) {
+            popTo(i);
+            break;
+          }
         }
       }
       index = close < 0 ? html.length : close + 1;
@@ -261,15 +280,20 @@ function parseHtml(input) {
     const selfClose = attrSource.endsWith("/");
     if (selfClose) attrSource = attrSource.slice(0, -1);
     const node = { tag, attrs: parseAttrs(attrSource), children: [], parent: null };
-    if (SELF_CLOSING.has(tag) && top().tag === tag) stack.pop();
+    if (SELF_CLOSING.has(tag) && top().tag === tag) popTo(stack.length - 1);
     node.parent = top();
     top().children.push(node);
     count++;
     index = end + 1;
     if (RAW.has(tag) && !selfClose) {
-      const lower = html.toLowerCase();
-      let close = lower.indexOf(`</${tag}`, index);
-      if (close < 0) close = html.length;
+      let pattern = rawClose.get(tag);
+      if (!pattern) {
+        pattern = new RegExp(`</${tag}`, "gi");
+        rawClose.set(tag, pattern);
+      }
+      pattern.lastIndex = index;
+      const found = pattern.exec(html);
+      const close = found ? found.index : html.length;
       const body = html.slice(index, close);
       if (tag === "script") scripts.push({ attrs: node.attrs, text: body });
       else if (tag !== "style" && /\S/.test(body))
@@ -278,7 +302,7 @@ function parseHtml(input) {
       index = after < 0 ? html.length : after + 1;
       continue;
     }
-    if (!VOID.has(tag) && !selfClose) stack.push(node);
+    if (!VOID.has(tag) && !selfClose && stack.length < MAX_DEPTH) pushOpen(node);
   }
   return { root, scripts };
 }
@@ -304,9 +328,10 @@ function textOf(node, limit = TEXT_LIMIT) {
   return clip(parts.join(" "), limit);
 }
 
-function* elements(node) {
+function* elements(node, max = Infinity) {
   const queue = [node];
-  while (queue.length) {
+  let seen = 0;
+  while (queue.length && seen++ < max) {
     const current = queue.pop();
     if (isEl(current)) {
       yield current;
@@ -316,7 +341,7 @@ function* elements(node) {
 }
 
 function firstEl(node, test) {
-  for (const el of elements(node)) if (test(el)) return el;
+  for (const el of elements(node, MAX_BLOCK_NODES)) if (test(el)) return el;
   return null;
 }
 
@@ -336,6 +361,7 @@ function parseSelector(text) {
       direct = true;
       continue;
     }
+    if (steps.length >= MAX_STEPS) return null;
     const step = { tag: "", id: "", classes: [], attrs: [], direct };
     direct = false;
     let rest = token;
@@ -384,14 +410,29 @@ function stepMatches(step, el) {
   return true;
 }
 
-function selectorMatches(steps, el, at = steps.length - 1) {
-  if (!stepMatches(steps[at], el)) return false;
-  if (at === 0) return true;
-  if (steps[at].direct) return selectorMatches(steps, el.parent, at - 1);
-  for (let up = el.parent; up; up = up.parent) {
-    if (selectorMatches(steps, up, at - 1)) return true;
-  }
-  return false;
+/** Casamento com memória por (elemento, passo): custo linear mesmo em DOM fundo. */
+function createMatcher(steps) {
+  const matchMemo = steps.map(() => new Map());
+  const ancMemo = steps.map(() => new Map());
+  const match = (el, at) => {
+    if (!el) return false;
+    const memo = matchMemo[at];
+    if (memo.has(el)) return memo.get(el);
+    let ok = stepMatches(steps[at], el);
+    if (ok && at > 0) ok = steps[at].direct ? match(el.parent, at - 1) : anc(el, at - 1);
+    memo.set(el, ok);
+    return ok;
+  };
+  // Algum ancestral de `el` casa os passos 0..at.
+  const anc = (el, at) => {
+    const memo = ancMemo[at];
+    if (memo.has(el)) return memo.get(el);
+    const parent = el.parent;
+    const ok = parent ? match(parent, at) || anc(parent, at) : false;
+    memo.set(el, ok);
+    return ok;
+  };
+  return (el) => match(el, steps.length - 1);
 }
 
 // --- Item a partir de um bloco do DOM ---
@@ -426,21 +467,13 @@ function imageOfEl(img, pageUrl) {
 }
 
 function itemOfBlock(block, pageUrl) {
-  const anchors = [];
-  for (const el of elements(block)) {
-    if (el.tag === "a" && el.attrs.href) {
-      const href = el.attrs.href.trim();
-      if (href && !href.startsWith("#") && !/^javascript:/i.test(href)) anchors.push(el);
-    }
-  }
+  const validLink = (el) => {
+    if (el.tag !== "a" || !el.attrs.href) return false;
+    const href = el.attrs.href.trim();
+    return Boolean(href) && !href.startsWith("#") && !/^javascript:/i.test(href);
+  };
   const heading = firstEl(block, (el) => /^h[1-6]$/.test(el.tag));
-  const headingLink = heading
-    ? anchors.find((a) => {
-        for (let p = a; p; p = p.parent) if (p === heading) return true;
-        return Boolean(firstEl(heading, (el) => el === a));
-      })
-    : null;
-  const anchor = headingLink || anchors[0];
+  const anchor = (heading && firstEl(heading, validLink)) || firstEl(block, validLink);
   const url = anchor ? httpUrl(anchor.attrs.href, pageUrl) : undefined;
   const img = firstEl(block, (el) => el.tag === "img");
   const image = img ? imageOfEl(img, pageUrl) : undefined;
@@ -478,11 +511,13 @@ function finish(items) {
 function fromSelector(root, selector, pageUrl) {
   const steps = parseSelector(selector);
   if (!steps) return [];
+  const matches = createMatcher(steps);
   const items = [];
   for (const el of elements(root)) {
-    if (selectorMatches(steps, el)) {
+    if (matches(el)) {
       const item = itemOfBlock(el, pageUrl);
       if (item) items.push(item);
+      if (items.length >= MAX_ITEMS * 3) break;
     }
   }
   return finish(items);
@@ -755,6 +790,7 @@ function inChrome(el) {
 function fromDom(root, pageUrl) {
   let best = [];
   let bestScore = 0;
+  let budget = MAX_BLOCKS;
   for (const parent of elements(root)) {
     if (parent.tag === "#root" || parent.tag === "script" || parent.tag === "select") continue;
     const kids = parent.children.filter((child) => isEl(child) && child.tag !== "script");
@@ -768,7 +804,9 @@ function fromDom(root, pageUrl) {
     }
     for (const group of groups.values()) {
       if (group.length < MIN_LIST) continue;
-      const items = finish(group.map((el) => itemOfBlock(el, pageUrl)));
+      if (budget <= 0) return best;
+      budget -= group.length;
+      const items = finish(group.slice(0, MAX_ITEMS * 3).map((el) => itemOfBlock(el, pageUrl)));
       if (items.length < MIN_LIST) continue;
       const rich =
         items.reduce(

@@ -20,6 +20,8 @@ function extractSource(selector) {
   return `(async () => {
     const MAX = ${MAX_HTML};
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const x0 = window.scrollX;
+    const y0 = window.scrollY;
     try {
       const root = document.scrollingElement || document.documentElement;
       window.scrollTo(0, root.scrollHeight);
@@ -36,6 +38,7 @@ function extractSource(selector) {
     }
     let html = document.documentElement.outerHTML;
     if (html.length > MAX) html = html.slice(0, MAX);
+    try { window.scrollTo(x0, y0); } catch {}
     return { html };
   })()`;
 }
@@ -113,7 +116,8 @@ function teachPage(rules, token) {
         id: el.id || undefined,
         classes: Array.from(el.classList),
         index,
-        sameSigSiblings: same,
+        // o item escolhido é sempre a âncora do seletor (selectorFromPath exige >= 2)
+        sameSigSiblings: el === item ? Math.max(same, 2) : same,
       });
       if (el === document.body) break;
     }
@@ -133,6 +137,8 @@ function teachPage(rules, token) {
   const cleanup = () => {
     document.removeEventListener("mousemove", onMove, true);
     document.removeEventListener("click", onClick, true);
+    document.removeEventListener("mousedown", onSwallow, true);
+    document.removeEventListener("pointerdown", onSwallow, true);
     document.removeEventListener("keydown", onKey, true);
     host.remove();
     try {
@@ -172,6 +178,11 @@ function teachPage(rules, token) {
     label.textContent = count + (count === 1 ? " item encontrado" : " itens encontrados");
     save.disabled = !selector || count < 1;
   }
+  function onSwallow(event) {
+    if (isOurs(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
   function onKey(event) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -184,6 +195,8 @@ function teachPage(rules, token) {
   cancel.addEventListener("click", () => reply({ cancel: true }));
   document.addEventListener("mousemove", onMove, true);
   document.addEventListener("click", onClick, true);
+  document.addEventListener("mousedown", onSwallow, true);
+  document.addEventListener("pointerdown", onSwallow, true);
   document.addEventListener("keydown", onKey, true);
   window[KEY] = cleanup;
 }
