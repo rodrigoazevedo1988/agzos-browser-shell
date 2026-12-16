@@ -197,6 +197,16 @@ describe("GET /catalog", () => {
     expect(changed.response.headers.get("etag")).not.toBe(etag);
   });
 
+  it("If-None-Match aceita W/, lista e *", async () => {
+    const { signup, catalog } = setup();
+    const token = await signup("ana@example.com");
+    const etag = (await catalog(token)).response.headers.get("etag") as string;
+    for (const header of [`W/${etag}`, `"x", ${etag}`, `W/"y" , W/${etag}`, "*"]) {
+      expect((await catalog(token, { "If-None-Match": header })).response.status).toBe(304);
+    }
+    expect((await catalog(token, { "If-None-Match": '"x", W/"y"' })).response.status).toBe(200);
+  });
+
   it("o GET /services antigo segue igual", async () => {
     const { signup, send } = setup();
     const token = await signup("ana@example.com");

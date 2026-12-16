@@ -224,7 +224,7 @@ const {
 } = require("./agzos-account.cjs");
 const googleProfiles = require("./google-profiles.cjs");
 const { createAgzosServices } = require("./agzos-services.cjs");
-const { createRefreshThrottle } = require("./agzos-services-rules.cjs");
+const { createRefreshThrottle, serviceForApp } = require("./agzos-services-rules.cjs");
 
 const DUCK_AI_URL = "https://duck.ai/chat";
 const PRIVATE_PARTITION = "agzos-anonima";
@@ -8296,6 +8296,10 @@ function registerIpc() {
     if (!flags.devtools) devtoolsDocks.closeAll();
     // 5.4.0: a flag dos avisos de cookies vale na hora.
     if (name === "cookie_notices") applyShieldConfig({});
+    // 5.5.8: religou os serviços Agzos: busca o catálogo que ficou parado.
+    if (name === "agzos_services" && flags.agzos_services && agzosServicesClient) {
+      void agzosServicesClient.refresh();
+    }
     broadcast("agzos:flags", flags);
     // 5.4.0: as páginas ligam/desligam a navegação espacial na hora.
     spatialNav?.broadcast();
@@ -9651,7 +9655,12 @@ async function installPwa(ctx, tabId) {
     return { ok: true, id: manifest.id, opened: true };
   }
   const image = await fetchPwaIcon(info.session, manifest.icons);
-  const result = await installPwaRecord(ctx, manifest, image);
+  // 5.5.8: site do catálogo com manifesto próprio também vira "App instalado" no cartão.
+  const agzosService =
+    agzosServicesClient && accountService().isLoggedIn()
+      ? serviceForApp(agzosServicesClient.rawItems(), manifest)
+      : null;
+  const result = await installPwaRecord(ctx, manifest, image, { agzosService });
   if (result.ok) emitPwa(contents);
   return result;
 }
@@ -12015,13 +12024,22 @@ function iconTypeOk(bytes) {
   );
 }
 
+/** App instalado do serviço: marcado na instalação ou casado pelo catálogo (manifesto próprio). */
+function installedOf(slug) {
+  const items = agzosServicesClient?.rawItems() ?? [];
+  return pwaStore
+    ?.list()
+    .find((entry) => entry.agzosService === slug || serviceForApp(items, entry) === slug);
+}
+
 function agzosServicesService() {
   if (agzosServicesClient) return agzosServicesClient;
   const ICON_MAX = 256 * 1024;
   agzosServicesClient = createAgzosServices({
     account: accountService(),
     database,
-    installed: (slug) => Boolean(pwaStore?.list().some((entry) => entry.agzosService === slug)),
+    installed: (slug) => Boolean(installedOf(slug)),
+    enabled: () => database?.getMeta("featureFlags")?.agzos_services !== false,
     fetchIcon: async ({ slug, etag }) => {
       const route = `/catalog/icon/${encodeURIComponent(slug)}?v=${encodeURIComponent(etag)}`;
       const result = await accountService().authedRequest("GET", route, {
@@ -12098,8 +12116,6 @@ function registerServicesIpc() {
     if (item.locked || !item.url) return { error: "locked" };
     return { item };
   };
-  const installedOf = (slug) => pwaStore?.list().find((entry) => entry.agzosService === slug);
-
   ipcMain.handle("services:open", (event, { slug, mode } = {}) => {
     const found = usable(event, slug);
     if (found.error) return { ok: false, error: found.error };

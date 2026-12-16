@@ -694,11 +694,21 @@ export function createApp({
 
   // --- Catálogo dos Serviços Agzos (5.5.8): filtrado pelo plano e pelo e-mail da conta ---
 
+  function etagMatches(header: string | null, version: string): boolean {
+    if (!header) return false;
+    const strip = (tag: string) => tag.trim().replace(/^W\//, "");
+    const current = strip(version);
+    return header.split(",").some((tag) => {
+      const value = strip(tag);
+      return value === "*" || value === current;
+    });
+  }
+
   function catalog(request: Request) {
     const row = authenticate(request);
     const view = catalogFor(db, { plan: row.plan, email: row.email }, now());
     const headers = { ETag: view.version, "Cache-Control": "private, no-cache" };
-    if (request.headers.get("if-none-match") === view.version) {
+    if (etagMatches(request.headers.get("if-none-match"), view.version)) {
       return new Response(null, { status: 304, headers });
     }
     const { version, ...rest } = view;

@@ -13,12 +13,13 @@ const rules = require(path.join(root, "electron/agzos-services-rules.cjs")) as {
     items: Item[];
     flags: Record<string, boolean>;
     notices: { id: number }[];
-    version: number;
+    version: string;
     dropped: string[];
   };
   displayItem(item: unknown, extra?: unknown): Record<string, unknown>;
   manifestFromCatalog(item: unknown): Record<string, unknown> | null;
   matchServices(input: string, items: Item[]): Item[];
+  serviceForApp(items: unknown[], app: { startUrl: string; scope?: string }): string | null;
   createRefreshThrottle(options: { now: () => number }): { allow(key: string): boolean };
 };
 const { readBytes } = require(path.join(root, "electron/agzos-account.cjs")) as {
@@ -56,7 +57,7 @@ const good = (slug: string, extra: Record<string, unknown> = {}) => ({
 describe("parseCatalog", () => {
   it("descarta o item inválido e mantém o resto", () => {
     const parsed = rules.parseCatalog({
-      version: 3,
+      version: '"abc"',
       items: [
         good("office"),
         good("httpsite", { url: "http://x.example.com/" }),
@@ -75,7 +76,9 @@ describe("parseCatalog", () => {
     expect(parsed.dropped).toEqual(expect.arrayContaining(["httpsite", "modo", "escopo", "?"]));
     expect(parsed.flags).toEqual({ cast: false });
     expect(parsed.notices.map((notice) => notice.id)).toEqual([1]);
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe('"abc"');
+    expect(rules.parseCatalog({ version: "x".repeat(65) }).version).toBe("");
+    expect(rules.parseCatalog({ version: 3 }).version).toBe("");
   });
 
   it("item bloqueado não leva endereço", () => {
@@ -102,7 +105,7 @@ describe("resolveFlags com a camada do CMS", () => {
   });
 });
 
-function setup(initialEmail = "a@x.com") {
+function setup(extra: Record<string, unknown> = {}, initialEmail = "a@x.com") {
   const meta = new Map<string, unknown>();
   const state = { loggedIn: true, email: initialEmail };
   const calls: { headers?: Record<string, string> }[] = [];
@@ -141,6 +144,7 @@ function setup(initialEmail = "a@x.com") {
     onChange,
     intervalMs: 0,
     log: () => {},
+    ...extra,
   });
   return {
     service,
@@ -163,6 +167,17 @@ describe("serviço do catálogo", () => {
     expect(list.fetchedAt).toBe(1000);
     expect(t.service.remoteFlags()).toEqual({ cast: false });
     expect(t.service.item("office")?.["url"]).toBe("https://office.example.com/");
+  });
+
+  it("flag desligada pelo usuário: não busca catálogo nem ícone", async () => {
+    let on = false;
+    const t = setup({ enabled: () => on });
+    expect(await t.service.refresh()).toEqual({ ok: false, error: "disabled" });
+    expect(t.calls.length).toBe(0);
+    expect(t.fetchIcon).not.toHaveBeenCalled();
+    on = true;
+    expect(await t.service.refresh()).toEqual({ ok: true });
+    expect(t.calls.length).toBe(1);
   });
 
   it("304 mantém o catálogo e manda If-None-Match", async () => {
@@ -267,6 +282,41 @@ describe("serviço do catálogo", () => {
     await t.service.refresh();
     expect(t.fetchIcon).toHaveBeenCalledTimes(1);
     expect(t.service.list().items[0]?.icon).toBe("data:image/png;base64,AAAA");
+  });
+});
+
+describe("serviceForApp", () => {
+  const items = [
+    good("office", {
+      url: "https://office.example.com/app/",
+      scope: "https://office.example.com/app/",
+    }),
+    good("wide", { url: "https://office.example.com/" }),
+    good("pro", { url: "https://pro.example.com/", locked: true }),
+    good("dup1", { url: "https://d.example.com/" }),
+    good("dup2", { url: "https://d.example.com/" }),
+  ];
+  it("mesma origem e escopo; prefere o escopo mais longo", () => {
+    expect(
+      rules.serviceForApp(items, {
+        startUrl: "https://office.example.com/app/home",
+        scope: "https://office.example.com/app/",
+      }),
+    ).toBe("office");
+    expect(rules.serviceForApp(items, { startUrl: "https://office.example.com/x" })).toBe("wide");
+    expect(
+      rules.serviceForApp(items, {
+        startUrl: "https://office.example.com/",
+        scope: "https://office.example.com/",
+      }),
+    ).toBe("office");
+  });
+  it("recusa host irmão, bloqueado, sem casar e empate", () => {
+    expect(rules.serviceForApp(items, { startUrl: "https://sub.office.example.com/" })).toBeNull();
+    expect(rules.serviceForApp(items, { startUrl: "https://pro.example.com/" })).toBeNull();
+    expect(rules.serviceForApp(items, { startUrl: "https://other.com/" })).toBeNull();
+    expect(rules.serviceForApp(items, { startUrl: "https://d.example.com/" })).toBeNull();
+    expect(rules.serviceForApp(items, { startUrl: "lixo" })).toBeNull();
   });
 });
 

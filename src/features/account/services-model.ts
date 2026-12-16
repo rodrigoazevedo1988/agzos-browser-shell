@@ -144,3 +144,10 @@ export function onSectionRequest(listener: () => void): () => void {
 export function staleServicePanel(open: string | null, barIds: string[]): boolean {
   return open !== null && open.startsWith("svc-") && !barIds.includes(open);
 }
+
+/** Aviso depois de instalar: site com manifesto próprio só abre a guia (a instalação vem da barra). */
+export function installDoneText(name: string, result: { viaTab?: boolean }): string {
+  return result.viaTab
+    ? "Abrimos o site. Use Instalar como app na barra de endereço."
+    : `${name} instalado como app.`;
+}

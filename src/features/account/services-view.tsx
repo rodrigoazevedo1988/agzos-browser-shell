@@ -22,7 +22,7 @@ import type {
   ServicesResult,
   ServiceView,
 } from "./services-bridge";
-import { serviceInitial, updatedAgo, validServiceIcon } from "./services-model";
+import { installDoneText, serviceInitial, updatedAgo, validServiceIcon } from "./services-model";
 
 /** Tudo que as telas dos serviços precisam da casca (montado em chrome.tsx). */
 export type ServicesUi = {
@@ -143,12 +143,15 @@ function ServiceCard({
   onPremium: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const run = async (work: () => Promise<ServicesResult>, done?: string) => {
+  const run = async <T extends ServicesResult>(
+    work: () => Promise<T>,
+    done?: string | ((result: T) => string),
+  ) => {
     setBusy(true);
     try {
       const result = await work();
       if (!result.ok) notify(`${service.name}: ${serviceErrorText(result.error)}`);
-      else if (done) notify(done);
+      else if (done) notify(typeof done === "function" ? done(result) : done);
     } catch {
       notify(`${service.name}: ${serviceErrorText(undefined)}`);
     } finally {
@@ -195,7 +198,10 @@ function ServiceCard({
             disabled={busy || service.installed || !bridge}
             onClick={() =>
               bridge &&
-              void run(() => bridge.install(service.slug), `${service.name} instalado como app.`)
+              void run(
+                () => bridge.install(service.slug),
+                (result) => installDoneText(service.name, result),
+              )
             }
           >
             {service.installed ? "App instalado" : "Instalar como app"}
@@ -295,7 +301,11 @@ export function ServicesGrid({
   return (
     <>
       <ServiceNotices notices={list.notices} placement="conta" onOpenLink={ui.onOpenLink} />
-      {list.items.length === 0 ? (
+      {list.items.length === 0 && list.fetchedAt != null ? (
+        <p className="svc-muted" role="status">
+          Nenhum serviço disponível agora.
+        </p>
+      ) : list.items.length === 0 ? (
         <div className="svc-state" role="status">
           <p>Não foi possível carregar os serviços agora.</p>
           <Button type="button" size="sm" disabled={refreshing} onClick={() => void refresh()}>

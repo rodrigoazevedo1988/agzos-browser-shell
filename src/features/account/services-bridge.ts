@@ -44,7 +44,7 @@ export type ServicesBridge = {
   list(): Promise<ServicesList>;
   refresh(): Promise<ServicesResult & Partial<ServicesList>>;
   open(slug: string, mode?: ServiceOpenMode): Promise<ServicesOpenResult>;
-  install(slug: string): Promise<ServicesResult>;
+  install(slug: string): Promise<ServicesResult & { viaTab?: boolean }>;
   installExtension(slug: string): Promise<ServicesResult>;
   onChange(callback: (list: ServicesList) => void): () => void;
 };

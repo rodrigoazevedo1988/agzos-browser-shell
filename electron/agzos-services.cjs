@@ -28,6 +28,7 @@ function createAgzosServices({
   now = Date.now,
   onChange = () => {},
   installed = () => false,
+  enabled = () => true,
   intervalMs = REFRESH_MS,
   log = (message) => console.log(message),
 }) {
@@ -156,6 +157,8 @@ function createAgzosServices({
   }
 
   function refresh() {
+    // Flag desligada pelo usuário: nem catálogo nem ícones são buscados.
+    if (!enabled()) return Promise.resolve({ ok: false, error: "disabled" });
     const email = account.state()?.email ?? null;
     // Pedido em andamento de outra conta não serve: a resposta dele será descartada.
     if (running && runningEmail === email) return running;
@@ -190,7 +193,12 @@ function createAgzosServices({
     timer = null;
   }
 
-  return { list, refresh, item, remoteFlags, stop };
+  /** Itens brutos do catálogo em cache (com URL), para o main casar apps instalados. */
+  function rawItems() {
+    return cacheFor(account.state())?.catalog.items ?? [];
+  }
+
+  return { list, refresh, item, rawItems, remoteFlags, stop };
 }
 
 module.exports = { META_KEY, REFRESH_MS, createAgzosServices };

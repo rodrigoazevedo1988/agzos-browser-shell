@@ -114,7 +114,7 @@ function parseCatalog(json) {
   const items = [];
   const flags = {};
   const notices = [];
-  if (!isObject(json)) return { items, flags, notices, version: 0, dropped };
+  if (!isObject(json)) return { items, flags, notices, version: "", dropped };
   const seen = new Set();
   const list = Array.isArray(json.items) ? json.items.slice(0, MAX_ITEMS) : [];
   for (const raw of list) {
@@ -138,7 +138,8 @@ function parseCatalog(json) {
     if (notice) notices.push(notice);
     else dropped.push(`aviso:${isObject(raw) ? String(raw.id) : "?"}`);
   }
-  const version = Number.isInteger(json.version) && json.version >= 0 ? json.version : 0;
+  // O servidor manda o ETag do catálogo (texto) como versão.
+  const version = typeof json.version === "string" && json.version.length <= 64 ? json.version : "";
   return { items, flags, notices, version, dropped };
 }
 
@@ -178,6 +179,48 @@ function manifestFromCatalog(item) {
     manifest.icons.push({ src: item.icon, sizes: "256x256", type: "image/png", purpose: "any" });
   }
   return manifest;
+}
+
+/**
+ * Slug do único item liberado do catálogo que corresponde a um app instalado (manifesto próprio
+ * do site): mesma origem e o endereço do item dentro do escopo do app (ou o início do app dentro
+ * do escopo do item). Vence o escopo mais longo; empate entre slugs diferentes → null.
+ */
+function serviceForApp(items, { startUrl, scope } = {}) {
+  if (!Array.isArray(items)) return null;
+  let start;
+  let appScope;
+  try {
+    start = new URL(startUrl);
+    appScope = new URL(scope || startUrl);
+  } catch {
+    return null;
+  }
+  let best = null;
+  let bestLength = -1;
+  let tie = false;
+  for (const item of items) {
+    if (!isObject(item) || item.locked === true || typeof item.url !== "string") continue;
+    let url;
+    let itemScope;
+    try {
+      url = new URL(item.url);
+      itemScope = new URL(item.scope || new URL(".", url).href);
+    } catch {
+      continue;
+    }
+    if (url.origin !== start.origin || itemScope.origin !== start.origin) continue;
+    if (!url.href.startsWith(appScope.href) && !start.href.startsWith(itemScope.href)) continue;
+    const length = itemScope.href.length;
+    if (length > bestLength) {
+      best = item.slug;
+      bestLength = length;
+      tie = false;
+    } else if (length === bestLength && item.slug !== best) {
+      tie = true;
+    }
+  }
+  return best && !tie ? best : null;
 }
 
 const fold = (text) =>
@@ -228,4 +271,5 @@ module.exports = {
   manifestFromCatalog,
   matchServices,
   parseCatalog,
+  serviceForApp,
 };
