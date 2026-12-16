@@ -70,10 +70,27 @@ test.beforeAll(async () => {
   panelUrl = `http://127.0.0.1:${(panelServer.address() as AddressInfo).port}/painel`;
 });
 
+const temps: string[] = [work];
+const tempProfile = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-e2e-"));
+  temps.push(dir);
+  return dir;
+};
+
 test.afterAll(() => {
   api?.kill();
   panelServer?.close();
+  for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true });
 });
+
+/** Mata o servidor e espera o processo sair de verdade. */
+async function stopApi() {
+  const child = api;
+  if (!child || child.exitCode !== null) return;
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  child.kill();
+  await exited;
+}
 
 type CmsReply = { status: number; body: unknown };
 
@@ -209,10 +226,11 @@ test("serviços Agzos: grade, painel, fixar, Premium, instalar, flags, omnibox e
   // O catálogo que o usuário vê: Raspador de Mídias vira Premium, o Agency aponta para um host
   // que não responde (instalar como app cai direto no catálogo) e a flag page_watch sai do ar.
   await admin.put("/items/raspamidias", { access: "premium" });
+  await admin.put("/items/wiki", { url: "https://wiki.example.invalid/" });
   await admin.put("/items/agency", { url: "https://example.invalid/app" });
   await admin.put("/flags", { name: "page_watch", value: false });
 
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-e2e-"));
+  const profile = tempProfile();
   const env = { AGZOS_TEST_PWA_CONFIRM: "1" };
   let { app, window } = await launch(profile, env);
   try {
@@ -255,24 +273,21 @@ test("serviços Agzos: grade, painel, fixar, Premium, instalar, flags, omnibox e
       .toBe(true);
     await window.getByRole("button", { name: "Fechar Flix" }).click();
 
-    // Janela alta: com o padrão os painéis padrão empurram o fixado para "Mais apps".
-    await app.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0]!;
-      win.setContentSize(1400, 1500);
-    });
     // Fixar põe o ícone na barra lateral; desafixar tira.
     await card(window, "flix").getByRole("button", { name: "Fixar", exact: true }).click();
     const sidebar = window.getByRole("navigation", { name: "Painéis laterais" });
+    // Os painéis padrão empurram o fixado para "Mais N apps" numa janela baixa. O Xvfb não tem
+    // gerenciador de janelas, então o main pode dar à janela uma altura maior que a tela (1280x1024).
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 1500);
+    });
     await expect(sidebar.getByRole("button", { name: "Flix" })).toBeVisible();
 
-    // Abrir em guia: a casca pede a URL do catálogo (conferida pela guia, não pela rede).
+    // Abrir em guia: a casca pede a URL do catálogo (host que não resolve; confere a guia aberta, não a rede).
     await card(window, "wiki").getByRole("button", { name: "Abrir", exact: true }).click();
-    await expect
-      .poll(async () => {
-        const state = await window.evaluate(() => document.body.innerText);
-        return state.includes("agzosagency.com.br");
-      })
-      .toBe(true);
+    await expect(window.getByLabel("Pesquisar ou digitar endereço")).toHaveValue(
+      /^https:\/\/wiki\.example\.invalid\//,
+    );
 
     // Instalar como app um item sem manifesto (host que não responde): cria o app do serviço.
     await openServices(window);
@@ -331,8 +346,7 @@ test("serviços Agzos: grade, painel, fixar, Premium, instalar, flags, omnibox e
   }
 
   // Sem servidor: a página mostra o catálogo em cache e "Atualizado há".
-  api?.kill();
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await stopApi();
   ({ app, window } = await launch(profile, env));
   try {
     await openServices(window);
@@ -346,8 +360,8 @@ test("serviços Agzos: grade, painel, fixar, Premium, instalar, flags, omnibox e
 });
 
 test('serviços Agzos: cartão mostra "App instalado" depois de instalar', async () => {
-  if (api?.killed) await startApi();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-e2e-"));
+  if (api?.exitCode !== null) await startApi();
+  const profile = tempProfile();
   const { app, window } = await launch(profile, { AGZOS_TEST_PWA_CONFIRM: "1" });
   try {
     await window.evaluate(
