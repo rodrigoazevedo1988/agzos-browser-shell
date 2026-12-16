@@ -713,7 +713,7 @@ function applyHint(item, entry, hint, resolved, pageUrl) {
     if (image) item.image = image;
   }
   const url = hint.url ? httpUrl(fillTemplate(hint.url, values) || "", pageUrl) : undefined;
-  if (url) item.url = url;
+  if (url && (!item.url || syntheticUrls.has(item))) item.url = url;
   if (!item.title && resolved.raw.cname) item.title = clip(`${resolved.raw.cname} · #${id}`);
 }
 
@@ -742,6 +742,9 @@ function hasUsefulField(obj) {
   );
 }
 
+// Itens cuja url é só o `pagina#id` sintético: o molde do site pode trocá-la; a url real, não.
+const syntheticUrls = new WeakSet();
+
 function itemOfObject(input, pageUrl) {
   if (!isPlain(input)) return null;
   let obj = input;
@@ -762,17 +765,20 @@ function itemOfObject(input, pageUrl) {
     if (tags) text = clip(tags);
   }
   let key;
+  let synthetic = false;
   if (url) {
     key = itemKey({ url }, pageUrl);
   } else if (id !== undefined) {
     key = itemKey({ id }, pageUrl);
     url = `${base}#${encodeURIComponent(id)}`;
+    synthetic = true;
   } else if (image || title) {
     key = itemKey({ title, image }, pageUrl);
   } else {
     return null;
   }
   const item = { key };
+  if (synthetic) syntheticUrls.add(item);
   if (url) item.url = url;
   if (title) item.title = title;
   if (image) item.image = image;

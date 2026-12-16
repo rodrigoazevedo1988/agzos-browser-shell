@@ -92,6 +92,17 @@ test.beforeAll(async () => {
         </script></body></html>`);
       return;
     }
+    if (url.startsWith("/img/")) {
+      // PNG 1x1: a miniatura quebrada some da lista (onError), então a imagem precisa existir.
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "base64",
+        ),
+      );
+      return;
+    }
     res.writeHead(404);
     res.end();
   });

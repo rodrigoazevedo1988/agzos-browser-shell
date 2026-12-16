@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
 import { cn } from "@/lib/utils";
 
-import { setRead } from "./model";
-import { watchListTitle } from "./watch-item";
+import { isUnreadItem, setRead } from "./model";
+import { watchListTitle, watchListWhen } from "./watch-item";
 import { useFeedItems, useFeedsLibrary } from "./store";
 
 const PANEL_ITEMS = 40;
@@ -37,7 +37,7 @@ export function FeedsPanel({
   );
   const read = useMemo(() => new Set(library.read), [library.read]);
   const items = snapshot.items
-    .filter((item) => titles.has(item.feedUrl) && (!onlyUnread || !read.has(item.id)))
+    .filter((item) => titles.has(item.feedUrl) && (!onlyUnread || isUnreadItem(read, item)))
     .slice(0, PANEL_ITEMS);
 
   return (
@@ -102,7 +102,7 @@ export function FeedsPanel({
               <li key={`${item.feedUrl}#${item.id}`}>
                 <button
                   type="button"
-                  className={cn("feeds-item", !read.has(item.id) && "unread")}
+                  className={cn("feeds-item", isUnreadItem(read, item) && "unread")}
                   onClick={() => {
                     if (item.url) onOpenUrl(item.url);
                     void update((current) => setRead(current, [item.id], true));
@@ -115,7 +115,13 @@ export function FeedsPanel({
                   </strong>
                   <span>
                     {titles.get(item.feedUrl) ?? item.feedTitle}
-                    {item.published ? ` · ${timeOf(item.published)}` : ""}
+                    {snapshot.feeds[item.feedUrl]?.watch
+                      ? watchListWhen(item)
+                        ? ` · ${watchListWhen(item)}`
+                        : ""
+                      : item.published
+                        ? ` · ${timeOf(item.published)}`
+                        : ""}
                   </span>
                 </button>
               </li>

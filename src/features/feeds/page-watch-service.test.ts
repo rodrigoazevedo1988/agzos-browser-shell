@@ -16,6 +16,7 @@ type Entry = {
   lastRoute?: string;
   error?: string;
   checkedAt?: number;
+  renderPoorAt?: number;
 };
 type Note = { key: string; title: string; body: string; url: string };
 type Sub = { url: string; watch: true | { mode?: string; every?: number; selector?: string } };
@@ -374,5 +375,78 @@ describe("serviço do monitor de páginas", () => {
     expect(items.map((item) => item.rank)).toEqual(Array.from({ length: 60 }, (_, i) => i));
     expect(new Set(items.map((item) => item.seenAt)).size).toBe(1);
     expect(t.notes).toHaveLength(0);
+  });
+
+  it("cache no formato 5.5.6 (ids antigos, sem rank): re-baseline sem avisos", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, pics(ids(101, 160)));
+    t.cache.set(URL_A, {
+      title: "Galeria",
+      items: ids(1, 100).map((n) => ({ id: `old${n}`, title: `Antigo ${n}`, seenAt: 5 })),
+      seen: ids(1, 100).map((n) => `old${n}`),
+      lastRoute: "light",
+    });
+    const result = await t.svc.check(URL_A);
+    expect(result.added).toBe(0);
+    expect(t.notes).toHaveLength(0);
+    const fresh = t.cache.get(URL_A)!.items.filter((item) => typeof item.rank === "number");
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.every((item) => item.baseline)).toBe(true);
+    t.clock.at += 60_000;
+    t.bodies.set(URL_A, pics([161, ...ids(101, 159)]));
+    expect((await t.svc.check(URL_A)).added).toBe(1);
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it("troca de rota com ids disjuntos: re-baseline sem avisos, depois avisa o novo", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, pics(ids(1, 6)));
+    await t.svc.check(URL_A);
+    t.clock.at += 60_000;
+    t.bodies.set(URL_A, "");
+    t.status.set(URL_A, 403);
+    t.renderHtml.set(URL_A, pics(ids(11, 16)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, route: "render", added: 0 });
+    expect(t.notes).toHaveLength(0);
+    t.clock.at += 60_000;
+    t.renderHtml.set(URL_A, pics(ids(11, 17)));
+    expect((await t.svc.check(URL_A)).added).toBe(1);
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it("render indisponível depois de render rico: mantém os itens ricos", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, pics(ids(11, 16)));
+    await t.svc.check(URL_A);
+    const before = t.cache.get(URL_A)!;
+    expect(before.lastRoute).toBe("render");
+    const itemsBefore = JSON.stringify(before.items);
+    t.clock.at += 60_000;
+    t.renderHtml.delete(URL_A);
+    const result = await t.svc.check(URL_A);
+    expect(result.added).toBe(0);
+    const after = t.cache.get(URL_A)!;
+    expect(JSON.stringify(after.items)).toBe(itemsBefore);
+    expect(after.failures ?? 0).toBe(0);
+    expect(after.checkedAt).toBe(t.clock.at);
+    expect(after.lastRoute).toBe("render");
+    expect(t.notes).toHaveLength(0);
+  });
+
+  it("render pobre: não tenta de novo por 6 h", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, bare(ids(1, 6)));
+    await t.svc.check(URL_A);
+    expect(t.rendered).toHaveLength(1);
+    expect(t.cache.get(URL_A)!.renderPoorAt).toBe(t.clock.at);
+    t.clock.at += 60 * 60_000;
+    await t.svc.check(URL_A);
+    expect(t.rendered).toHaveLength(1);
+    t.clock.at += 6 * 60 * 60_000;
+    await t.svc.check(URL_A);
+    expect(t.rendered).toHaveLength(2);
   });
 });

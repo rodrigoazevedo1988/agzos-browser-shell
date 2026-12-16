@@ -22,6 +22,8 @@ const FIRST_TICK_MS = 30 * 1000;
 const LIGHT_CONCURRENCY = 3;
 const RENDER_PER_HOUR = 20;
 const HOUR_MS = 60 * 60 * 1000;
+// Render que saiu pobre: não tenta de novo para a mesma assinatura por 6 h.
+const RENDER_POOR_BACKOFF_MS = 6 * HOUR_MS;
 const SEEN_LIMIT = 500;
 const PREVIEW_LIMIT = 5;
 const TITLE_LIMIT = 160;
@@ -87,7 +89,7 @@ function createPageWatchService({
   }
 
   /** Busca e extrai. Devolve `{ ok, items, route, html?, url, error? }`; nunca lança. */
-  async function fetchPage(url, watch) {
+  async function fetchPage(url, watch, previous) {
     const selector = watch.selector;
     let route = "light";
     let html = "";
@@ -118,13 +120,32 @@ function createPageWatchService({
     const lightPoor = lightOk && poor && watch.mode === "auto" && items.length > 0;
     if (lightOk && !lightPoor) return { ok: true, items, route, html };
     if (lightPoor) {
-      const drawnPoor = await renderSerial(url);
-      if (drawnPoor && drawnPoor.ok && !isBlocked(String(drawnPoor.html ?? ""))) {
-        const found = extractItems(String(drawnPoor.html ?? ""), url, selector);
-        const withImage = (list) => list.filter((item) => item.image).length;
-        if (found.items.length && (!found.poor || withImage(found.items) > withImage(items))) {
-          return { ok: true, items: found.items, route: "render", html: String(drawnPoor.html) };
+      const backoff =
+        typeof previous?.renderPoorAt === "number" &&
+        now() - previous.renderPoorAt < RENDER_POOR_BACKOFF_MS;
+      if (!backoff) {
+        const drawnPoor = await renderSerial(url);
+        let renderUp = false;
+        if (drawnPoor && drawnPoor.ok && !isBlocked(String(drawnPoor.html ?? ""))) {
+          renderUp = true;
+          const found = extractItems(String(drawnPoor.html ?? ""), url, selector);
+          const withImage = (list) => list.filter((item) => item.image).length;
+          if (found.items.length && (!found.poor || withImage(found.items) > withImage(items))) {
+            return {
+              ok: true,
+              items: found.items,
+              route: "render",
+              html: String(drawnPoor.html),
+              renderPoor: false,
+            };
+          }
         }
+        // Render fora do ar (limite, falha, bloqueio) depois de uma checagem rica: os itens
+        // ricos ficam como estão; os leves pobres têm outros ids e apagariam imagem e leitura.
+        if (!renderUp && previous?.lastRoute === "render" && previous.items?.length) {
+          return { ok: true, keep: true, items: [], route: "render", html: "" };
+        }
+        if (renderUp) return { ok: true, items, route, html, renderPoor: true };
       }
       return { ok: true, items, route, html };
     }
@@ -167,7 +188,7 @@ function createPageWatchService({
 
   async function runCheck(url, watch) {
     const previous = cacheEntry(url);
-    const result = await fetchPage(url, watch);
+    const result = await fetchPage(url, watch, previous);
     if (!result.ok) {
       if (result.error === "rate") {
         failEntry(url, previous, "rate", undefined, false);
@@ -175,6 +196,10 @@ function createPageWatchService({
         failEntry(url, previous, result.error, result.route);
       }
       return { ok: false, added: 0, route: result.route, error: result.error };
+    }
+    if (result.keep) {
+      putEntry(url, { ...previous, checkedAt: now() });
+      return { ok: true, added: 0, route: "render" };
     }
     if (!result.items.length) {
       failEntry(url, previous, "empty", result.route);
@@ -186,9 +211,19 @@ function createPageWatchService({
     const everyId = result.items.map((raw) => itemId(url, raw.key));
     const fresh = result.items.slice(0, ITEMS_PER_FEED).map((raw) => toItem(url, raw));
     const seenBefore = Array.isArray(previous?.seen) ? previous.seen : [];
-    const baseline = !previous || !seenBefore.length;
     const oldById = new Map((previous?.items ?? []).map((item) => [item.id, item]));
     const known = new Set(seenBefore);
+    // Re-baseline silencioso: (a) cache anterior à 5.5.7 (nenhum item com `rank`; o `seen` da
+    // 5.5.6 guardava os ids mais antigos) ou (b) outra rota sem nenhum id em comum (ids do DOM
+    // não são os do JSON). Sem aviso, itens baseline.
+    const legacy = !(previous?.items ?? []).some((item) => typeof item.rank === "number");
+    const disjoint =
+      seenBefore.length > 0 &&
+      previous?.lastRoute !== result.route &&
+      !everyId.some((id) => known.has(id));
+    const baseline = !previous || !seenBefore.length || legacy || disjoint;
+    // Mais de ITEMS_PER_FEED novos entre duas checagens: o aviso conta só os 60 mais novos;
+    // os demais (até SEEN_LIMIT) entram em `seen` sem aparecer na lista nem avisar.
     const added = baseline ? [] : fresh.filter((item) => !known.has(item.id));
     for (const item of fresh) {
       // Uma leitura sem imagem/título/data não apaga o que o item já tinha.
@@ -198,7 +233,7 @@ function createPageWatchService({
           if (!item[field] && old[field]) item[field] = old[field];
         }
       }
-      if (baseline || oldById.get(item.id)?.baseline) item.baseline = true;
+      if ((baseline && !old) || old?.baseline) item.baseline = true;
     }
     const seen = [...new Set([...everyId, ...seenBefore])].slice(0, SEEN_LIMIT);
     const entry = {
@@ -214,6 +249,8 @@ function createPageWatchService({
       seen,
     };
     delete entry.error;
+    if (result.renderPoor === true) entry.renderPoorAt = at;
+    else if (result.route === "render") delete entry.renderPoorAt;
     putEntry(url, entry);
     if (added.length) {
       try {

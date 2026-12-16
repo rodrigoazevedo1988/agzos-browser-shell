@@ -323,4 +323,28 @@ describe("monitor de páginas: mais novos primeiro, imagens e datas (5.5.7)", ()
     ]);
     expect(out.items.map((item) => item.rank)).toEqual([0, 1, 2, 3]);
   });
+
+  it("caso misto: metade dos itens com data não reordena, vale a ordem do documento", () => {
+    const data = [
+      { id: "a", title: "A", timestamp: 1700000000 },
+      { id: "b", title: "B" },
+      { id: "c", title: "C", timestamp: 1750000000 },
+      { id: "d", title: "D" },
+    ];
+    const out = rules.extractItems(
+      `<script type="application/json">${JSON.stringify(data)}</script>`,
+      "https://json.example.test/",
+    );
+    expect(out.items.map((item) => item.key)).toEqual(["a", "b", "c", "d"]);
+    expect(out.items.map((item) => item.rank)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("molde não sobrescreve a url que a página já trouxe", () => {
+    const pageUrl = "https://wikifeet.com/Fulana_Exemplo";
+    const own = "https://wikifeet.com/own/42";
+    const html = `<script>var tdata = {"cname":"Fulana Exemplo","gallery":[{"pid":42,"url":"${own}"},{"pid":41},{"pid":40}]};</script>`;
+    const out = rules.extractItems(html, pageUrl);
+    const first = out.items.find((item) => item.key === "42" || item.url?.startsWith(own));
+    expect(first?.url?.startsWith(own)).toBe(true);
+  });
 });

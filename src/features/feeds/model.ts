@@ -253,15 +253,19 @@ export function setRead(library: FeedsLibrary, ids: string[], read: boolean): Fe
 
 export const isRead = (library: FeedsLibrary, id: string) => library.read.includes(id);
 
+/** Não lido: itens `baseline` (já estavam na página monitorada) nunca contam. */
+export const isUnreadItem = (read: ReadonlySet<string>, item: { id: string; baseline?: boolean }) =>
+  !item.baseline && !read.has(item.id);
+
 /** Contagem de não lidos por URL do feed. */
 export function unreadByFeed(
   library: FeedsLibrary,
-  items: { id: string; feedUrl: string }[],
+  items: { id: string; feedUrl: string; baseline?: boolean }[],
 ): Map<string, number> {
   const read = new Set(library.read);
   const counts = new Map<string, number>();
   for (const item of items) {
-    if (read.has(item.id)) continue;
+    if (!isUnreadItem(read, item)) continue;
     counts.set(item.feedUrl, (counts.get(item.feedUrl) ?? 0) + 1);
   }
   return counts;

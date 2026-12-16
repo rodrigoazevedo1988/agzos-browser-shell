@@ -30,6 +30,7 @@ import {
   renameFolder,
   renameSubscription,
   setRead,
+  isUnreadItem,
   unreadByFeed,
   type FeedSubscription,
 } from "./model";
@@ -110,7 +111,7 @@ export function FeedsPage({
   const totalUnread = [...unread.values()].reduce((sum, count) => sum + count, 0);
 
   const visible = useMemo(() => {
-    if (scope.kind === "unread") return items.filter((item) => !read.has(item.id));
+    if (scope.kind === "unread") return items.filter((item) => isUnreadItem(read, item));
     if (scope.kind === "feed") return items.filter((item) => item.feedUrl === scope.url);
     if (scope.kind === "folder") {
       return items.filter((item) => subscribed.get(item.feedUrl)?.folderId === scope.id);
@@ -567,7 +568,7 @@ export function FeedsPage({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!visible.some((item) => !read.has(item.id))}
+                disabled={!visible.some((item) => isUnreadItem(read, item))}
                 onClick={() =>
                   markRead(
                     visible.map((item) => item.id),
@@ -586,7 +587,7 @@ export function FeedsPage({
           )}
           <ul className="feeds-items">
             {visible.map((item) => {
-              const isUnread = !read.has(item.id);
+              const isUnread = isUnreadItem(read, item);
               const watched = snapshot.feeds[item.feedUrl]?.watch === true;
               return (
                 <li key={`${item.feedUrl}#${item.id}`}>
@@ -601,16 +602,7 @@ export function FeedsPage({
                   >
                     {watched ? (
                       <>
-                        {item.image && /^https?:\/\//i.test(item.image) && (
-                          <img
-                            className="feeds-item-thumb"
-                            src={item.image}
-                            alt=""
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            draggable={false}
-                          />
-                        )}
+                        <WatchThumb image={item.image} />
                         <div className="feeds-item-text">
                           <strong>
                             {watchListTitle(item, snapshot.feeds[item.feedUrl]?.siteUrl)}
@@ -777,5 +769,23 @@ function WatchEdit({
         </small>
       )}
     </>
+  );
+}
+
+/** Miniatura da lista; se a imagem quebrar, some (estado local). */
+function WatchThumb({ image }: { image?: string | undefined }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [image]);
+  if (!image || broken || !/^https?:\/\//i.test(image)) return null;
+  return (
+    <img
+      className="feeds-item-thumb"
+      src={image}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setBroken(true)}
+    />
   );
 }
