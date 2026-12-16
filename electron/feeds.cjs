@@ -993,6 +993,7 @@ module.exports = {
   watchedSubscriptions,
   absoluteHttp,
   itemId,
+  decodeEntities,
   cleanDetected,
   createFeedService,
 };
