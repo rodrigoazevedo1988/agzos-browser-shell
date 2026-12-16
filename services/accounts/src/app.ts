@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { AVATAR_MAX_BYTES, avatarUploadProblem } from "./avatar.ts";
 import { randomBytes } from "node:crypto";
+import { canSee, catalogFor, iconOf } from "./catalog.ts";
 import { createLimiter } from "./rate-limit.ts";
 import {
   dummyPasswordHash,
@@ -50,6 +51,7 @@ type UserRow = {
   name: string;
   password_hash: string;
   plan: Plan;
+  is_admin: number;
   created_at: number;
   failed_logins: number;
   login_locked_until: number;
@@ -683,6 +685,39 @@ export function createApp({
     });
   }
 
+  // --- Catálogo dos Serviços Agzos (5.5.8): filtrado pelo plano e pelo e-mail da conta ---
+
+  function catalog(request: Request) {
+    const row = authenticate(request);
+    const view = catalogFor(db, { plan: row.plan, email: row.email }, now());
+    const headers = { ETag: view.version, "Cache-Control": "private, no-cache" };
+    if (request.headers.get("if-none-match") === view.version) {
+      return new Response(null, { status: 304, headers });
+    }
+    const { version, ...rest } = view;
+    return new Response(JSON.stringify({ version, ...rest }), {
+      status: 200,
+      headers: { ...headers, "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+
+  function catalogIcon(request: Request, slug: string) {
+    const row = authenticate(request);
+    const icon = iconOf(db, slug);
+    if (!icon || !canSee(icon, { plan: row.plan, email: row.email })) {
+      return fail(404, "not_found", MESSAGES.notFound);
+    }
+    const version = new URL(request.url).searchParams.get("v");
+    return new Response(icon.data, {
+      status: 200,
+      headers: {
+        "Content-Type": icon.mime,
+        "Cache-Control": version === icon.etag ? "public, max-age=31536000, immutable" : "no-cache",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
   const routes: Record<string, (request: Request, ip: string) => Promise<Response> | Response> = {
     "POST /signup": signup,
     "POST /login": login,
@@ -705,6 +740,7 @@ export function createApp({
     "POST /recovery-codes/regenerate": regenerateCodes,
     "DELETE /account": deleteAccount,
     "GET /services": services,
+    "GET /catalog": catalog,
     "GET /avatar": getAvatar,
     "PUT /avatar": putAvatar,
     "DELETE /avatar": deleteAvatar,
@@ -730,6 +766,12 @@ export function createApp({
     if (!request.headers.get("x-agzos-client")) return fail(403, "forbidden", MESSAGES.forbidden);
     let handler = routes[`${request.method} ${route}`];
     const device = request.method === "DELETE" ? /^\/devices\/([^/]+)$/.exec(route) : null;
+    const icon =
+      request.method === "GET" ? /^\/catalog\/icon\/([a-z0-9-]{2,26})$/.exec(route) : null;
+    if (!handler && icon?.[1]) {
+      const slug = icon[1];
+      handler = (req) => catalogIcon(req, slug);
+    }
     if (!handler && device?.[1]) {
       const id = device[1];
       handler = (req) => revokeDevice(req, id);
