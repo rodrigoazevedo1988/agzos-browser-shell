@@ -119,6 +119,8 @@ const { applyGpuFlags, watchGpuCrashes, setGpuEnabled, gpuStatus } = require("./
 const { SESSION_ID_RE, orphanPartitionDirs, sessionIdsOf } = require("./session-tabs.cjs");
 const focusTools = require("./focus.cjs");
 const feedsLib = require("./feeds.cjs");
+const pageWatchLib = require("./page-watch.cjs");
+const pageWatchPage = require("./page-watch-page.cjs");
 const { createPortsService } = require("./ports-service.cjs");
 const { createTunnels, findCloudflared, looksLikeCloudflared } = require("./tunnel.cjs");
 const ytdlp = require("./ytdlp.cjs");
@@ -5871,6 +5873,188 @@ function registerFeedsIpc() {
   });
 }
 
+// --- 5.5.6: monitor de páginas -----------------------------------------------------------
+
+let pageWatchService = null;
+let watchView = null;
+let watchIdleTimer = null;
+const PAGE_WATCH_PREFIX = "agzos-page-watch:";
+const watchTeachTokens = new WeakMap();
+
+function watchedSelector(url) {
+  try {
+    const section = database?.loadState().feeds;
+    const list = section && Array.isArray(section.subscriptions) ? section.subscriptions : [];
+    const sub = list.find((entry) => entry && entry.url === url && entry.watch);
+    return typeof sub?.watch?.selector === "string" ? sub.watch.selector : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function destroyWatchView() {
+  clearTimeout(watchIdleTimer);
+  watchIdleTimer = null;
+  const view = watchView;
+  watchView = null;
+  if (!view) return;
+  try {
+    if (!view.webContents.isDestroyed()) view.webContents.close();
+  } catch {}
+}
+
+/**
+ * Renderização escondida: uma WebContentsView na sessão padrão, nunca anexada a janela (não
+ * entra em `tabOfContents` nem `contexts`). Uma por vez (o serviço encadeia), 30 s de limite,
+ * e destruída após 2 min ocioso.
+ */
+async function renderHidden(url, selector) {
+  clearTimeout(watchIdleTimer);
+  if (!watchView || watchView.webContents.isDestroyed()) {
+    watchView = new WebContentsView({
+      webPreferences: {
+        session: session.defaultSession,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    watchView.webContents.setAudioMuted(true);
+    watchView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  }
+  const contents = watchView.webContents;
+  let timer = null;
+  try {
+    const work = (async () => {
+      await new Promise((resolve, reject) => {
+        const done = () => {
+          contents.removeListener("did-stop-loading", done);
+          resolve();
+        };
+        contents.on("did-stop-loading", done);
+        contents.loadURL(url).catch((error) => {
+          contents.removeListener("did-stop-loading", done);
+          reject(error);
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const result = await contents.executeJavaScriptInIsolatedWorld(
+        pageWatchPage.PAGE_WATCH_WORLD,
+        [{ code: pageWatchPage.extractSource(selector) }],
+      );
+      return { ok: true, html: String(result?.html ?? "") };
+    })();
+    const limit = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, error: "timeout" }), 30000);
+    });
+    return await Promise.race([work, limit]);
+  } catch {
+    return { ok: false, error: "render" };
+  } finally {
+    clearTimeout(timer);
+    try {
+      if (!contents.isDestroyed()) contents.loadURL("about:blank").catch(() => {});
+    } catch {}
+    watchIdleTimer = setTimeout(destroyWatchView, 2 * 60 * 1000);
+  }
+}
+
+/** Janela do navegador em foco (nunca PWA nem perfil de host): a mais recente. */
+function pageWatchWindow() {
+  const usable = (ctx) => ctx && !ctx.window.isDestroyed() && !ctx.profile;
+  if (usable(lastFocused)) return lastFocused;
+  return [...contexts.values()].find(usable) ?? null;
+}
+
+function registerPageWatchIpc() {
+  const notifyWatch = focusTools.createFocusNotifier({
+    show: ({ title, body }) => {
+      if (!Notification.isSupported()) return;
+      const note = new Notification({ title, body });
+      note.on("click", () => {
+        const ctx = pageWatchWindow();
+        if (!ctx) return;
+        if (ctx.window.isMinimized()) ctx.window.restore();
+        ctx.window.show();
+        ctx.window.focus();
+        send(ctx, "agzos:open-request", { url: "agzos://feeds" });
+      });
+      note.show();
+    },
+  });
+  pageWatchService = pageWatchLib.createPageWatchService({
+    fetchImpl: feedFetch,
+    render: (url) => renderHidden(url, watchedSelector(url)),
+    loadSection: () => {
+      try {
+        return database?.loadState().feeds ?? null;
+      } catch {
+        return null;
+      }
+    },
+    cacheEntry: (url) => feedService.cacheEntry(url),
+    putEntry: (url, entry) => feedService.putEntry(url, entry),
+    notify: ({ key, title, body }) => notifyWatch({ key, title, body }),
+    enabled: () => featureFlags().page_watch,
+    log: (message) => console.log(`Agzos: ${message}`),
+  });
+  if (!pwaHost) pageWatchService.start();
+
+  ipcMain.handle("page-watch:preview", (event, { url, watch } = {}) => {
+    if (!ctxOfEvent(event) || !featureFlags().page_watch) return { ok: false, error: "disabled" };
+    return pageWatchService.preview(url, watch);
+  });
+  ipcMain.handle("page-watch:check", (event, { url } = {}) => {
+    if (!ctxOfEvent(event) || !featureFlags().page_watch) return { ok: false, error: "disabled" };
+    return pageWatchService.check(url);
+  });
+  ipcMain.handle("page-watch:teach", async (event, { tabId } = {}) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || !featureFlags().page_watch) return { ok: false, error: "disabled" };
+    const contents = tabContents(ctx, tabId);
+    if (!contents || contents.isDestroyed() || isPrivateContents(contents))
+      return { ok: false, error: "tab" };
+    let token = watchTeachTokens.get(contents);
+    if (!token) {
+      token = require("node:crypto").randomBytes(16).toString("hex");
+      watchTeachTokens.set(contents, token);
+      contents.on("console-message", (consoleEvent) => {
+        const message = String(consoleEvent?.message ?? "");
+        const prefix = `${PAGE_WATCH_PREFIX}${token}:`;
+        if (!message.startsWith(prefix) || !featureFlags().page_watch) return;
+        const where = tabOfContents.get(contents.id);
+        if (!where) return;
+        let data = null;
+        try {
+          data = JSON.parse(message.slice(prefix.length));
+        } catch {
+          return;
+        }
+        if (data?.cancel === true) {
+          send(where.ctx, "agzos:page-watch-taught", { tabId: where.id, cancel: true });
+          return;
+        }
+        if (typeof data?.selector !== "string" || !data.selector) return;
+        send(where.ctx, "agzos:page-watch-taught", {
+          tabId: where.id,
+          selector: data.selector.slice(0, 500),
+          count: Number.isFinite(data.count) ? data.count : 0,
+          sample: typeof data.sample === "string" ? data.sample.slice(0, 300) : "",
+        });
+      });
+    }
+    try {
+      await contents.executeJavaScriptInIsolatedWorld(pageWatchPage.PAGE_WATCH_WORLD, [
+        { code: pageWatchPage.teachSource(token) },
+      ]);
+    } catch {
+      return { ok: false, error: "inject" };
+    }
+    return { ok: true, token };
+  });
+}
+
 function registerIpc() {
   // 5.1: media:* e o protocolo agzos-media:// da sessão padrão (a casca).
   media.installMedia({
@@ -7088,6 +7272,7 @@ function registerIpc() {
   });
 
   registerFeedsIpc();
+  registerPageWatchIpc();
 
   // "Mover para nova janela": o WebContentsView muda de janela sem recarregar a página.
   ipcMain.handle("tab:move-to-window", (event, { id, tab } = {}) => {
@@ -12066,6 +12251,8 @@ app.on("before-quit", (event) => {
   }
   quitting = true;
   terminals?.killAll();
+  pageWatchService?.stop();
+  destroyWatchView();
   // 5.1: a fila do yt-dlp grava o estado (o que baixava volta pausado) antes de cancelar o resto.
   ytdlpQueue.flush();
   ytdlpService.prepareQuit();

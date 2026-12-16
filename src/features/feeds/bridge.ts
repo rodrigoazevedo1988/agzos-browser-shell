@@ -41,8 +41,28 @@ export type FeedResolveResult =
 /** Feed anunciado pela página da guia (ícone na barra de endereço). */
 export type PageFeed = { url: string; title?: string };
 
+export type PageWatchResult = {
+  ok: boolean;
+  error?: string;
+  route?: string;
+  items?: { id?: string; title: string; url: string; text?: string }[];
+  [key: string]: unknown;
+};
+
 export type DesktopFeeds = {
   feedsResolve(url: string): Promise<FeedResolveResult>;
+  /** 5.5.6: pré-visualiza os itens de uma página (sem RSS) com o `watch` informado. */
+  pageWatchPreview(url: string, watch?: unknown): Promise<PageWatchResult>;
+  pageWatchCheck(url: string): Promise<PageWatchResult>;
+  /** Liga o modo "Escolher itens na página" na guia; a resposta vem em `onPageWatchTaught`. */
+  pageWatchTeach(tabId: number): Promise<{ ok: boolean; token?: string; error?: string }>;
+  onPageWatchTaught(
+    callback: (
+      payload:
+        | { tabId: number; selector: string; count: number; sample: string }
+        | { tabId: number; cancel: true },
+    ) => void,
+  ): () => void;
   feedsRefresh(options?: {
     urls?: string[];
     force?: boolean;

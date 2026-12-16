@@ -123,6 +123,10 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   themeImport: () => ipcRenderer.invoke("theme:import"),
   // 5.4: leitor de feeds (electron/feeds.cjs) e calendário (lembretes e assinatura ICS).
   feedsResolve: (url) => ipcRenderer.invoke("feeds:resolve", { url }),
+  pageWatchPreview: (url, watch) => ipcRenderer.invoke("page-watch:preview", { url, watch }),
+  pageWatchCheck: (url) => ipcRenderer.invoke("page-watch:check", { url }),
+  pageWatchTeach: (tabId) => ipcRenderer.invoke("page-watch:teach", { tabId }),
+  onPageWatchTaught: subscribe("agzos:page-watch-taught"),
   feedsRefresh: (options) => ipcRenderer.invoke("feeds:refresh", options ?? {}),
   feedsItems: () => ipcRenderer.invoke("feeds:items"),
   feedsContent: (feedUrl, id) => ipcRenderer.invoke("feeds:content", { feedUrl, id }),
