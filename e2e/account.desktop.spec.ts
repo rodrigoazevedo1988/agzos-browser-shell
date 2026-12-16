@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -49,6 +50,11 @@ test.beforeAll(async () => {
     });
     api!.on("exit", () => reject(new Error("servidor de contas saiu")));
   });
+
+  // Serviços: um item da semente vira Premium direto no banco temporário (conta gratuita o vê trancado).
+  const seed = new DatabaseSync(path.join(work, "accounts.db"));
+  seed.prepare("UPDATE catalog_items SET access = 'premium' WHERE slug = 'raspamidias'").run();
+  seed.close();
 
   // "Google": a página de login grava um cookie na sessão do perfil; o ListAccounts só
   // responde a conta quando esse cookie chega (prova que veio da partição do perfil).
@@ -205,6 +211,10 @@ test("conta Agzos: cria conta, códigos, recupera a senha, perfil Google e modal
     // Serviços Agzos: só logado; a grade vem do catálogo remoto (5.5.8), então só a seção é conferida aqui.
     await window.getByRole("button", { name: "Serviços Agzos" }).click();
     await expect(window.getByRole("heading", { name: "Serviços Agzos" })).toBeVisible();
+    // Item Premium para conta gratuita: cartão trancado com "Disponível no Premium".
+    const premium = window.locator('.svc-card[data-service="raspamidias"]');
+    await expect(premium).toBeVisible({ timeout: 20_000 });
+    await expect(premium).toContainText("Disponível no Premium");
 
     // Contas Google: perfil novo abre numa janela própria, na partição dele.
     await window.getByRole("button", { name: /^Contas Google/ }).click();
