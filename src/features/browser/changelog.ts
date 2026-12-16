@@ -7,6 +7,16 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.7",
+    date: "2026-12-16",
+    items: [
+      "Corrigido: o monitor de páginas do Feeds agora acompanha os itens mais novos de qualquer site. Em páginas que guardam a lista do mais antigo para o mais novo, ele lia só os antigos e nunca avisava conteúdo novo.",
+      "Melhorado: itens monitorados mostram a imagem, o título e uma miniatura na lista, inclusive em sites cuja lista só traz códigos e monta as imagens por JavaScript. O item aberto mostra a imagem grande, sem precisar abrir o site.",
+      'Novo: cada item monitorado mostra quando foi publicado, se o site informar a data, ou quando o Agzos o detectou. Itens que já estavam na página ao assinar aparecem como "Já estava na página quando você assinou".',
+      "Corrigido: depois de atualizar, os itens que já estavam no monitor ganham imagem e data sem gerar avisos repetidos.",
+    ],
+  },
+  {
     version: "5.5.6",
     date: "2026-12-16",
     items: [
