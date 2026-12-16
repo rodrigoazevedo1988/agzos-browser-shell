@@ -5890,6 +5890,8 @@ let watchView = null;
 let watchIdleTimer = null;
 const PAGE_WATCH_PREFIX = "agzos-page-watch:";
 const watchTeachTokens = new WeakMap();
+// Só para testes (AGZOS_TEST_HOME, ignorado empacotado): avisos emitidos pelo monitor.
+const pageWatchTestNotices = [];
 
 function watchedSelector(url) {
   try {
@@ -5999,6 +6001,7 @@ function pageWatchWindow() {
 function registerPageWatchIpc() {
   const notifyWatch = focusTools.createFocusNotifier({
     show: ({ title, body }) => {
+      pageWatchTestNotices.push({ title, body });
       if (!Notification.isSupported()) return;
       const note = new Notification({ title, body });
       note.on("click", () => {
@@ -6033,6 +6036,10 @@ function registerPageWatchIpc() {
   ipcMain.handle("page-watch:preview", (event, { url, watch } = {}) => {
     if (!ctxOfEvent(event) || !featureFlags().page_watch) return { ok: false, error: "disabled" };
     return pageWatchService.preview(url, watch);
+  });
+  ipcMain.handle("page-watch:test-stats", (event) => {
+    if (app.isPackaged || !process.env.AGZOS_TEST_HOME || !ctxOfEvent(event)) return null;
+    return { notices: pageWatchTestNotices.slice() };
   });
   ipcMain.handle("page-watch:check", (event, { url } = {}) => {
     if (!ctxOfEvent(event) || !featureFlags().page_watch) return { ok: false, error: "disabled" };

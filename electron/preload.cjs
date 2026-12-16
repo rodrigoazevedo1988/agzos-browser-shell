@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   feedsResolve: (url) => ipcRenderer.invoke("feeds:resolve", { url }),
   pageWatchPreview: (url, watch) => ipcRenderer.invoke("page-watch:preview", { url, watch }),
   pageWatchCheck: (url) => ipcRenderer.invoke("page-watch:check", { url }),
+  pageWatchTestStats: () => ipcRenderer.invoke("page-watch:test-stats"),
   pageWatchTeach: (tabId) => ipcRenderer.invoke("page-watch:teach", { tabId }),
   onPageWatchTaught: subscribe("agzos:page-watch-taught"),
   feedsRefresh: (options) => ipcRenderer.invoke("feeds:refresh", options ?? {}),
