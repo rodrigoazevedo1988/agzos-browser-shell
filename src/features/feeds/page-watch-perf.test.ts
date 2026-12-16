@@ -7,7 +7,7 @@ const rules = require("../../../electron/page-watch-rules.cjs") as {
     html: string,
     pageUrl: string,
     selector?: string,
-  ): { items: unknown[]; source: string };
+  ): { items: { title?: string; image?: string; rank?: number }[]; source: string };
 };
 
 const PAGE = "https://example.test/";
@@ -95,5 +95,30 @@ describe("monitor de páginas: seletor em blocos sem link", () => {
       rules.extractItems(html, PAGE, "div div div div div div div div div div div div"),
     );
     expect(ms).toBeLessThan(2000);
+  });
+});
+
+describe("monitor de páginas: ordem e imagem (5.5.7)", () => {
+  it("6000 ids crescentes no JSON: o primeiro é o maior id, em menos de 2 s", () => {
+    const list = Array.from(
+      { length: 6000 },
+      (_, i) => `{"id":${i + 1},"title":"Video ${i + 1}","url":"/w/${i + 1}"}`,
+    ).join(",");
+    const html = `<html><body><script type="application/json">{"items":[${list}]}</script></body></html>`;
+    let out = rules.extractItems(html, PAGE);
+    const ms = timed(() => {
+      out = rules.extractItems(html, PAGE);
+    });
+    expect(ms).toBeLessThan(2000);
+    expect(out.items[0]?.title).toBe("Video 6000");
+    expect(out.items[0]?.rank).toBe(0);
+  });
+
+  it("srcset: pega a primeira URL inteira, mesmo com vírgula nela", () => {
+    const card = (n: number) =>
+      `<article class="post"><h2><a href="/p/${n}">Post numero ${n}</a></h2><img srcset="/img/c,w_300/${n}.jpg 300w, /img/${n}-big.jpg 600w"><p>Resumo do post numero ${n} com texto.</p></article>`;
+    const html = `<html><body><main>${[1, 2, 3, 4].map(card).join("")}</main></body></html>`;
+    const out = rules.extractItems(html, PAGE);
+    expect(out.items[0]?.image).toBe("https://example.test/img/c,w_300/1.jpg");
   });
 });

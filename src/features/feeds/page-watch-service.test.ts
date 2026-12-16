@@ -338,4 +338,41 @@ describe("serviço do monitor de páginas", () => {
     const fresh = [2, 0, 1].map((rank) => ({ id: `i${rank}`, title: "", rank }));
     expect(mergeItems([], fresh, 5).map((item) => item.id)).toEqual(["i0", "i1", "i2"]);
   });
+
+  it("leitura sem imagem não apaga a imagem que o item já tinha", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, pics(ids(1, 6)));
+    await t.svc.check(URL_A);
+    t.clock.at += 60_000;
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, bare(ids(1, 6)));
+    await t.svc.check(URL_A);
+    expect(t.cache.get(URL_A)!.items.every((item) => item.image)).toBe(true);
+  });
+
+  it("aviso de item sem título usa 'Item novo'", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, bare(ids(1, 6)));
+    t.renderHtml.set(URL_A, bare(ids(1, 6)));
+    await t.svc.check(URL_A);
+    t.bodies.set(URL_A, bare(ids(1, 7)));
+    t.renderHtml.set(URL_A, bare(ids(1, 7)));
+    await t.svc.check(URL_A);
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.body).toBe("Item novo");
+  });
+
+  it("página com mais itens que o cache: repetir a checagem não embaralha a ordem", async () => {
+    const t = setup();
+    const list = (n: number[]) => pics([...n].reverse());
+    t.bodies.set(URL_A, list(ids(51, 150)));
+    await t.svc.check(URL_A);
+    t.clock.at += 60_000;
+    await t.svc.check(URL_A);
+    const items = t.cache.get(URL_A)!.items;
+    expect(items).toHaveLength(60);
+    expect(items.map((item) => item.rank)).toEqual(Array.from({ length: 60 }, (_, i) => i));
+    expect(new Set(items.map((item) => item.seenAt)).size).toBe(1);
+    expect(t.notes).toHaveLength(0);
+  });
 });

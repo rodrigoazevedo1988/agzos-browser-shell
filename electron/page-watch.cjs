@@ -9,6 +9,7 @@
 const {
   fetchLimited,
   mergeItems,
+  ITEMS_PER_FEED,
   itemId,
   watchedSubscriptions,
   absoluteHttp,
@@ -180,19 +181,26 @@ function createPageWatchService({
       return { ok: false, added: 0, route: result.route, error: "empty" };
     }
     const at = now();
-    const fresh = result.items.map((raw) => toItem(url, raw));
+    // Só os mais novos cabem no cache; os outros não ganham `seenAt` novo a cada check e
+    // passam na frente dos que já estavam (a lista do cache é cortada em ITEMS_PER_FEED).
+    const everyId = result.items.map((raw) => itemId(url, raw.key));
+    const fresh = result.items.slice(0, ITEMS_PER_FEED).map((raw) => toItem(url, raw));
     const seenBefore = Array.isArray(previous?.seen) ? previous.seen : [];
     const baseline = !previous || !seenBefore.length;
     const oldById = new Map((previous?.items ?? []).map((item) => [item.id, item]));
     const known = new Set(seenBefore);
     const added = baseline ? [] : fresh.filter((item) => !known.has(item.id));
     for (const item of fresh) {
+      // Uma leitura sem imagem/título/data não apaga o que o item já tinha.
+      const old = oldById.get(item.id);
+      if (old) {
+        for (const field of ["title", "image", "published", "snippet"]) {
+          if (!item[field] && old[field]) item[field] = old[field];
+        }
+      }
       if (baseline || oldById.get(item.id)?.baseline) item.baseline = true;
     }
-    const seen = [...new Set([...fresh.map((item) => item.id), ...seenBefore])].slice(
-      0,
-      SEEN_LIMIT,
-    );
+    const seen = [...new Set([...everyId, ...seenBefore])].slice(0, SEEN_LIMIT);
     const entry = {
       ...(previous ?? {}),
       title: previous?.title || pageTitle(result.html, url),
@@ -213,7 +221,7 @@ function createPageWatchService({
           // Chave curta e estável: o notificador corta chaves em 160 caracteres e URLs longas colidiriam.
           key: `pw:${itemId(url, added[0].id)}`,
           title: entry.title,
-          body: added.length > 1 ? `${added.length} novos` : added[0].title,
+          body: added.length > 1 ? `${added.length} novos` : added[0].title || "Item novo",
           url,
         });
       } catch (error) {

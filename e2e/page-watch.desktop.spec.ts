@@ -23,6 +23,7 @@ let origin = "";
 let blogCount = 4;
 let listCount = 3;
 let galleryMax = 150;
+let galleryV = 1;
 
 const articles = (count: number) =>
   Array.from(
@@ -84,7 +85,7 @@ test.beforeAll(async () => {
           a.href = "/g/" + id;
           const pic = document.createElement("div");
           pic.className = "pic";
-          pic.style.backgroundImage = "url(/img/" + id + ".png)";
+          pic.style.backgroundImage = "url(/img/" + id + ".png?v=${galleryV})";
           a.append(pic);
           app.append(a);
         }
@@ -403,24 +404,43 @@ test("galeria com ids no script: itens mais novos com miniatura, painel e item n
     await feeds.getByRole("button", { name: "Checar agora" }).click();
 
     const first = feeds.locator(".feeds-item").first();
-    await expect(first.locator(".feeds-item-thumb")).toHaveAttribute("src", /\/img\/150\.png$/, {
-      timeout: 40_000,
-    });
+    await expect(first.locator(".feeds-item-thumb")).toHaveAttribute(
+      "src",
+      /\/img\/150\.png\?v=1$/,
+      {
+        timeout: 40_000,
+      },
+    );
     await first.click();
     const reader = feeds.getByRole("article", { name: "Leitura" });
     await expect(reader.locator(".feeds-watch-cover img")).toHaveAttribute(
       "src",
-      /\/img\/150\.png$/,
+      /\/img\/150\.png\?v=1$/,
     );
     await expect(reader.getByText("Já estava na página quando você assinou")).toBeVisible();
     await expect(reader.getByRole("button", { name: "Abrir no site" }).last()).toBeVisible();
     expect(await notices(window)).toBe(0);
 
+    // Painel aberto no item 150: a imagem nova aparece depois da checagem, sem reabrir.
+    galleryV = 2;
+    await feeds.getByRole("button", { name: "Checar agora" }).click();
+    await expect(feeds.locator(".feeds-item").first().locator(".feeds-item-thumb")).toHaveAttribute(
+      "src",
+      /150\.png\?v=2$/,
+      { timeout: 40_000 },
+    );
+    await expect(reader.locator(".feeds-watch-cover img")).toHaveAttribute(
+      "src",
+      /150\.png\?v=2$/,
+      {
+        timeout: 40_000,
+      },
+    );
     galleryMax = 151;
     await feeds.getByRole("button", { name: "Checar agora" }).click();
     await expect(feeds.locator(".feeds-item").first().locator(".feeds-item-thumb")).toHaveAttribute(
       "src",
-      /\/img\/151\.png$/,
+      /\/img\/151\.png\?v=2$/,
       { timeout: 40_000 },
     );
     await feeds.locator(".feeds-item").first().click();

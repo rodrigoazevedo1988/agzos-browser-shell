@@ -459,7 +459,8 @@ function dateOf(value) {
 
 function imageOfEl(img, pageUrl) {
   const attrs = img.attrs;
-  const srcset = (attrs.srcset || attrs["data-srcset"] || "").split(",")[0].trim().split(/\s+/)[0];
+  const first = /^\s*(\S+)/.exec(attrs.srcset || attrs["data-srcset"] || "");
+  const srcset = first ? first[1].replace(/,$/, "") : "";
   for (const value of [
     attrs.src,
     attrs["data-src"],
@@ -535,8 +536,6 @@ function itemOfBlock(block, pageUrl) {
 // Id numérico de itens de JSON (só inteiro ou texto só de dígitos), para ordenar sem data.
 const numericIds = new WeakMap();
 
-const FINISH_POOL = 5000;
-
 /**
  * Tira repetidos, põe os mais novos primeiro e só então corta em 100 (listas em JSON vêm
  * muitas vezes do mais antigo para o mais novo): por `published` se >= 80 % têm, senão por id
@@ -549,7 +548,6 @@ function finish(items) {
     if (!item || !item.key || seen.has(item.key)) continue;
     seen.add(item.key);
     out.push(item);
-    if (out.length >= FINISH_POOL) break;
   }
   const share = (test) => out.filter(test).length >= out.length * 0.8;
   let value = null;

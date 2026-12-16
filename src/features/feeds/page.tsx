@@ -86,7 +86,8 @@ export function FeedsPage({
   const [folderForNew, setFolderForNew] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [selected, setSelected] = useState<FeedItem | null>(null);
+  // Só (feedUrl, id) manda; a cópia do item é reserva para quando ele sai da lista.
+  const [picked, setSelected] = useState<FeedItem | null>(null);
   const [content, setContent] = useState<FeedItemContent | null>(null);
   const [renaming, setRenaming] = useState<{
     kind: "feed" | "folder";
@@ -117,6 +118,15 @@ export function FeedsPage({
     return items;
   }, [items, read, scope, subscribed]);
 
+  const selected = useMemo(
+    () =>
+      picked
+        ? (snapshot.items.find(
+            (item) => item.feedUrl === picked.feedUrl && item.id === picked.id,
+          ) ?? picked)
+        : null,
+    [picked, snapshot.items],
+  );
   const selectedWatch = selected ? snapshot.feeds[selected.feedUrl]?.watch === true : false;
   const currentFeed = scope.kind === "feed" ? subscribed.get(scope.url) : undefined;
   const currentFolder =
@@ -125,10 +135,10 @@ export function FeedsPage({
   // Conteúdo do item escolhido (o main guarda o HTML; a lista vem sem ele).
   useEffect(() => {
     setContent(null);
-    if (!selected || !desktop) return;
+    if (!picked || !desktop) return;
     let alive = true;
     void desktop
-      .feedsContent(selected.feedUrl, selected.id)
+      .feedsContent(picked.feedUrl, picked.id)
       .then((value) => {
         if (alive) setContent(value);
       })
@@ -136,7 +146,8 @@ export function FeedsPage({
     return () => {
       alive = false;
     };
-  }, [desktop, selected]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop, picked?.feedUrl, picked?.id]);
 
   const markRead = (ids: string[], value: boolean) => {
     if (!ids.length) return;
