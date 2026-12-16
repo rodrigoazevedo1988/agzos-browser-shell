@@ -8,6 +8,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
+  "Strict-Transport-Security": "max-age=31536000",
 };
 
 /** Cookie da sessão: Secure/HttpOnly/SameSite=Strict e Path=/ (exigências do prefixo __Host-). */

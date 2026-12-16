@@ -15,7 +15,7 @@ import {
   type ItemInput,
 } from "../catalog.ts";
 import { avatarTypeOf } from "../avatar.ts";
-import { createLimiter } from "../rate-limit.ts";
+import { createLimiter, type Limiter } from "../rate-limit.ts";
 import { dummyPasswordHash, normalizeEmail, safeEqual, verifySecret } from "../security.ts";
 import {
   SECURITY_HEADERS,
@@ -183,22 +183,21 @@ export function createAdminRouter({
   db,
   now = Date.now,
   config,
+  limiters,
 }: {
   db: Database;
   now?: () => number;
   config: AdminConfig;
+  /** Os mesmos limitadores do login da API: um orçamento só para os dois caminhos. */
+  limiters?: { ip: Limiter; email: Limiter };
 }): (request: Request, ip: string) => Promise<Response | null> {
   const idleMs = config.idleMs ?? IDLE_MS;
   const maxMs = config.maxMs ?? MAX_MS;
   const sessions = createSessions(db, now);
-  // Mesmos limites do login da API: 30 por IP em 10 min (toda tentativa) e, por e-mail,
-  // o limite de falhas da configuração.
-  const ipLogin = createLimiter({ limit: 30, windowMs: 10 * 60 * 1000, now });
-  const emailLogin = createLimiter({
-    limit: config.loginLockThreshold,
-    windowMs: config.loginLockMs,
-    now,
-  });
+  const ipLogin = limiters?.ip ?? createLimiter({ limit: 30, windowMs: 10 * 60 * 1000, now });
+  const emailLogin =
+    limiters?.email ??
+    createLimiter({ limit: config.loginLockThreshold, windowMs: config.loginLockMs, now });
   const userByEmail = db.query("SELECT * FROM users WHERE email = ?");
 
   const audit = (
@@ -273,6 +272,8 @@ export function createAdminRouter({
     // Só depois da senha certa: não revela quais e-mails são de administradores.
     if (user.is_admin !== 1) throw new HttpError(403, "not_admin", M.notAdmin);
     emailLogin.reset(key);
+    // Um token de sessão que o navegador já mandou não sobrevive ao novo login.
+    sessions.end(cookieToken(request.headers.get("cookie")));
     const { token, csrf } = sessions.create(user.id, idleMs);
     audit({ userId: user.id, email: user.email }, "login", "sessão");
     return respond(

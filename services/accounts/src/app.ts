@@ -200,6 +200,7 @@ export function createApp({
     touchSession: db.query("UPDATE sessions SET last_seen_at = ? WHERE id = ?"),
     deleteSession: db.query("DELETE FROM sessions WHERE id = ?"),
     deleteSessions: db.query("DELETE FROM sessions WHERE user_id = ?"),
+    deleteAdminSessions: db.query("DELETE FROM admin_sessions WHERE user_id = ?"),
     deleteOtherSessions: db.query("DELETE FROM sessions WHERE user_id = ? AND id != ?"),
     deleteExpired: db.query("DELETE FROM sessions WHERE expires_at <= ?"),
     insertCode: db.query(
@@ -470,6 +471,7 @@ export function createApp({
       if (change.changes !== 1) return false;
       q.setPassword.run(hash, now(), user.id);
       q.deleteSessions.run(user.id);
+      q.deleteAdminSessions.run(user.id);
       q.recoverFailed.run(0, 0, user.id);
       q.loginFailed.run(0, 0, user.id);
       return true;
@@ -503,6 +505,7 @@ export function createApp({
     db.transaction(() => {
       q.setPassword.run(hash, now(), row.id);
       q.deleteOtherSessions.run(row.id, row.session_id);
+      q.deleteAdminSessions.run(row.id);
     })();
     return json(200, { ok: true });
   }
@@ -754,7 +757,12 @@ export function createApp({
   let lastSweep = 0;
 
   // CMS em /browser-admin: fora de API_PREFIX, com Origin e cookie próprios (ver admin/router.ts).
-  const adminRouter = createAdminRouter({ db, now, config });
+  const adminRouter = createAdminRouter({
+    db,
+    now,
+    config,
+    limiters: { ip: ipLogin, email: emailLogin },
+  });
 
   async function handle(request: Request, ip: string): Promise<Response> {
     const url = new URL(request.url);

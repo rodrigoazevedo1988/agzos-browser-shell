@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { API_PREFIX, createApp } from "../src/app.ts";
 import { openDatabase } from "../src/db.ts";
-import { manifestIcons, pageIcons } from "../scripts/seed-icons.ts";
+import { blockedAddress, manifestIcons, pageIcons } from "../scripts/seed-icons.ts";
 import { setAdmin } from "../scripts/make-admin.ts";
 
 const PASSWORD = "senha-forte-123";
@@ -17,6 +17,8 @@ async function setup() {
   let clock = 1_700_000_000_000;
   const db = openDatabase(":memory:");
   const app = createApp({ db, config: {}, now: () => clock });
+  const tokens = new Map<string, string>();
+  const codes = new Map<string, string[]>();
   const signup = async (email: string) => {
     const response = await app.handle(
       new Request(`${ORIGIN}${API_PREFIX}/signup`, {
@@ -26,7 +28,10 @@ async function setup() {
       }),
       "10.0.0.1",
     );
-    return ((await response.json()) as { token: string }).token;
+    const body = (await response.json()) as { token: string; recoveryCodes: string[] };
+    tokens.set(email, body.token);
+    codes.set(email, body.recoveryCodes);
+    return body.token;
   };
   await signup("admin@x.com");
   await signup("user@x.com");
@@ -86,7 +91,18 @@ async function setup() {
       action: string;
       target: string;
     }[];
-  return { db, app, raw, login, session, catalog, audit, tick: (ms: number) => (clock += ms) };
+  return {
+    token: async (email: string) => tokens.get(email) as string,
+    codes: async (email: string) => codes.get(email) as string[],
+    db,
+    app,
+    raw,
+    login,
+    session,
+    catalog,
+    audit,
+    tick: (ms: number) => (clock += ms),
+  };
 }
 
 const item = {
@@ -453,5 +469,105 @@ describe("scripts", () => {
     );
     expect(icons).toEqual(["https://site.example/c.png", "https://site.example/a.png"]);
     expect(manifestIcons("não é json", "https://a.example/")).toEqual([]);
+  });
+
+  it("seed-icons recusa endereços locais, privados e reservados", () => {
+    for (const ip of [
+      "127.0.0.1",
+      "10.1.2.3",
+      "172.16.0.1",
+      "172.31.255.1",
+      "192.168.1.1",
+      "169.254.169.254",
+      "100.64.0.1",
+      "0.0.0.0",
+      "::1",
+      "::",
+      "fe80::1",
+      "fc00::1",
+      "fd12::1",
+      "::ffff:127.0.0.1",
+      "::ffff:10.0.0.1",
+    ]) {
+      expect(blockedAddress(ip)).toBe(true);
+    }
+    for (const ip of ["8.8.8.8", "172.32.0.1", "100.63.0.1", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+      expect(blockedAddress(ip)).toBe(false);
+    }
+    expect(blockedAddress("não-é-ip")).toBe(true);
+  });
+});
+
+describe("reforço do CMS", () => {
+  it("falhas na API e no CMS dividem o mesmo limite por e-mail", async () => {
+    const t = await setup();
+    for (let i = 0; i < 4; i += 1) {
+      await t.app.handle(
+        new Request(`${ORIGIN}${API_PREFIX}/login`, {
+          method: "POST",
+          headers: { "X-Agzos-Client": "t", "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "admin@x.com", password: "errada-errada" }),
+        }),
+        `10.3.0.${i}`,
+      );
+    }
+    expect((await t.login("admin@x.com", "errada-errada", "10.3.1.1")).status).toBe(401);
+    expect((await t.login("admin@x.com", PASSWORD, "10.3.1.2")).status).toBe(429);
+  });
+
+  it("trocar a senha e redefinir por código derrubam as sessões do CMS", async () => {
+    const t = await setup();
+    const s = await t.session();
+    const token = await t.token("admin@x.com");
+    const change = await t.app.handle(
+      new Request(`${ORIGIN}${API_PREFIX}/password/change`, {
+        method: "POST",
+        headers: {
+          "X-Agzos-Client": "t",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ currentPassword: PASSWORD, newPassword: "outra-senha-123" }),
+      }),
+      "10.0.0.9",
+    );
+    expect(change.status).toBe(200);
+    expect((await s.call("GET", "/items")).status).toBe(401);
+
+    const t2 = await setup();
+    const s2 = await t2.session();
+    const codes = await t2.codes("admin@x.com");
+    const reset = await t2.app.handle(
+      new Request(`${ORIGIN}${API_PREFIX}/password/recover`, {
+        method: "POST",
+        headers: { "X-Agzos-Client": "t", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "admin@x.com",
+          recoveryCode: codes[0],
+          newPassword: "outra-senha-123",
+        }),
+      }),
+      "10.0.0.9",
+    );
+    expect(reset.status).toBe(200);
+    expect((await s2.call("GET", "/items")).status).toBe(401);
+  });
+
+  it("novo login encerra a sessão que o navegador já mandava", async () => {
+    const t = await setup();
+    const s = await t.session();
+    const again = await t.raw("POST", "/api/login", {
+      headers: { Origin: ORIGIN, Cookie: s.cookie },
+      body: JSON.stringify({ email: "admin@x.com", password: PASSWORD }),
+    });
+    expect(again.status).toBe(200);
+    expect((await s.call("GET", "/items")).status).toBe(401);
+  });
+
+  it("respostas do CMS levem HSTS", async () => {
+    const t = await setup();
+    expect((await t.raw("GET", "/")).headers.get("strict-transport-security")).toBe(
+      "max-age=31536000",
+    );
   });
 });

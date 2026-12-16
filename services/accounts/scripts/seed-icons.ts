@@ -2,6 +2,8 @@
 // Só https, até 256 KB, tipo conferido pela assinatura (PNG/JPEG/WebP). Rodar uma vez, à mão:
 //   ACCOUNTS_DB=/caminho/accounts.db bun scripts/seed-icons.ts
 import type { Database } from "bun:sqlite";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { avatarTypeOf } from "../src/avatar.ts";
 import { ICON_MAX_BYTES, iconEtagOf, iconProblem } from "../src/catalog.ts";
 import { openDatabase } from "../src/db.ts";
@@ -61,10 +63,54 @@ export function manifestIcons(json: string, base: string): string[] {
   }
 }
 
+/** Endereço que um ícone nunca pode usar: loopback, privado, link-local, CGNAT, único-local etc. */
+export function blockedAddress(address: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  const ip = mapped?.[1] ?? address;
+  if (isIP(ip) === 4) {
+    const [a = 0, b = 0] = ip.split(".").map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0) ||
+      (a === 198 && (b === 18 || b === 19))
+    );
+  }
+  if (isIP(ip) === 6) {
+    const first = Number.parseInt(ip.split(":")[0] || "0", 16);
+    return (
+      /^(::|::1)$/.test(ip) ||
+      (first & 0xfe00) === 0xfc00 || // fc00::/7 único-local
+      (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+      (first & 0xff00) === 0xff00 // multicast
+    );
+  }
+  return true;
+}
+
+/** Só segue para hosts cujos endereços resolvidos são todos públicos. */
+async function hostIsPublic(host: string): Promise<boolean> {
+  const name = host.replace(/^\[|\]$/g, "");
+  if (isIP(name)) return !blockedAddress(name);
+  try {
+    const found = await lookup(name, { all: true });
+    return found.length > 0 && found.every((entry) => !blockedAddress(entry.address));
+  } catch {
+    return false;
+  }
+}
+
 /** GET https com até 3 redirecionamentos (todos https) e corpo limitado. */
 async function fetchLimited(url: string, limit: number): Promise<Uint8Array | null> {
   let current = url;
   for (let hop = 0; hop < 4; hop += 1) {
+    if (!(await hostIsPublic(new URL(current).hostname))) return null;
     const response = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
