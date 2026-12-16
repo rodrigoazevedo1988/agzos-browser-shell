@@ -345,12 +345,7 @@ test("serviços Agzos: grade, painel, fixar, Premium, instalar, flags, omnibox e
   }
 });
 
-// BUG DO PRODUTO (a corrigir pelo controlador): electron/main.cjs, agzosServicesService() (~linha 12015)
-// chama createAgzosServices sem a opção `installed`, então `list()` sempre devolve
-// `installed: false` e o cartão nunca vira "App instalado" depois de instalar (nem ao reabrir
-// a página); também falta um broadcast `agzos:services` quando o app é instalado/desinstalado.
-// Repro: instalar um serviço como app em Conta › Serviços Agzos e olhar o botão do cartão.
-test.fixme('serviços Agzos: cartão mostra "App instalado" depois de instalar', async () => {
+test('serviços Agzos: cartão mostra "App instalado" depois de instalar', async () => {
   if (api?.killed) await startApi();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "agzos-e2e-"));
   const { app, window } = await launch(profile, { AGZOS_TEST_PWA_CONFIRM: "1" });

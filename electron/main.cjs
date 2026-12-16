@@ -9386,6 +9386,12 @@ function pwaStateOf(contents) {
   return { id: info.manifest.id, name: info.manifest.name, installed };
 }
 
+/** Apps mudaram: a casca refaz a lista e os cartões de Serviços Agzos mostram "App instalado". */
+function broadcastPwaChanged() {
+  broadcast("agzos:pwa-changed", {});
+  if (agzosServicesClient) broadcast("agzos:services", agzosServicesClient.list());
+}
+
 function emitPwa(contents) {
   const where = tabOfContents.get(contents.id);
   if (where) send(where.ctx, "agzos:pwa-state", { tabId: where.id, pwa: pwaStateOf(contents) });
@@ -9703,7 +9709,7 @@ async function installPwaRecord(ctx, manifest, image, { agzosService = null } = 
     }
   }
   pwaStore.put(record);
-  broadcast("agzos:pwa-changed", {});
+  broadcastPwaChanged();
   openPwaWindow(record.id);
   return { ok: true, id: record.id };
 }
@@ -9751,7 +9757,7 @@ async function uninstallPwa(id, { confirm = true, parent = null } = {}) {
     // Sem banco.
   }
   pwaStore.remove(id);
-  broadcast("agzos:pwa-changed", {});
+  broadcastPwaChanged();
   for (const ctx of contexts.values()) {
     for (const { view } of ctx.views.values()) {
       if (!view.webContents.isDestroyed() && pwaDetected.has(view.webContents.id)) {
@@ -9838,7 +9844,7 @@ async function updatePwaMeta(id, { name, iconUrl } = {}) {
       );
     if (patch.name) win.setTitle(patch.name);
   }
-  broadcast("agzos:pwa-changed", {});
+  broadcastPwaChanged();
   return { ok: true };
 }
 
@@ -12015,6 +12021,7 @@ function agzosServicesService() {
   agzosServicesClient = createAgzosServices({
     account: accountService(),
     database,
+    installed: (slug) => Boolean(pwaStore?.list().some((entry) => entry.agzosService === slug)),
     fetchIcon: async ({ slug, etag }) => {
       const route = `/catalog/icon/${encodeURIComponent(slug)}?v=${encodeURIComponent(etag)}`;
       const result = await accountService().authedRequest("GET", route, {
