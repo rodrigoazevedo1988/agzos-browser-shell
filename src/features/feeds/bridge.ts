@@ -26,6 +26,10 @@ export type FeedStatus = {
   checkedAt?: number;
   error?: string;
   podcast: boolean;
+  /** 5.5.6: página monitorada (sem RSS), vinda de `entry.watch === true` no cache. */
+  watch?: boolean;
+  /** 5.5.6: rota da última busca de uma página monitorada ("light" = HTML, "render" = navegador). */
+  lastRoute?: "light" | "render";
 };
 
 export type FeedsSnapshot = { feeds: Record<string, FeedStatus>; items: FeedItem[] };

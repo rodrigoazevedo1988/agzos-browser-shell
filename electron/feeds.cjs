@@ -676,16 +676,50 @@ function parseCache(value) {
   return { version: 1, feeds: { ...value.feeds } };
 }
 
-/** URLs assinadas na seção `feeds` (gravada pela casca). */
+/** Assinaturas de páginas monitoradas (5.5.6): `watch` é objeto. Igual a WATCH_LIMIT do model.ts. */
+const WATCH_LIMIT = 50;
+const WATCH_EVERY = [15, 60, 360];
+const WATCH_SELECTOR_LIMIT = 500;
+
+const isPlainObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isWatched = (entry) => isPlainObject(entry?.watch);
+
+/** URLs assinadas como RSS na seção `feeds` (gravada pela casca); as com `watch` ficam de fora. */
 function subscribedUrls(section) {
   const list = section && Array.isArray(section.subscriptions) ? section.subscriptions : [];
   const urls = [];
   for (const entry of list) {
+    if (isWatched(entry)) continue;
     const url = absoluteHttp(entry?.url);
     if (url && !urls.includes(url)) urls.push(url);
     if (urls.length >= FEEDS_LIMIT) break;
   }
   return urls;
+}
+
+/** `watch` do disco com os valores válidos; o resto cai no padrão (como parseWatch no model.ts). */
+function watchOf(value) {
+  const selector = typeof value.selector === "string" ? value.selector.trim() : "";
+  return {
+    mode: value.mode === "render" ? "render" : "auto",
+    every: WATCH_EVERY.includes(value.every) ? value.every : 60,
+    ...(selector && selector.length <= WATCH_SELECTOR_LIMIT ? { selector } : {}),
+  };
+}
+
+/** Páginas monitoradas: só http(s), sem repetir, com `watch` normalizado, até WATCH_LIMIT. */
+function watchedSubscriptions(section) {
+  const list = section && Array.isArray(section.subscriptions) ? section.subscriptions : [];
+  const out = [];
+  for (const entry of list) {
+    if (!isWatched(entry)) continue;
+    const url = absoluteHttp(entry.url);
+    if (!url || out.some((item) => item.url === url)) continue;
+    out.push({ url, watch: watchOf(entry.watch) });
+    if (out.length >= WATCH_LIMIT) break;
+  }
+  return out;
 }
 
 /** Item sem o HTML (lista da casca); o conteúdo vem por `content`. */
@@ -812,12 +846,18 @@ function createFeedService({
     if (!enabled()) return Promise.resolve({ ok: false, updated: 0 });
     if (running) return running;
     running = (async () => {
-      const subscribed = subscribedUrls(loadSection());
+      const section = loadSection();
+      const subscribed = subscribedUrls(section);
+      // Só o RSS é buscado aqui; as páginas monitoradas ficam no cache sem ser tocadas.
       const wanted = urls ? subscribed.filter((url) => urls.includes(url)) : subscribed;
+      const kept = new Set([
+        ...subscribed,
+        ...watchedSubscriptions(section).map((item) => item.url),
+      ]);
       const state = current();
       // Cache sem assinatura (feed removido na casca) sai.
       for (const url of Object.keys(state.feeds)) {
-        if (!subscribed.includes(url)) delete state.feeds[url];
+        if (!kept.has(url)) delete state.feeds[url];
       }
       const due = wanted.filter(
         (url) =>
@@ -850,13 +890,31 @@ function createFeedService({
     return running;
   }
 
-  /** Itens (sem HTML) dos feeds assinados, mais novos primeiro. */
+  /** Entrada do cache de uma URL (feed ou página monitorada), ou null. */
+  function cacheEntry(url) {
+    return current().feeds[url] ?? null;
+  }
+
+  /** Grava a entrada de uma página monitorada (só http(s)), persiste e avisa as janelas. */
+  function putEntry(url, entry) {
+    const key = absoluteHttp(url);
+    if (!key) return;
+    current().feeds[key] = entry;
+    persist();
+    emit({ at: now() });
+  }
+
+  /** Itens (sem HTML) das assinaturas, RSS e páginas monitoradas, mais novos primeiro. */
   function items() {
-    const subscribed = subscribedUrls(loadSection());
+    const section = loadSection();
     const state = current();
+    const urls = [
+      ...subscribedUrls(section),
+      ...watchedSubscriptions(section).map((item) => item.url),
+    ];
     const feeds = {};
     const list = [];
-    for (const url of subscribed) {
+    for (const url of urls) {
       const feed = state.feeds[url];
       if (!feed) continue;
       feeds[url] = {
@@ -866,6 +924,9 @@ function createFeedService({
         checkedAt: feed.checkedAt,
         error: feed.error,
         podcast: feed.podcast === true,
+        watch: feed.watch === true,
+        lastRoute:
+          feed.lastRoute === "light" || feed.lastRoute === "render" ? feed.lastRoute : undefined,
       };
       for (const item of feed.items ?? []) list.push(summaryOf(url, feed, item));
     }
@@ -897,7 +958,7 @@ function createFeedService({
     timer = null;
   }
 
-  return { resolve, refresh, items, content, start, stop };
+  return { resolve, refresh, items, content, cacheEntry, putEntry, start, stop };
 }
 
 /** Links de feed que a page-preload mandou: só http(s), sem repetir, no máximo 8. */
@@ -929,6 +990,9 @@ module.exports = {
   fetchLimited,
   mergeItems,
   subscribedUrls,
+  watchedSubscriptions,
+  absoluteHttp,
+  itemId,
   cleanDetected,
   createFeedService,
 };

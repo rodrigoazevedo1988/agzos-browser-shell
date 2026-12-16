@@ -49,11 +49,15 @@ const feeds = require("../../../electron/feeds.cjs") as {
   ): Promise<Record<string, unknown>>;
   mergeItems(previous: unknown[], fresh: { id: string }[], now: number): { id: string }[];
   cleanDetected(list: unknown, pageUrl: string): { url: string; title?: string }[];
+  subscribedUrls(section: unknown): string[];
+  watchedSubscriptions(section: unknown): { url: string; watch: Record<string, unknown> }[];
   createFeedService(deps: Record<string, unknown>): {
     resolve(input: string): Promise<Record<string, unknown>>;
     refresh(options?: Record<string, unknown>): Promise<Record<string, unknown>>;
     items(): { feeds: Record<string, unknown>; items: { id: string; title: string }[] };
     content(feedUrl: string, id: string): { content: string } | null;
+    cacheEntry(url: string): Record<string, unknown> | null;
+    putEntry(url: string, entry: Record<string, unknown>): void;
   };
 };
 
@@ -529,5 +533,116 @@ describe("5.5.6 monitor de páginas: campo watch nas assinaturas", () => {
     }
     library = addSubscription(library, { url: "https://comum.com/" }, 1, "comum");
     expect(setWatch(library, "comum", watch)).toBe(library);
+  });
+});
+
+describe("5.5.6 monitor de páginas: feeds.cjs convive com assinaturas watch", () => {
+  const WATCHED = "https://galeria.example/";
+  // Fixture sintética: nada aqui vem de site real.
+  const watchedItem = {
+    id: "foto-1",
+    title: "Foto nova",
+    url: "https://galeria.example/foto/1",
+    published: Date.parse("2026-01-02T10:00:00Z"),
+    content: "Legenda da foto",
+  };
+  const watchedSection = () => ({
+    subscriptions: [
+      { id: "f1", url: "https://ex.com/feed", title: "Blog" },
+      { id: "w1", url: WATCHED, title: "Galeria", watch: { mode: "auto", every: 60 } },
+    ],
+  });
+  const makeService = (overrides: Record<string, unknown> = {}) => {
+    const meta = new Map<string, unknown>();
+    const fetched: string[] = [];
+    const emitted: unknown[] = [];
+    const service = feeds.createFeedService({
+      fetchImpl: async (url: string) => {
+        fetched.push(url);
+        return response(RSS, { url, headers: { "content-type": "application/rss+xml" } });
+      },
+      getMeta: (key: string) => meta.get(key) ?? null,
+      setMeta: (key: string, value: unknown) => meta.set(key, JSON.parse(JSON.stringify(value))),
+      loadSection: watchedSection,
+      emit: (payload: unknown) => emitted.push(payload),
+      now: () => 500,
+      ...overrides,
+    });
+    return { service, meta, fetched, emitted };
+  };
+
+  it("subscribedUrls ignora watch e watchedSubscriptions só traz páginas http(s), sem repetir e normalizadas", () => {
+    const section = {
+      subscriptions: [
+        {
+          id: "a",
+          url: "https://galeria.example/",
+          watch: { mode: "render", every: 15, selector: " .fotos " },
+        },
+        { id: "b", url: "https://galeria.example/", watch: { mode: "auto", every: 60 } },
+        { id: "c", url: "ftp://x.example/", watch: { mode: "auto", every: 60 } },
+        { id: "d", url: "https://rss.example/" },
+        { id: "e", url: "https://x.example/", watch: "sim" },
+        { id: "f", url: "https://y.example/", watch: { mode: "estranho", every: 7 } },
+      ],
+    };
+    expect(feeds.subscribedUrls(section)).toEqual(["https://rss.example/", "https://x.example/"]);
+    expect(feeds.watchedSubscriptions(section)).toEqual([
+      { url: "https://galeria.example/", watch: { mode: "render", every: 15, selector: ".fotos" } },
+      { url: "https://y.example/", watch: { mode: "auto", every: 60 } },
+    ]);
+    const many = {
+      subscriptions: Array.from({ length: 60 }, (_, i) => ({
+        id: `w${i}`,
+        url: `https://p${i}.example/`,
+        watch: { mode: "auto", every: 60 },
+      })),
+    };
+    expect(feeds.watchedSubscriptions(many)).toHaveLength(50);
+  });
+
+  it("refresh ignora e preserva assinaturas com watch", async () => {
+    const { service, meta, fetched } = makeService();
+    service.putEntry(WATCHED, {
+      title: "Galeria",
+      watch: true,
+      lastRoute: "light",
+      fetchedAt: 1,
+      checkedAt: 1,
+      items: [watchedItem],
+    });
+    expect(await service.refresh({ force: true })).toMatchObject({ ok: true, checked: 1 });
+    // Só a RSS é buscada; a página monitorada nunca passa pelo parser de feed.
+    expect(fetched).toEqual(["https://ex.com/feed"]);
+    expect(service.cacheEntry(WATCHED)).toMatchObject({
+      watch: true,
+      items: [{ title: "Foto nova" }],
+    });
+    expect(Object.keys((meta.get("feedCache") as { feeds: object }).feeds).sort()).toEqual(
+      ["https://ex.com/feed", WATCHED].sort(),
+    );
+  });
+
+  it("items inclui itens de páginas monitoradas com watch:true no status", () => {
+    const { service } = makeService();
+    service.putEntry(WATCHED, {
+      title: "Galeria",
+      watch: true,
+      lastRoute: "light",
+      fetchedAt: 1,
+      checkedAt: 1,
+      items: [watchedItem],
+    });
+    const list = service.items();
+    expect(list.feeds[WATCHED]).toMatchObject({ watch: true, lastRoute: "light" });
+    expect(list.items.map((item) => item.title)).toEqual(["Foto nova"]);
+    expect(list.items[0]).toMatchObject({ feedUrl: WATCHED });
+  });
+
+  it("putEntry emite feeds-updated", () => {
+    const { service, emitted } = makeService();
+    service.putEntry(WATCHED, { title: "Galeria", watch: true, items: [watchedItem] });
+    expect(emitted).toEqual([{ at: 500 }]);
+    expect(service.cacheEntry(WATCHED)).toMatchObject({ watch: true });
   });
 });
