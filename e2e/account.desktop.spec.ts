@@ -202,9 +202,9 @@ test("conta Agzos: cria conta, códigos, recupera a senha, perfil Google e modal
     await login.getByRole("button", { name: "Entrar" }).click();
     await expect(window.getByRole("heading", { name: "Minha conta" })).toBeVisible();
 
-    // Serviços Agzos: só logado; os premium aparecem travados no plano gratuito.
+    // Serviços Agzos: só logado; a grade vem do catálogo remoto (5.5.8), então só a seção é conferida aqui.
     await window.getByRole("button", { name: "Serviços Agzos" }).click();
-    await expect(window.locator('[data-service="sync"]')).toContainText("Disponível no Premium");
+    await expect(window.getByRole("heading", { name: "Serviços Agzos" })).toBeVisible();
 
     // Contas Google: perfil novo abre numa janela própria, na partição dele.
     await window.getByRole("button", { name: /^Contas Google/ }).click();

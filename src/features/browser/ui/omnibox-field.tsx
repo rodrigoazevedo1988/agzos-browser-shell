@@ -1,4 +1,4 @@
-import { AppWindow, Globe, History, Search, Star, X } from "lucide-react";
+import { AppWindow, Globe, History, LayoutGrid, Search, Star, X } from "lucide-react";
 import {
   forwardRef,
   useEffect,
@@ -11,6 +11,11 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import {
+  serviceSlugOfUrl,
+  type ServiceLite,
+  type ServicesShowIn,
+} from "@/features/account/services-model";
 import { cn } from "@/lib/utils";
 
 import {
@@ -29,6 +34,7 @@ const ICONS: Record<SuggestionKind, typeof Globe> = {
   history: History,
   bookmark: Star,
   tab: AppWindow,
+  service: LayoutGrid,
 };
 
 export type OmniboxFieldProps = {
@@ -47,6 +53,10 @@ export type OmniboxFieldProps = {
   onSubmit: (value: string) => void;
   onSwitchTab: (id: number) => void;
   onOpenChange: (open: boolean) => void;
+  /** 5.5.8: serviços Agzos liberados para sugerir ("Abrir Agzos Office"). */
+  services?: ServiceLite[] | undefined;
+  serviceShowIn?: ServicesShowIn | undefined;
+  onOpenService?: ((slug: string) => void) | undefined;
 };
 
 const EMPTY: HistoryUrl[] = [];
@@ -119,6 +129,9 @@ export const OmniboxField = forwardRef<HTMLInputElement, OmniboxFieldProps>(
               tabs: props.tabs,
               remote: remoteSuggestions && !privateTab ? remote : NO_REMOTE,
               now: Date.now(),
+              ...(props.services && props.serviceShowIn
+                ? { services: props.services, serviceShowIn: props.serviceShowIn }
+                : {}),
             })
           : [],
       [
@@ -130,6 +143,8 @@ export const OmniboxField = forwardRef<HTMLInputElement, OmniboxFieldProps>(
         remote,
         remoteSuggestions,
         privateTab,
+        props.services,
+        props.serviceShowIn,
       ],
     );
     const open = typed !== null && suggestions.length > 0;
@@ -168,6 +183,13 @@ export const OmniboxField = forwardRef<HTMLInputElement, OmniboxFieldProps>(
       if (suggestion.kind === "tab" && suggestion.tabId !== undefined) {
         props.onChange(props.currentUrl);
         props.onSwitchTab(suggestion.tabId);
+        return;
+      }
+      if (suggestion.kind === "service") {
+        // Nunca navega para "agzos-service:…": quem abre é a ponte dos serviços.
+        const slug = serviceSlugOfUrl(suggestion.url);
+        props.onChange(props.currentUrl);
+        if (slug) props.onOpenService?.(slug);
         return;
       }
       props.onSubmit(

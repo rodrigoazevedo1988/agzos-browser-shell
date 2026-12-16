@@ -1,3 +1,4 @@
+import { ServicesSetting, type ServicesAdmin } from "./services-row";
 import {
   Check,
   Cpu,
@@ -139,6 +140,8 @@ export type SettingsPageProps = {
   onNotice?: (text: string) => void;
   /** 5.3.0: cadeias de comandos (testar e cancelar na janela); null com a flag desligada. */
   chains?: ChainRuntime | null;
+  /** 5.5.8: fixados e atalho para a seção Serviços da Conta. */
+  servicesAdmin?: ServicesAdmin | null;
 };
 
 /** Gestos cuja ação era uma cadeia que saiu da lista voltam à ação padrão. */
@@ -1001,6 +1004,20 @@ export function buildSettingsRows(
         node: <SshConnectionsSetting settings={prefs.terminal} onChange={setTerminal} />,
       },
     );
+    rows.push({
+      id: "servicos-agzos",
+      category: "apps",
+      group: "servicos-agzos",
+      label: "Serviços Agzos",
+      keywords: "servicos agzos fixar acesso rapido app",
+      node: (
+        <ServicesSetting
+          prefs={prefs.agzosServices}
+          onChange={(agzosServices) => setPrefs({ agzosServices })}
+          admin={props.servicesAdmin}
+        />
+      ),
+    });
     rows.push({
       id: "apps-pwa",
       category: "apps",

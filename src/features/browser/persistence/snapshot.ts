@@ -1,3 +1,4 @@
+import { parseAgzosServices } from "@/features/account/services-model";
 import { parseFeaturePrefs } from "../feature-prefs";
 import { clampGlassOpacity } from "../glass";
 import { parseToolbarLayout } from "../toolbar-layout";
@@ -413,6 +414,7 @@ export function parsePrefs(value: unknown): Prefs {
     ...parseLimits(raw),
     sidePanelWidth: clampPanelWidth(raw["sidePanelWidth"]),
     sideBarWidth: clampSideBarWidth(raw["sideBarWidth"]),
+    agzosServices: parseAgzosServices(raw["agzosServices"]),
     sidePanelWidths: parsePanelWidths(raw["sidePanelWidths"]),
     sounds: bool("sounds"),
     soundHover: bool("soundHover"),

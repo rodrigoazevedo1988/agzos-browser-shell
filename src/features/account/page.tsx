@@ -27,7 +27,9 @@ import "./account.css";
 import { AccountPhotoEditor, ProfileAvatar } from "./avatar";
 import { GoogleAccounts } from "./profiles";
 import { AccountSync } from "./sync";
-import type { AccountBridge, AccountState, AgzosService, GoogleProfile } from "./bridge";
+import type { AccountBridge, AccountState, GoogleProfile } from "./bridge";
+import { takeRequestedSection } from "./services-model";
+import { ServicesGrid, type ServicesUi } from "./services-view";
 import {
   PROFILE_COLORS,
   emailProblem,
@@ -55,11 +57,14 @@ export function AccountPage({
   bridge,
   state,
   desktop,
+  services = null,
   onNotice,
 }: {
   bridge: AccountBridge | null;
   state: AccountState | null;
   desktop: AccountDesktop | null;
+  /** 5.5.8: Serviços Agzos (null no web; `enabled` false com a flag desligada). */
+  services?: ServicesUi | null;
   onNotice: Notice;
 }) {
   // Códigos recém-gerados (cadastro ou "gerar novos"): ficam na tela até o usuário
@@ -97,7 +102,13 @@ export function AccountPage({
   return (
     <div className="acct-page">
       {state.loggedIn ? (
-        <LoggedIn bridge={bridge} state={state} onCodes={setCodes} onNotice={onNotice} />
+        <LoggedIn
+          bridge={bridge}
+          state={state}
+          services={services}
+          onCodes={setCodes}
+          onNotice={onNotice}
+        />
       ) : (
         <LoggedOut bridge={bridge} state={state} onCodes={setCodes} />
       )}
@@ -588,15 +599,21 @@ const SECTIONS: { id: Section; label: string; icon: typeof UserRound }[] = [
 function LoggedIn({
   bridge,
   state,
+  services,
   onCodes,
   onNotice,
 }: {
   bridge: AccountBridge;
   state: AccountState;
+  services: ServicesUi | null;
   onCodes: (codes: string[]) => void;
   onNotice: Notice;
 }) {
-  const [section, setSection] = useState<Section>("account");
+  const [section, setSection] = useState<Section>(
+    () => (takeRequestedSection() as Section | null) ?? "account",
+  );
+  // Flag desligada: a seção some (e quem estava nela volta para a conta).
+  const visible = SECTIONS.filter(({ id }) => id !== "services" || services?.enabled);
   return (
     <div className="acct-shell">
       <aside className="acct-side">
@@ -609,7 +626,7 @@ function LoggedIn({
         </div>
         <span className={`acct-plan acct-plan-${state.plan}`}>Plano {planLabel(state.plan)}</span>
         <nav aria-label="Conta Agzos">
-          {SECTIONS.map(({ id, label, icon: Icon }) => (
+          {visible.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -625,6 +642,9 @@ function LoggedIn({
         </nav>
       </aside>
       <main className="acct-main">
+        {section === "services" && !services?.enabled && (
+          <MyAccount bridge={bridge} state={state} onCodes={onCodes} onNotice={onNotice} />
+        )}
         {section === "account" && (
           <MyAccount bridge={bridge} state={state} onCodes={onCodes} onNotice={onNotice} />
         )}
@@ -632,8 +652,8 @@ function LoggedIn({
         {section === "google" && (
           <GoogleAccounts bridge={bridge} state={state} onNotice={onNotice} />
         )}
-        {section === "services" && (
-          <Services bridge={bridge} onPremium={() => setSection("premium")} />
+        {section === "services" && services?.enabled && (
+          <Services ui={services} onPremium={() => setSection("premium")} onNotice={onNotice} />
         )}
         {section === "premium" && <Premium plan={state.plan} />}
       </main>
@@ -911,62 +931,23 @@ function PasswordAction({
 
 // --- Serviços Agzos ---
 
-function Services({ bridge, onPremium }: { bridge: AccountBridge; onPremium: () => void }) {
-  const [services, setServices] = useState<AgzosService[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void bridge.services().then((result) => {
-      if (!alive) return;
-      if (result.ok) setServices(result.services);
-      else setError(result.error);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [bridge]);
-
+function Services({
+  ui,
+  onPremium,
+  onNotice,
+}: {
+  ui: ServicesUi;
+  onPremium: () => void;
+  onNotice: Notice;
+}) {
   return (
     <>
       <h2 className="acct-title">Serviços Agzos</h2>
       <p className="acct-muted">
-        A central dos acessos do Agzos Group, só para quem tem conta. Os serviços chegam na próxima
-        versão.
+        A central dos acessos do Agzos Group, só para quem tem conta. Abra, instale como app ou fixe
+        na barra lateral, na nova guia e na barra de endereço.
       </p>
-      <ErrorLine error={error} />
-      {!services && !error && <p className="acct-muted">Carregando…</p>}
-      {services && (
-        <ul className="acct-services">
-          {services.map((service) => (
-            <li
-              key={service.id}
-              className={`acct-card acct-service${service.locked ? " locked" : ""}`}
-              data-service={service.id}
-            >
-              <div className="acct-service-head">
-                <strong>{service.name}</strong>
-                {service.plan === "premium" && (
-                  <span className="acct-badge">
-                    <Crown aria-hidden="true" /> Premium
-                  </span>
-                )}
-              </div>
-              <p>{service.description}</p>
-              <div className="acct-service-foot">
-                {service.locked ? (
-                  <button type="button" className="acct-link" onClick={onPremium}>
-                    <Lock aria-hidden="true" /> Disponível no Premium
-                  </button>
-                ) : (
-                  <span className="acct-soon">
-                    {service.status === "available" ? "Disponível" : "Em breve"}
-                  </span>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ServicesGrid ui={ui} onPremium={onPremium} notify={onNotice} />
     </>
   );
 }

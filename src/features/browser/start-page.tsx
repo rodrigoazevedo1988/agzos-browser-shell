@@ -24,6 +24,7 @@ export function StartPage({
   onRemove,
   onOpenDial,
   dashboard,
+  servicesStrip,
   onHomeMode,
 }: {
   links: QuickLink[];
@@ -39,6 +40,8 @@ export function StartPage({
   onOpenDial: () => void;
   /** 5.4: o Painel de widgets (flag dashboard); sem ele não há a alternância. */
   dashboard?: ReactNode;
+  /** 5.5.8: serviços Agzos fixados e avisos da nova guia. */
+  servicesStrip?: ReactNode;
   /** 5.4: "Discagem / Painel" (lembrada em prefs.homeMode). */
   onHomeMode?: ((mode: HomeMode) => void) | undefined;
 }) {
@@ -117,6 +120,7 @@ export function StartPage({
         <p className="engine-note">
           Motor de busca: <strong>{engine.name}</strong> · {engine.hint}
         </p>
+        {servicesStrip}
         {canDashboard && (
           <div className="home-mode" role="radiogroup" aria-label="Página inicial">
             {(

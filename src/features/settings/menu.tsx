@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  Blocks,
   Camera,
   ChevronRight,
   CreditCard,
@@ -38,6 +39,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { ServiceIcon } from "@/features/account/services-view";
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import type { ClosedMenuItem } from "@/features/browser/closed-tabs";
 import type { GroupMenuEntry } from "@/features/browser/tab-groups";
@@ -90,7 +92,16 @@ type Item = {
   accent?: boolean;
 };
 
-type Submenu = "history" | "key" | "groups";
+type Submenu = "history" | "key" | "groups" | "services";
+
+/** 5.5.8: serviços Agzos do submenu (só dados de exibição). */
+export type MenuService = {
+  slug: string;
+  name: string;
+  icon: string | null;
+  locked: boolean;
+  pinned: boolean;
+};
 
 /** 5.5: ação num grupo da lista (aberto nesta janela ou salvo). */
 export type TabGroupMenuAction = "focus" | "open" | "close" | "window" | "delete";
@@ -135,6 +146,8 @@ export function AppMenu({
   calendar = false,
   tabGroups = null,
   onTabGroup,
+  services = null,
+  onService,
   onAction,
   onReopenClosed,
   onOpenUrl,
@@ -180,6 +193,10 @@ export function AppMenu({
     canMove: boolean;
   } | null;
   onTabGroup?: (key: string, action: TabGroupMenuAction) => void;
+  /** 5.5.8: Serviços Agzos (flag ligada e "Menu" ativo nas Configurações); null esconde. */
+  services?: MenuService[] | null;
+  /** `slug` vazio com "manage": abre a seção Serviços da Conta Agzos. */
+  onService?: (slug: string, action: "open" | "manage") => void;
   onAction: (action: AppMenuAction) => void;
   onReopenClosed?: (index: number) => void;
   onOpenUrl?: (url: string) => void;
@@ -566,6 +583,27 @@ export function AppMenu({
     </>
   );
 
+  const servicesSubmenu = (
+    <>
+      <div className="app-menu-group first" role="group" aria-label="Serviços Agzos">
+        {(services ?? []).map((service) =>
+          subItem(
+            `svc-${service.slug}`,
+            service.locked ? `${service.name} (Premium)` : service.name,
+            <ServiceIcon service={service} size={18} />,
+            () => onService?.(service.slug, "open"),
+            { disabled: service.locked, title: service.pinned ? "Fixado" : undefined },
+          ),
+        )}
+      </div>
+      <div className="app-menu-group">
+        {subItem("svc-manage", "Gerenciar serviços", <Settings2 aria-hidden="true" />, () =>
+          onService?.("", "manage"),
+        )}
+      </div>
+    </>
+  );
+
   const groupAction = (key: string, action: TabGroupMenuAction) =>
     run(() => onTabGroup?.(key, action));
   const groupsSubmenu = (
@@ -667,6 +705,7 @@ export function AppMenu({
         <div className="app-menu-group">
           {renderParent("history", "Histórico", History)}
           {tabGroups && renderParent("groups", "Grupos de abas", LayoutGrid)}
+          {services && services.length > 0 && renderParent("services", "Serviços Agzos", Blocks)}
           {renderParent("key", "Senhas e preenchimento automático", KeyRound)}
           {groups[1]!.map(renderItem)}
         </div>
@@ -737,14 +776,22 @@ export function AppMenu({
               ? "Histórico"
               : sub.id === "groups"
                 ? "Grupos de abas"
-                : "Senhas e preenchimento automático"
+                : sub.id === "services"
+                  ? "Serviços Agzos"
+                  : "Senhas e preenchimento automático"
           }
           style={{ top: sub.top, right: sub.right, maxHeight: `calc(100vh - ${sub.top + 12}px)` }}
           onKeyDown={onSubKeyDown}
           onMouseEnter={clearTimer}
           onMouseLeave={() => later(() => setSub(null), CLOSE_DELAY_MS)}
         >
-          {sub.id === "history" ? historySubmenu : sub.id === "groups" ? groupsSubmenu : keySubmenu}
+          {sub.id === "history"
+            ? historySubmenu
+            : sub.id === "groups"
+              ? groupsSubmenu
+              : sub.id === "services"
+                ? servicesSubmenu
+                : keySubmenu}
         </div>
       )}
     </>

@@ -1,9 +1,15 @@
 import { engineOf } from "./engines";
 import { resolveInput } from "./omnibox-input";
+import {
+  serviceSuggestions,
+  type ServiceLite,
+  type ServicesShowIn,
+} from "@/features/account/services-model";
 import { entryOf, hostOf, normalizeUrlKey } from "./store/selectors";
 import type { BookmarkNode, EngineId, HistoryUrl, Tab } from "./types";
 
-export type SuggestionKind = "go" | "search" | "history" | "bookmark" | "tab" | "remote";
+export type SuggestionKind =
+  "go" | "search" | "history" | "bookmark" | "tab" | "remote" | "service";
 
 export type Suggestion = {
   kind: SuggestionKind;
@@ -62,6 +68,9 @@ export type SuggestInput = {
   tabs: Tab[];
   remote: string[];
   now: number;
+  /** 5.5.8: serviços Agzos liberados e onde aparecem (a omnibox só lê `showIn.omnibox`). */
+  services?: ServiceLite[];
+  serviceShowIn?: ServicesShowIn;
 };
 
 /**
@@ -77,6 +86,8 @@ export function buildSuggestions({
   tabs,
   remote,
   now,
+  services = [],
+  serviceShowIn = { menu: true, newtab: true, omnibox: true },
 }: SuggestInput): Suggestion[] {
   const input = raw.trim().toLowerCase();
   if (!input) return [];
@@ -100,6 +111,9 @@ export function buildSuggestions({
     );
     if (!isSearch) seen.add(normalizeUrlKey(typed.url));
   }
+
+  // 5.5.8: "Abrir Agzos Office" fica logo abaixo do que foi digitado, acima do histórico.
+  for (const service of serviceSuggestions(raw, services, serviceShowIn)) out.push(service);
 
   type Candidate = Suggestion & { score: number };
   const candidates: Candidate[] = [];

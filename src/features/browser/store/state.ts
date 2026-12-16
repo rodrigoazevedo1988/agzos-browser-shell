@@ -1,3 +1,4 @@
+import { DEFAULT_AGZOS_SERVICES, type AgzosServicesPrefs } from "@/features/account/services-model";
 import type {
   AdblockStats,
   BlockedTracker,
@@ -137,6 +138,8 @@ export type Prefs = {
   sidePanelWidth: number;
   /** Largura da barra lateral (4.6), arrastando a borda. */
   sideBarWidth: number;
+  /** 5.5.8: serviços Agzos fixados (≤ 20 slugs) e onde aparecem (menu, nova guia, omnibox). */
+  agzosServices: AgzosServicesPrefs;
   /** Largura de cada painel (3.1.1), por id do app. */
   sidePanelWidths: Record<string, number>;
   /** Sons da interface (3.1.1): geral, hover, teclado, qual tick e volume (0–100). */
@@ -220,6 +223,7 @@ export const defaultPrefs: Prefs = {
   ...DEFAULT_LIMITS,
   sidePanelWidth: SIDE_PANEL_WIDTH.initial,
   sideBarWidth: SIDE_BAR_WIDTH.initial,
+  agzosServices: DEFAULT_AGZOS_SERVICES,
   sidePanelWidths: {},
   sounds: true,
   soundHover: true,

@@ -215,6 +215,14 @@ import { isMusicUrl } from "@/features/media/audio/model";
 import { ProfilePicker } from "@/features/account/picker";
 import { ConnectNotice } from "@/features/account/profiles";
 import { useAgzosAccount } from "@/features/account/use-account";
+import { ServicesStrip, type ServicesUi } from "@/features/account/services-view";
+import {
+  requestAccountSection,
+  togglePinned,
+  validServiceIcon,
+} from "@/features/account/services-model";
+import type { ServiceOpenMode, ServicesOpenResult } from "@/features/account/services-bridge";
+import { useAgzosServices } from "@/features/account/use-services";
 import { tabCardOf, useTabPreview } from "./tab-preview";
 import { TabPreviewCard } from "./ui/tab-preview-card";
 
@@ -542,13 +550,35 @@ export function AgzosBrowser() {
   const [workspaceCreate, setWorkspaceCreate] = useState(false);
   // Painel lateral aberto nesta janela (2.0).
   const [sidePanel, setSidePanel] = useState<string | null>(null);
+  // 5.5.8: serviços Agzos. Os fixados entram no fim da barra lateral com o id `svc-<slug>`
+  // (a URL só chega pela ponte ao abrir; prefs.sidePanels não os guarda).
+  const services = useAgzosServices(desktop);
+  const [svcPanel, setSvcPanel] = useState<SidePanelApp | null>(null);
+  const pinnedServices = prefs.agzosServices.pinned;
+  const serviceApps = useMemo<SidePanelApp[]>(() => {
+    if (!services.enabled || !services.list?.loggedIn) return [];
+    return pinnedServices.flatMap((slug) => {
+      const item = services.list?.items.find((entry) => entry.slug === slug);
+      if (!item || item.locked) return [];
+      return [
+        {
+          id: `svc-${slug}`,
+          name: item.name,
+          url: "",
+          color: "#5f6368",
+          ...(validServiceIcon(item.icon) ? { icon: item.icon } : {}),
+        },
+      ];
+    });
+  }, [services.enabled, services.list, pinnedServices]);
   const sideApps = useMemo(
-    () => prefs.sidePanels.flatMap((id) => sidePanelApp(id) ?? []),
-    [prefs.sidePanels],
+    () => [...prefs.sidePanels.flatMap((id) => sidePanelApp(id) ?? []), ...serviceApps],
+    [prefs.sidePanels, serviceApps],
   );
   // 4.6.1: side_panel de uma extensão (abre pelo ícone dela; não entra na barra lateral).
   const [extSidePanel, setExtSidePanel] = useState<SidePanelApp | null>(null);
   const openSideApp =
+    (svcPanel && svcPanel.id === sidePanel ? svcPanel : null) ??
     sideApps.find((app) => app.id === sidePanel) ??
     (extSidePanel && extSidePanel.id === sidePanel ? extSidePanel : null);
   // 4.5: atalho expandido para a área principal. Só vale para o app aberto: trocar ou fechar
@@ -1207,6 +1237,66 @@ export function AgzosBrowser() {
   const openInternal = useCallback((url: string, title: string) => {
     dispatch({ type: "nav/open-internal", entry: { title, url, kind: "internal" } });
   }, []);
+
+  // 5.5.8: abrir um serviço. Em modo painel o main devolve o painel e a casca o abre (o
+  // mesmo caminho do side_panel de extensão); guia e PWA o main já resolveu.
+  const openService = useCallback(
+    async (slug: string, mode?: ServiceOpenMode): Promise<ServicesOpenResult> => {
+      const bridge = services.bridge;
+      if (!bridge) return { ok: false, error: "unsupported" };
+      const result = await bridge.open(slug, mode);
+      const panel = result.ok ? result.panel : undefined;
+      if (panel) {
+        if (!prefs.sidebar) setPrefs({ sidebar: true });
+        setSvcPanel({
+          id: panel.id,
+          name: panel.name,
+          url: panel.url,
+          color: "#5f6368",
+          ...(validServiceIcon(panel.icon) ? { icon: panel.icon } : {}),
+        });
+        setSidePanel(panel.id);
+      }
+      return result;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [services.bridge, prefs.sidebar],
+  );
+  const selectSidePanel = (id: string, toggle: boolean) => {
+    if (id.startsWith("svc-")) {
+      if (toggle && sidePanel === id) {
+        setSidePanel(null);
+        return;
+      }
+      const slug = id.slice(4);
+      const item = services.list?.items.find((entry) => entry.slug === slug);
+      void openService(slug, item?.allowPanel ? "panel" : undefined);
+      return;
+    }
+    setSidePanel(toggle ? (open) => (open === id ? null : id) : id);
+  };
+  const servicesUi = useMemo<ServicesUi | null>(
+    () =>
+      services.bridge
+        ? {
+            bridge: services.bridge,
+            enabled: services.enabled,
+            list: services.list,
+            failed: services.failed,
+            pinned: pinnedServices,
+            onPin: (slug) => setPrefs({ agzosServices: togglePinned(prefs.agzosServices, slug) }),
+            onOpen: openService,
+            onReload: services.reload,
+            onOpenLink: (url) => openUrl(url, true),
+          }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [services, pinnedServices, prefs.agzosServices, openService, openUrl],
+  );
+  const openServicesPage = () => {
+    requestAccountSection("services");
+    openInternal(ACCOUNT_URL, "Conta Agzos");
+  };
 
   // 4.7: Ctrl+J abre o gerenciador; no gerenciador, fecha (volta à página anterior).
   const toggleDownloadsManager = useCallback(() => {
@@ -2973,6 +3063,20 @@ export function AgzosBrowser() {
                     }
                   : null,
                 onTabGroup: v55.onTabGroup,
+                services:
+                  services.enabled && services.list?.loggedIn && prefs.agzosServices.showIn.menu
+                    ? services.list.items.map((item) => ({
+                        slug: item.slug,
+                        name: item.name,
+                        icon: validServiceIcon(item.icon) ? item.icon : null,
+                        locked: item.locked,
+                        pinned: pinnedServices.includes(item.slug),
+                      }))
+                    : null,
+                onService: (slug: string, action: "open" | "manage") => {
+                  if (action === "manage") openServicesPage();
+                  else void openService(slug);
+                },
                 onAction: runMenuAction,
                 onSubmenu: (id) => {
                   if (id === "history") setHistoryWanted(true);
@@ -3206,10 +3310,12 @@ export function AgzosBrowser() {
                           ? {
                               kind: "sideapps",
                               props: {
-                                apps: sideMore.ids.flatMap((id) => sidePanelApp(id) ?? []),
+                                apps: sideMore.ids.flatMap(
+                                  (id) => sideApps.find((app) => app.id === id) ?? [],
+                                ),
                                 open: sidePanel,
                                 anchor: sideMore.anchor,
-                                onPick: (id) => setSidePanel(id),
+                                onPick: (id) => selectSidePanel(id, false),
                                 onClose: closePanel,
                               },
                             }
@@ -3576,6 +3682,9 @@ export function AgzosBrowser() {
             suggest: desktop ? (text) => desktop.suggest(prefs.engine, text) : null,
             onSwitchTab: (id) => dispatch({ type: "tab/activate", id }),
             onOpenChange: setOmniboxOpen,
+            services: services.enabled && services.list?.loggedIn ? services.list.items : undefined,
+            serviceShowIn: prefs.agzosServices.showIn,
+            onOpenService: (slug) => void openService(slug),
           }}
           siteInfo={{
             available: desktop !== null && originOf(current.url) !== null,
@@ -3691,7 +3800,7 @@ export function AgzosBrowser() {
               apps={sideApps}
               open={sidePanel}
               moreOpen={panel === "sideapps"}
-              onToggle={(id) => setSidePanel((open) => (open === id ? null : id))}
+              onToggle={(id) => selectSidePanel(id, true)}
               onManage={manageSidePanels}
               onTools={desktop ? (anchor) => openToolsMenu(anchor) : undefined}
               onMore={(anchor, hidden) => {
@@ -3782,6 +3891,11 @@ export function AgzosBrowser() {
                   onRequestAddLink={() => setLinkDialog("home")}
                   onRemoveLink={(url) => dispatch({ type: "links/remove", url })}
                   onOpenDial={() => openInternal(DIAL_URL, "Discador")}
+                  servicesStrip={
+                    servicesUi && prefs.agzosServices.showIn.newtab ? (
+                      <ServicesStrip ui={servicesUi} />
+                    ) : undefined
+                  }
                   homeDashboard={
                     dashboardOn ? (
                       <DashboardContext.Provider
@@ -3865,6 +3979,17 @@ export function AgzosBrowser() {
                           siteTabs={siteTabs}
                           onOpenUrl={(url) => openUrl(url, true)}
                           requestedSection={settingsRequest}
+                          servicesAdmin={{
+                            onManage: openServicesPage,
+                            pinned:
+                              servicesUi?.list?.items.filter((item) =>
+                                pinnedServices.includes(item.slug),
+                              ) ?? [],
+                            onUnpin: (slug) =>
+                              setPrefs({
+                                agzosServices: togglePinned(prefs.agzosServices, slug),
+                              }),
+                          }}
                           onNotice={setNotice}
                           chains={
                             chains.enabled
@@ -3883,6 +4008,7 @@ export function AgzosBrowser() {
                           bridge={account.bridge}
                           state={account.state}
                           desktop={desktop}
+                          services={servicesUi}
                           onNotice={setNotice}
                         />
                       </Suspense>

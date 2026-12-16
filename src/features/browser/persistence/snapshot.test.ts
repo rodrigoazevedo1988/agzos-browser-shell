@@ -217,6 +217,7 @@ describe("migração da 1.3", () => {
         ...DEFAULT_LIMITS,
         sidePanelWidth: 400,
         sideBarWidth: 60,
+        agzosServices: { pinned: [], showIn: { menu: true, newtab: true, omnibox: true } },
         sidePanelWidths: {},
         sounds: true,
         soundHover: true,

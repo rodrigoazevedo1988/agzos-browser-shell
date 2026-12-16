@@ -63,6 +63,7 @@ export function Viewport({
   onRemoveLink,
   onOpenDial,
   homeDashboard,
+  servicesStrip,
   onHomeMode,
   onRecover,
   errors,
@@ -91,6 +92,8 @@ export function Viewport({
   onOpenDial: () => void;
   /** 5.4: Painel da página inicial (flag dashboard); sem ele, só a discagem. */
   homeDashboard?: ReactNode;
+  /** 5.5.8: faixa dos serviços Agzos fixados (nova guia). */
+  servicesStrip?: ReactNode;
   onHomeMode?: ((mode: HomeMode) => void) | undefined;
   onRecover: (id: number) => void;
   /**
@@ -186,6 +189,7 @@ export function Viewport({
           onRemove={onRemoveLink}
           onOpenDial={onOpenDial}
           dashboard={homeDashboard}
+          servicesStrip={servicesStrip}
           onHomeMode={onHomeMode}
         />
       );

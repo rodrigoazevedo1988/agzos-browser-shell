@@ -34,10 +34,16 @@ export type ServicesList = {
 
 export type ServicesResult = { ok: boolean; error?: string };
 
+/** Resposta de open(): no modo painel o main devolve o painel que a casca deve abrir. */
+export type ServicesOpenResult = ServicesResult & {
+  panel?: { id: string; name: string; url: string; icon?: string | null };
+  installable?: boolean;
+};
+
 export type ServicesBridge = {
   list(): Promise<ServicesList>;
   refresh(): Promise<ServicesResult & Partial<ServicesList>>;
-  open(slug: string, mode?: ServiceOpenMode): Promise<ServicesResult>;
+  open(slug: string, mode?: ServiceOpenMode): Promise<ServicesOpenResult>;
   install(slug: string): Promise<ServicesResult>;
   installExtension(slug: string): Promise<ServicesResult>;
   onChange(callback: (list: ServicesList) => void): () => void;

@@ -353,6 +353,7 @@ export const CATEGORIES: SettingsCategory[] = [
     keywords: [
       "+app",
       "+apps",
+      "+servicos agzos",
       "!pwa",
       "instalar",
       "instalado",
@@ -364,6 +365,11 @@ export const CATEGORIES: SettingsCategory[] = [
       "manifest",
     ],
     groups: [
+      {
+        id: "servicos-agzos",
+        label: "Serviços Agzos",
+        keywords: ["servicos", "agzos", "office", "flix", "acesso rapido", "fixar", "nova guia"],
+      },
       {
         id: "apps-pwa",
         label: "Apps instalados",

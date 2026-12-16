@@ -90,6 +90,7 @@ const EXPECTED: Record<string, `${CategoryId}/${string}`> = {
   "terminal-ssh-chaves": "terminal/terminal-chaves",
   "terminal-ssh": "terminal/terminal-chaves",
   "apps-pwa": "apps/apps-pwa",
+  "servicos-agzos": "apps/servicos-agzos",
   "extensoes-lista": "apps/extensoes",
   "atalhos-ferramentas": "atalhos/atalhos-teclado",
   "navegacao-espacial": "atalhos/atalhos-teclado",
