@@ -624,6 +624,11 @@ app.on("session-created", (ses) => {
     callback({ requestHeaders: withClientHints(details) });
   });
   ses.on("will-download", (event, item, contents) => {
+    // 5.5.6: a view escondida do monitor de páginas nunca baixa arquivo.
+    if (isWatchContents(contents)) {
+      item.cancel();
+      return;
+    }
     downloads?.track(event, item, contents);
     notifyDownloadNavigation(item, contents);
   });
@@ -2102,6 +2107,10 @@ function wirePermissions(ses) {
   wireDisplayCapture(ses);
   const isPrivate = () => ses === privateSession();
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (isWatchContents(contents)) {
+      callback(false);
+      return;
+    }
     // Modo voz do terminal (4.1): o microfone para a própria interface do Agzos (casca ou
     // terminal flutuante), nunca para páginas.
     if (isAppInterface(contents) && permission === "media") {
@@ -2136,7 +2145,8 @@ function wirePermissions(ses) {
     });
   });
   // Só o bloqueio explícito muda o check (ver o comentário em permissions.cjs).
-  ses.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) => {
+  ses.setPermissionCheckHandler((checkContents, permission, requestingOrigin, details) => {
+    if (isWatchContents(checkContents)) return false;
     const types = checkTypesOf(permission, details);
     if (!types || !permissions) return true;
     const origin = requestOrigin({ ...details, requestingOrigin });
@@ -5892,6 +5902,10 @@ function watchedSelector(url) {
   }
 }
 
+function isWatchContents(contents) {
+  return Boolean(watchView && contents && contents === watchView.webContents);
+}
+
 function destroyWatchView() {
   clearTimeout(watchIdleTimer);
   watchIdleTimer = null;
@@ -5918,25 +5932,38 @@ async function renderHidden(url, selector) {
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: false,
+        disableDialogs: true,
       },
     });
+    watchView.webContents.on("will-prevent-unload", (event) => event.preventDefault());
     watchView.webContents.setAudioMuted(true);
     watchView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   }
   const contents = watchView.webContents;
   let timer = null;
+  const cleanups = [];
   try {
     const work = (async () => {
       await new Promise((resolve, reject) => {
-        const done = () => {
-          contents.removeListener("did-stop-loading", done);
+        const cleanup = () => {
+          contents.removeListener("did-finish-load", onDone);
+          contents.removeListener("did-fail-load", onFail);
+          cleanups.splice(cleanups.indexOf(cleanup), 1);
+        };
+        const onDone = () => {
+          if (contents.getURL() === "about:blank") return;
+          cleanup();
           resolve();
         };
-        contents.on("did-stop-loading", done);
-        contents.loadURL(url).catch((error) => {
-          contents.removeListener("did-stop-loading", done);
-          reject(error);
-        });
+        const onFail = (_event, code, _text, _failedUrl, isMainFrame) => {
+          if (!isMainFrame || code === -3) return;
+          cleanup();
+          reject(new Error("render"));
+        };
+        cleanups.push(cleanup);
+        contents.on("did-finish-load", onDone);
+        contents.on("did-fail-load", onFail);
+        contents.loadURL(url).catch(() => {});
       });
       await new Promise((resolve) => setTimeout(resolve, 2000));
       const result = await contents.executeJavaScriptInIsolatedWorld(
@@ -5953,8 +5980,10 @@ async function renderHidden(url, selector) {
     return { ok: false, error: "render" };
   } finally {
     clearTimeout(timer);
+    for (const cleanup of [...cleanups]) cleanup();
     try {
-      if (!contents.isDestroyed()) contents.loadURL("about:blank").catch(() => {});
+      // Espera o about:blank assentar: o próximo carregamento não pode confundir os eventos.
+      if (!contents.isDestroyed()) await contents.loadURL("about:blank").catch(() => {});
     } catch {}
     watchIdleTimer = setTimeout(destroyWatchView, 2 * 60 * 1000);
   }
