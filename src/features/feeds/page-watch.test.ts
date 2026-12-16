@@ -175,3 +175,32 @@ describe("monitor de páginas: regras de extração", () => {
     for (const item of out.items) expect(item.url).toMatch(/^https?:\/\//);
   });
 });
+
+describe("monitor de páginas: mundo 4142", () => {
+  const page = require("../../../electron/page-watch-page.cjs") as {
+    PAGE_WATCH_WORLD: number;
+    extractSource(selector?: string): string;
+    teachSource(token: string): string;
+    teachOffSource(): string;
+  };
+
+  it("extractSource e teachSource compilam", () => {
+    expect(page.PAGE_WATCH_WORLD).toBe(4142);
+    expect(() => new Function(`return ${page.extractSource("ul > li")}`)).not.toThrow();
+    expect(() => new Function(`return ${page.teachSource("abc")}`)).not.toThrow();
+    expect(() => new Function(`return ${page.teachOffSource()}`)).not.toThrow();
+  });
+
+  it("teachSource não contém innerHTML", () => {
+    expect(page.teachSource("abc")).not.toContain("innerHTML");
+    expect(page.extractSource()).not.toContain("innerHTML");
+  });
+
+  it("token com aspas é escapado por JSON.stringify", () => {
+    const token = 'a"b\\c';
+    const src = page.teachSource(token);
+    expect(src).toContain(JSON.stringify(token));
+    expect(src).toContain("agzos-page-watch:");
+    expect(() => new Function(`return ${src}`)).not.toThrow();
+  });
+});
