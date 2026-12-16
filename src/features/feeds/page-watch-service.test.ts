@@ -1,0 +1,211 @@
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+
+type Entry = {
+  title?: string;
+  items: { id: string; title: string; baseline?: boolean }[];
+  seen?: string[];
+  failures?: number;
+  lastRoute?: string;
+  error?: string;
+  checkedAt?: number;
+};
+type Note = { key: string; title: string; body: string; url: string };
+type Sub = { url: string; watch: true | { mode?: string; every?: number; selector?: string } };
+
+const require = createRequire(import.meta.url);
+const { createPageWatchService } = require("../../../electron/page-watch.cjs") as {
+  createPageWatchService(deps: Record<string, unknown>): {
+    preview(url: string): Promise<{ ok: boolean; items: unknown[]; route: string; error?: string }>;
+    check(url: string): Promise<{ ok: boolean; added: number; route: string; error?: string }>;
+    tick(): Promise<void>;
+  };
+};
+
+const URL_A = "https://site.test/lista";
+
+const page = (ids: number[], title = "Site") =>
+  `<!doctype html><html><head><title>${title}</title></head><body><main>${ids
+    .map(
+      (n) =>
+        `<article class="post"><h2><a href="/p/${n}">Post numero ${n}</a></h2><p>Resumo do post numero ${n} com texto suficiente.</p></article>`,
+    )
+    .join("")}</main></body></html>`;
+
+const ids = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+function setup(options: { subs?: Sub[]; enabled?: boolean } = {}) {
+  const subs: Sub[] = options.subs ?? [{ url: URL_A, watch: { mode: "auto", every: 60 } }];
+  const cache = new Map<string, Entry>();
+  const notes: Note[] = [];
+  const bodies = new Map<string, string>();
+  const status = new Map<string, number>();
+  const rendered: string[] = [];
+  const renderHtml = new Map<string, string>();
+  const clock = { at: 1_000_000 };
+  const svc = createPageWatchService({
+    fetchImpl: async (url: string) => {
+      const code = status.get(url) ?? 200;
+      return new Response(bodies.get(url) ?? "", {
+        status: code,
+        headers: { "content-type": "text/html" },
+      });
+    },
+    render: async (url: string) => {
+      rendered.push(url);
+      const html = renderHtml.get(url);
+      return html === undefined ? { ok: false, error: "render" } : { ok: true, html };
+    },
+    loadSection: () => ({ subscriptions: subs }),
+    cacheEntry: (url: string) => cache.get(url) ?? null,
+    putEntry: (url: string, entry: Entry) => cache.set(url, entry),
+    notify: (note: Note) => notes.push(note),
+    enabled: () => options.enabled ?? true,
+    now: () => clock.at,
+  });
+  return { svc, cache, notes, bodies, status, rendered, renderHtml, clock, subs };
+}
+
+describe("serviço do monitor de páginas", () => {
+  it("primeiro check grava baseline e não notifica", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, added: 0, route: "light" });
+    const entry = t.cache.get(URL_A)!;
+    expect(entry.title).toBe("Site");
+    expect(entry.items).toHaveLength(5);
+    expect(entry.items.every((item) => item.baseline)).toBe(true);
+    expect(entry.lastRoute).toBe("light");
+    expect(t.notes).toHaveLength(0);
+  });
+
+  it("segundo check com 2 itens novos notifica uma vez 'Site: 2 novos'", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    await t.svc.check(URL_A);
+    t.bodies.set(URL_A, page(ids(1, 7)));
+    const result = await t.svc.check(URL_A);
+    expect(result.added).toBe(2);
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.title).toBe("Site");
+    expect(t.notes[0]!.body).toBe("2 novos");
+    expect(t.notes[0]!.key.startsWith(`${URL_A}:`)).toBe(true);
+  });
+
+  it("um item novo avisa com o título do item", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    await t.svc.check(URL_A);
+    t.bodies.set(URL_A, page(ids(1, 6)));
+    await t.svc.check(URL_A);
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.body).toContain("Post numero 6");
+  });
+
+  it("não renotifica item que saiu e voltou", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    await t.svc.check(URL_A);
+    t.bodies.set(URL_A, page(ids(2, 6)));
+    await t.svc.check(URL_A);
+    expect(t.notes).toHaveLength(1);
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    const again = await t.svc.check(URL_A);
+    expect(again.added).toBe(0);
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it("auto com 1 item leve cai no render e grava lastRoute render", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page([1]));
+    t.renderHtml.set(URL_A, page(ids(1, 6)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: true, route: "render" });
+    expect(t.rendered).toEqual([URL_A]);
+    const entry = t.cache.get(URL_A)!;
+    expect(entry.lastRoute).toBe("render");
+    expect(entry.items).toHaveLength(6);
+  });
+
+  it("blocked mantém itens e soma falha", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    await t.svc.check(URL_A);
+    t.bodies.set(
+      URL_A,
+      "<html><head><title>Just a moment...</title></head><body>cf-chl</body></html>",
+    );
+    t.renderHtml.set(
+      URL_A,
+      "<html><head><title>Just a moment...</title></head><body>cf-chl</body></html>",
+    );
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: false, error: "blocked" });
+    const entry = t.cache.get(URL_A)!;
+    expect(entry.items).toHaveLength(5);
+    expect(entry.failures).toBe(1);
+    expect(entry.error).toBe("blocked");
+    expect(t.notes).toHaveLength(0);
+  });
+
+  it("erro http soma falha e não notifica", async () => {
+    const t = setup();
+    t.status.set(URL_A, 403);
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: false, error: "http" });
+    expect(t.cache.get(URL_A)!.failures).toBe(1);
+  });
+
+  it("várias assinaturas vencidas geram um aviso por site", async () => {
+    const urls = [1, 2, 3, 4].map((n) => `https://site${n}.test/`);
+    const t = setup({ subs: urls.map((url) => ({ url, watch: { mode: "auto", every: 15 } })) });
+    for (const url of urls) t.bodies.set(url, page(ids(1, 5), url));
+    await t.svc.tick();
+    expect(t.notes).toHaveLength(0);
+    t.clock.at += 16 * 60000;
+    for (const url of urls) t.bodies.set(url, page(ids(1, 7), url));
+    await t.svc.tick();
+    expect(t.notes).toHaveLength(4);
+    expect(new Set(t.notes.map((note) => note.url)).size).toBe(4);
+  });
+
+  it("21ª renderização na mesma hora fica com error rate", async () => {
+    const urls = Array.from({ length: 21 }, (_, n) => `https://r${n}.test/`);
+    const t = setup({ subs: urls.map((url) => ({ url, watch: { mode: "render", every: 60 } })) });
+    for (const url of urls) t.renderHtml.set(url, page(ids(1, 5)));
+    const results = [];
+    for (const url of urls) results.push(await t.svc.check(url));
+    expect(results.slice(0, 20).every((r) => r.ok)).toBe(true);
+    expect(results[20]).toMatchObject({ ok: false, error: "rate" });
+    t.clock.at += 61 * 60000;
+    expect((await t.svc.check(urls[20]!)).ok).toBe(true);
+  });
+
+  it("enabled false: tick não faz nada", async () => {
+    const t = setup({ enabled: false });
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    await t.svc.tick();
+    expect(t.cache.size).toBe(0);
+  });
+
+  it("seletor salvo que acha 0 itens grava error empty", async () => {
+    const t = setup({
+      subs: [{ url: URL_A, watch: { mode: "auto", every: 60, selector: "div.nada > a.card" } }],
+    });
+    t.bodies.set(URL_A, page(ids(1, 5)));
+    t.renderHtml.set(URL_A, page(ids(1, 5)));
+    const result = await t.svc.check(URL_A);
+    expect(result).toMatchObject({ ok: false, error: "empty" });
+    expect(t.cache.get(URL_A)!.error).toBe("empty");
+  });
+
+  it("preview não grava e limita a 5 itens", async () => {
+    const t = setup();
+    t.bodies.set(URL_A, page(ids(1, 9)));
+    const result = await t.svc.preview(URL_A);
+    expect(result.ok).toBe(true);
+    expect(result.items).toHaveLength(5);
+    expect(t.cache.size).toBe(0);
+  });
+});
