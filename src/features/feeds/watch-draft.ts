@@ -22,7 +22,16 @@ const listeners = new Set<() => void>();
 
 export const getWatchDraft = () => draft;
 
+let teachOff: ((tabId: number) => void) | null = null;
+
+/** A casca registra como desligar o modo ensinar de uma guia (null sem o app). */
+export const setTeachOffHandler = (handler: ((tabId: number) => void) | null) => {
+  teachOff = handler;
+};
+
 export function setWatchDraft(next: WatchDraft | null) {
+  const previous = draft?.teachTab;
+  if (previous !== undefined && next?.teachTab !== previous) teachOff?.(previous);
   draft = next;
   for (const listener of [...listeners]) listener();
 }

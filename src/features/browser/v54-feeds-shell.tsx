@@ -11,7 +11,12 @@ import { subscribeFeed } from "@/features/feeds/actions";
 import type { PageFeed } from "@/features/feeds/bridge";
 import { FEEDS_TITLE, FEEDS_URL } from "@/features/feeds/model";
 import { useFeedsLibrary } from "@/features/feeds/store";
-import { applyTaught, isTeachTab, setWatchDraft } from "@/features/feeds/watch-draft";
+import {
+  applyTaught,
+  isTeachTab,
+  setTeachOffHandler,
+  setWatchDraft,
+} from "@/features/feeds/watch-draft";
 
 import type { DesktopBridge } from "./desktop";
 import type { FeatureFlags } from "./desktop-v48";
@@ -117,6 +122,12 @@ export function useV54FeedsShell({
       openFeedsRef.current();
     });
   }, [desktop, watchEnabled, setNotice]);
+
+  useEffect(() => {
+    if (!desktop || !watchEnabled) return;
+    setTeachOffHandler((tabId) => void desktop.pageWatchTeachOff(tabId).catch(() => null));
+    return () => setTeachOffHandler(null);
+  }, [desktop, watchEnabled]);
 
   const [subscribing, setSubscribing] = useState(false);
   const feeds = feedsEnabled && desktop && !activePrivate ? (pageFeeds[activeTabId] ?? []) : [];

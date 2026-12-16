@@ -5899,10 +5899,26 @@ function stopTeachRearm(contents) {
   if (stop) stop();
 }
 
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
 function startTeachRearm(contents, token) {
   stopTeachRearm(contents);
+  const origin = originOf(contents.getURL());
   const onLoad = () => {
     if (contents.isDestroyed()) return;
+    // Outra origem: o escolhido não valeria para a página monitorada. Cancela.
+    if (!origin || originOf(contents.getURL()) !== origin) {
+      const where = tabOfContents.get(contents.id);
+      stop();
+      if (where) send(where.ctx, "agzos:page-watch-taught", { tabId: where.id, cancel: true });
+      return;
+    }
     contents
       .executeJavaScriptInIsolatedWorld(pageWatchPage.PAGE_WATCH_WORLD, [
         { code: pageWatchPage.teachSource(token) },
@@ -6076,6 +6092,19 @@ function registerPageWatchIpc() {
   ipcMain.handle("page-watch:check", (event, { url } = {}) => {
     if (!ctxOfEvent(event) || !featureFlags().page_watch) return { ok: false, error: "disabled" };
     return pageWatchService.check(url);
+  });
+  ipcMain.handle("page-watch:teach-off", async (event, { tabId } = {}) => {
+    const ctx = ctxOfEvent(event);
+    if (!ctx || !featureFlags().page_watch) return { ok: false };
+    const contents = tabContents(ctx, tabId);
+    if (!contents || contents.isDestroyed()) return { ok: false };
+    stopTeachRearm(contents);
+    try {
+      await contents.executeJavaScriptInIsolatedWorld(pageWatchPage.PAGE_WATCH_WORLD, [
+        { code: pageWatchPage.teachOffSource() },
+      ]);
+    } catch {}
+    return { ok: true };
   });
   ipcMain.handle("page-watch:teach", async (event, { tabId } = {}) => {
     const ctx = ctxOfEvent(event);

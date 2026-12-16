@@ -69,6 +69,8 @@ export type DesktopFeeds = {
   pageWatchCheck(url: string): Promise<PageWatchResult>;
   /** Liga o modo "Escolher itens na página" na guia; a resposta vem em `onPageWatchTaught`. */
   pageWatchTeach(tabId: number): Promise<{ ok: boolean; token?: string; error?: string }>;
+  /** Desliga o modo ensinar da guia (cancelou ou trocou de rascunho). */
+  pageWatchTeachOff(tabId: number): Promise<{ ok: boolean }>;
   onPageWatchTaught(callback: (payload: PageWatchTaught) => void): () => void;
   feedsRefresh(options?: {
     urls?: string[];

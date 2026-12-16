@@ -288,3 +288,46 @@ test("ensinar: escolhe os cartões na página e guarda o seletor", async () => {
     fs.rmSync(profile, { recursive: true, force: true });
   }
 });
+
+test("ensinar: navegar para outra origem cancela e não arma o seletor lá", async () => {
+  test.setTimeout(120_000);
+  const { app, window, profile } = await launch();
+  try {
+    listCount = 3;
+    const { panel } = await openWatch(window, `${origin}/lista`);
+    await expect(panel.locator(".feeds-watch-card")).toHaveCount(3, { timeout: 40_000 });
+    await panel.getByRole("button", { name: "Escolher itens na página" }).click();
+    await expect
+      .poll(() => tabContentsId(app, `${origin}/lista`), { timeout: 20_000 })
+      .toBeGreaterThan(0);
+    const id = await tabContentsId(app, `${origin}/lista`);
+    // Espera o main armar (re-arme só existe depois do primeiro teach).
+    await window.waitForTimeout(5000);
+    const other = origin.replace("127.0.0.1", "localhost");
+    await app.evaluate(
+      async ({ webContents }, [target, url]) => {
+        const contents = webContents.fromId(target as number)!;
+        const loaded = new Promise<void>((resolve) =>
+          contents.once("did-finish-load", () => resolve()),
+        );
+        void contents.loadURL(url as string);
+        await loaded;
+      },
+      [id, `${other}/lista`] as [number, string],
+    );
+    await expect(window.getByText("Escolha de itens cancelada.")).toBeVisible({ timeout: 15_000 });
+    const picker = await app.evaluate(
+      ({ webContents }, target) =>
+        webContents
+          .fromId(target)!
+          .executeJavaScriptInIsolatedWorld(4142, [
+            { code: "typeof window.__agzosPageWatchTeach" },
+          ]),
+      id,
+    );
+    expect(picker).toBe("undefined");
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
