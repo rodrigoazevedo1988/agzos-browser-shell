@@ -218,6 +218,7 @@ import { useAgzosAccount } from "@/features/account/use-account";
 import { ServicesStrip, type ServicesUi } from "@/features/account/services-view";
 import {
   requestAccountSection,
+  staleServicePanel,
   togglePinned,
   validServiceIcon,
 } from "@/features/account/services-model";
@@ -1244,6 +1245,10 @@ export function AgzosBrowser() {
     async (slug: string, mode?: ServiceOpenMode): Promise<ServicesOpenResult> => {
       const bridge = services.bridge;
       if (!bridge) return { ok: false, error: "unsupported" };
+      // Bloqueado (Premium): nem chama a ponte.
+      if (services.list?.items.find((entry) => entry.slug === slug)?.locked) {
+        return { ok: false, error: "locked" };
+      }
       const result = await bridge.open(slug, mode);
       const panel = result.ok ? result.panel : undefined;
       if (panel) {
@@ -1260,8 +1265,20 @@ export function AgzosBrowser() {
       return result;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [services.bridge, prefs.sidebar],
+    [services.bridge, services.list, prefs.sidebar],
   );
+  // Painel de serviço aberto que deixou de valer (flag desligada, saiu da conta, serviço
+  // removido ou bloqueado): fecha. Vale também para o aberto sem estar fixado.
+  const liveServiceIds = useMemo(
+    () =>
+      services.enabled && services.list?.loggedIn
+        ? services.list.items.filter((item) => !item.locked).map((item) => `svc-${item.slug}`)
+        : [],
+    [services.enabled, services.list],
+  );
+  useEffect(() => {
+    if (staleServicePanel(sidePanel, liveServiceIds)) setSidePanel(null);
+  }, [sidePanel, liveServiceIds]);
   const selectSidePanel = (id: string, toggle: boolean) => {
     if (id.startsWith("svc-")) {
       if (toggle && sidePanel === id) {

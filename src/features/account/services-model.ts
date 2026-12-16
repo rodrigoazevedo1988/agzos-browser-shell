@@ -2,7 +2,8 @@
 // texto "Atualizado há X" e inicial do ícone. Sem React nem ponte.
 
 export const MAX_PINNED_SERVICES = 20;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// Igual ao servidor e ao main: `svc-<slug>` sempre cabe no id do painel lateral (30).
+const SLUG = /^[a-z0-9-]{2,26}$/;
 
 export type ServicesShowIn = { menu: boolean; newtab: boolean; omnibox: boolean };
 export type AgzosServicesPrefs = { pinned: string[]; showIn: ServicesShowIn };
@@ -121,14 +122,25 @@ export function serviceSuggestions(
   }));
 }
 
-// Seção da Conta pedida de fora (Configurações › Serviços Agzos › Gerenciar): vale na próxima
-// abertura da página.
+// Seção da Conta pedida de fora (Configurações e menu › Gerenciar serviços). Vale com a página
+// já aberta (ouvintes) e na próxima abertura (pendente).
 let requestedSection: "services" | null = null;
+const sectionListeners = new Set<() => void>();
 export function requestAccountSection(section: "services") {
   requestedSection = section;
+  for (const listener of [...sectionListeners]) listener();
 }
 export function takeRequestedSection(): "services" | null {
   const section = requestedSection;
   requestedSection = null;
   return section;
+}
+export function onSectionRequest(listener: () => void): () => void {
+  sectionListeners.add(listener);
+  return () => sectionListeners.delete(listener);
+}
+
+/** Painel `svc-<slug>` aberto que já não está entre os serviços da barra: tem que fechar. */
+export function staleServicePanel(open: string | null, barIds: string[]): boolean {
+  return open !== null && open.startsWith("svc-") && !barIds.includes(open);
 }

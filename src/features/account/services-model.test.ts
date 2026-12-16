@@ -4,7 +4,11 @@ import { buildSuggestions } from "@/features/browser/omnibox-suggest";
 import type { HistoryUrl } from "@/features/browser/types";
 
 import {
+  onSectionRequest,
   parseAgzosServices,
+  requestAccountSection,
+  staleServicePanel,
+  takeRequestedSection,
   serviceInitial,
   serviceSlugOfUrl,
   serviceSuggestions,
@@ -27,7 +31,7 @@ describe("parseAgzosServices", () => {
     }
   });
   it("só aceita slugs válidos, sem repetição, até 20", () => {
-    const pinned = ["office", "office", "Bad Slug", 7, "-x", "a".repeat(41), "flix"];
+    const pinned = ["office", "office", "Bad Slug", 7, "x", "a".repeat(27), "flix"];
     expect(parseAgzosServices({ pinned }).pinned).toEqual(["office", "flix"]);
     const many = Array.from({ length: 30 }, (_, index) => `s${index}`);
     expect(parseAgzosServices({ pinned: many }).pinned).toHaveLength(20);
@@ -106,5 +110,31 @@ describe("textos", () => {
     expect(serviceInitial("agzos Office")).toBe("A");
     expect(serviceInitial("  ")).toBe("?");
     expect(serviceInitial("🙂 Flix")).toBe("F");
+  });
+});
+
+describe("slug e pedidos", () => {
+  it("slug de 2 a 26 caracteres", () => {
+    expect(
+      parseAgzosServices({ pinned: ["ab", "a".repeat(26), "a".repeat(27), "a"] }).pinned,
+    ).toEqual(["ab", "a".repeat(26)]);
+  });
+  it("pedido de seção avisa quem ouve e fica pendente", () => {
+    let calls = 0;
+    const off = onSectionRequest(() => calls++);
+    requestAccountSection("services");
+    expect(calls).toBe(1);
+    expect(takeRequestedSection()).toBe("services");
+    expect(takeRequestedSection()).toBeNull();
+    off();
+    requestAccountSection("services");
+    expect(calls).toBe(1);
+    takeRequestedSection();
+  });
+  it("painel de serviço fora da barra é velho", () => {
+    expect(staleServicePanel("svc-office", [])).toBe(true);
+    expect(staleServicePanel("svc-office", ["svc-office"])).toBe(false);
+    expect(staleServicePanel("whatsapp", [])).toBe(false);
+    expect(staleServicePanel(null, [])).toBe(false);
   });
 });

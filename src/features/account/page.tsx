@@ -28,7 +28,7 @@ import { AccountPhotoEditor, ProfileAvatar } from "./avatar";
 import { GoogleAccounts } from "./profiles";
 import { AccountSync } from "./sync";
 import type { AccountBridge, AccountState, GoogleProfile } from "./bridge";
-import { takeRequestedSection } from "./services-model";
+import { onSectionRequest, takeRequestedSection } from "./services-model";
 import { ServicesGrid, type ServicesUi } from "./services-view";
 import {
   PROFILE_COLORS,
@@ -611,6 +611,15 @@ function LoggedIn({
 }) {
   const [section, setSection] = useState<Section>(
     () => (takeRequestedSection() as Section | null) ?? "account",
+  );
+  // Pedido de fora com a página já aberta (Gerenciar serviços).
+  useEffect(
+    () =>
+      onSectionRequest(() => {
+        const requested = takeRequestedSection();
+        if (requested) setSection(requested);
+      }),
+    [],
   );
   // Flag desligada: a seção some (e quem estava nela volta para a conta).
   const visible = SECTIONS.filter(({ id }) => id !== "services" || services?.enabled);
