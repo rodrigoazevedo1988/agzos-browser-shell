@@ -69,7 +69,13 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
-test.afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+test.afterAll(
+  () =>
+    new Promise<void>((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
+    }),
+);
 
 const omnibox = (window: Page) => window.getByLabel("Pesquisar ou digitar endereço");
 
@@ -141,8 +147,19 @@ test("monitorar página estática: assina, vê item novo e recebe um aviso", asy
     expect(await notices(window)).toBe(1);
 
     // Mesma checagem sem mudança: nenhum aviso novo.
-    await feeds.getByRole("button", { name: "Checar agora" }).click();
-    await expect(feeds.getByRole("button", { name: "Checar agora" })).toBeEnabled();
+    // Chama a checagem pela ponte e espera ela terminar (sem corrida com o botão da tela).
+    const checked = await window.evaluate(
+      (url) =>
+        (
+          window as unknown as {
+            agzosDesktop: { pageWatchCheck(url: string): Promise<{ ok: boolean }> };
+          }
+        ).agzosDesktop.pageWatchCheck(url),
+      `${origin}/blog`,
+    );
+    expect(checked.ok).toBe(true);
+    await expect.poll(() => notices(window), { timeout: 3000 }).toBe(1);
+    await window.waitForTimeout(1000);
     expect(await notices(window)).toBe(1);
   } finally {
     await app.close();
@@ -211,6 +228,17 @@ test("ensinar: escolhe os cartões na página e guarda o seletor", async () => {
       `);
     await expect.poll(barText, { timeout: 20_000 }).toContain("Clique num item da lista");
 
+    // Recarregar a guia antes de escolher: o main re-arma o modo ensinar.
+    await app.evaluate(async ({ webContents }, target) => {
+      const contents = webContents.fromId(target)!;
+      const loaded = new Promise<void>((resolve) =>
+        contents.once("did-finish-load", () => resolve()),
+      );
+      contents.reload();
+      await loaded;
+    }, id);
+    await expect.poll(barText, { timeout: 20_000 }).toContain("Clique num item da lista");
+
     // Clica no primeiro cartão (coordenadas da página).
     await app.evaluate(({ webContents }, target) => {
       const contents = webContents.fromId(target)!;
@@ -249,6 +277,11 @@ test("ensinar: escolhe os cartões na página e guarda o seletor", async () => {
     const subs = await subscriptions(window);
     const watch = subs.find((s) => s.watch) as { watch: { selector?: string } } | undefined;
     // O seletor termina no cartão escolhido (pode vir ancorado no pai, ex. "#app > a.card").
+    await app.evaluate(({ webContents }, target) => {
+      const contents = webContents.fromId(target);
+      if (contents && !contents.isDestroyed() && contents.debugger.isAttached())
+        contents.debugger.detach();
+    }, id);
     expect(watch?.watch.selector).toMatch(/(^|> )a\.card$/);
   } finally {
     await app.close();

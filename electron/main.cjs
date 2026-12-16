@@ -5890,6 +5890,37 @@ let watchView = null;
 let watchIdleTimer = null;
 const PAGE_WATCH_PREFIX = "agzos-page-watch:";
 const watchTeachTokens = new WeakMap();
+// Re-arma o "ensinar" se a guia navegar/recarregar antes da resposta (para ao responder, ao
+// destruir a guia ou após 60 s).
+const watchTeachRearm = new WeakMap();
+
+function stopTeachRearm(contents) {
+  const stop = watchTeachRearm.get(contents);
+  if (stop) stop();
+}
+
+function startTeachRearm(contents, token) {
+  stopTeachRearm(contents);
+  const onLoad = () => {
+    if (contents.isDestroyed()) return;
+    contents
+      .executeJavaScriptInIsolatedWorld(pageWatchPage.PAGE_WATCH_WORLD, [
+        { code: pageWatchPage.teachSource(token) },
+      ])
+      .catch(() => {});
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    watchTeachRearm.delete(contents);
+    if (contents.isDestroyed()) return;
+    contents.removeListener("did-finish-load", onLoad);
+    contents.removeListener("destroyed", stop);
+  };
+  const timer = setTimeout(stop, 60_000);
+  contents.on("did-finish-load", onLoad);
+  contents.once("destroyed", stop);
+  watchTeachRearm.set(contents, stop);
+}
 // Só para testes (AGZOS_TEST_HOME, ignorado empacotado): avisos emitidos pelo monitor.
 const pageWatchTestNotices = [];
 
@@ -6001,7 +6032,8 @@ function pageWatchWindow() {
 function registerPageWatchIpc() {
   const notifyWatch = focusTools.createFocusNotifier({
     show: ({ title, body }) => {
-      pageWatchTestNotices.push({ title, body });
+      if (!app.isPackaged && process.env.AGZOS_TEST_HOME)
+        pageWatchTestNotices.push({ title, body });
       if (!Notification.isSupported()) return;
       const note = new Notification({ title, body });
       note.on("click", () => {
@@ -6068,10 +6100,12 @@ function registerPageWatchIpc() {
           return;
         }
         if (data?.cancel === true) {
+          stopTeachRearm(contents);
           send(where.ctx, "agzos:page-watch-taught", { tabId: where.id, cancel: true });
           return;
         }
         if (typeof data?.selector !== "string" || !data.selector) return;
+        stopTeachRearm(contents);
         send(where.ctx, "agzos:page-watch-taught", {
           tabId: where.id,
           selector: data.selector.slice(0, 500),
@@ -6087,6 +6121,7 @@ function registerPageWatchIpc() {
     } catch {
       return { ok: false, error: "inject" };
     }
+    startTeachRearm(contents, token);
     return { ok: true, token };
   });
 }
