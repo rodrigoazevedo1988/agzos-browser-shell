@@ -45,7 +45,9 @@ export type FeatureFlagName =
   | "tab_groups_v2"
   | "tab_rename"
   // 5.5.6: monitor de páginas sem RSS (assinaturas com `watch`).
-  | "page_watch";
+  | "page_watch"
+  // 5.5.8: Serviços Agzos (catálogo remoto).
+  | "agzos_services";
 
 export type FeatureFlags = Record<FeatureFlagName, boolean>;
 

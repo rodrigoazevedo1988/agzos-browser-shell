@@ -457,6 +457,16 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   onVolume: subscribe("agzos:volume"),
 });
 
+// Serviços Agzos (5.5.8, electron/agzos-services.cjs): só dados de exibição, sem URL nem token.
+contextBridge.exposeInMainWorld("agzosServices", {
+  list: () => ipcRenderer.invoke("services:list"),
+  refresh: () => ipcRenderer.invoke("services:refresh"),
+  open: (slug, mode) => ipcRenderer.invoke("services:open", { slug, mode }),
+  install: (slug) => ipcRenderer.invoke("services:install", { slug }),
+  installExtension: (slug) => ipcRenderer.invoke("services:install-extension", { slug }),
+  onChange: subscribe("agzos:services"),
+});
+
 // Conta Agzos e contas Google (electron/agzos-account.cjs): o token nunca passa por aqui.
 contextBridge.exposeInMainWorld("agzosAccount", {
   state: () => ipcRenderer.invoke("account:state"),

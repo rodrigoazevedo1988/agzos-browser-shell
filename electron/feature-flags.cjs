@@ -65,6 +65,8 @@ const FLAG_DEFAULTS = Object.freeze({
   tab_rename: true,
   // 5.5.6: monitor de páginas sem RSS
   page_watch: true,
+  // 5.5.8: Serviços Agzos (catálogo do CMS, abrir/instalar produtos do grupo).
+  agzos_services: true,
 });
 
 const FLAG_NAMES = Object.keys(FLAG_DEFAULTS);
@@ -101,8 +103,15 @@ function buildFlagsOf(value) {
   return typeof value === "string" ? parseFlagList(value) : cleanFlags(value);
 }
 
-function resolveFlags({ build = {}, user = {}, env = {} } = {}) {
-  return { ...FLAG_DEFAULTS, ...cleanFlags(build), ...cleanFlags(user), ...cleanFlags(env) };
+/** Código < build < CMS (`remote`, 5.5.8) < escolha do usuário < AGZOS_FLAGS. */
+function resolveFlags({ build = {}, remote = {}, user = {}, env = {} } = {}) {
+  return {
+    ...FLAG_DEFAULTS,
+    ...cleanFlags(build),
+    ...cleanFlags(remote),
+    ...cleanFlags(user),
+    ...cleanFlags(env),
+  };
 }
 
 /** Grava a escolha do usuário para uma flag; null volta ao padrão do build. */

@@ -227,6 +227,7 @@ describe("4.8 Fase 0: flags por bloco", () => {
       tab_groups_v2: true,
       tab_rename: true,
       page_watch: true,
+      agzos_services: true,
     });
   });
 

@@ -220,6 +220,7 @@ const {
   AVATAR_INPUT_MAX_BYTES,
 } = require("./agzos-account.cjs");
 const googleProfiles = require("./google-profiles.cjs");
+const { createAgzosServices } = require("./agzos-services.cjs");
 
 const DUCK_AI_URL = "https://duck.ai/chat";
 const PRIVATE_PARTITION = "agzos-anonima";
@@ -11357,6 +11358,8 @@ function featureFlags() {
   buildFlags ??= packageFlags();
   return resolveFlags({
     build: buildFlags,
+    // 5.5.8: camada do CMS (catálogo da conta); a escolha do usuário vence.
+    remote: agzosServicesClient?.remoteFlags() ?? {},
     user: database?.getMeta("featureFlags") ?? {},
     // AGZOS_FLAGS só vale fora do pacote (testes e desenvolvimento).
     env: app.isPackaged ? {} : parseFlagList(process.env.AGZOS_FLAGS),
@@ -11577,6 +11580,8 @@ const GOOGLE_ACCOUNT_COOKIE_URL = "https://accounts.google.com";
 const LIST_ACCOUNTS_ORIGIN = "https://www.google.com";
 const NEW_PROFILE_LABEL = "Nova conta Google";
 let accountClient = null;
+// 5.5.8: catálogo dos Serviços Agzos (electron/agzos-services.cjs); nasce em startAccounts.
+let agzosServicesClient = null;
 let agzosSyncClient = null;
 let profileStore = null;
 let accountReady = Promise.resolve();
@@ -11683,6 +11688,12 @@ function onAccountChanged() {
   if (accountWasLoggedIn && !loggedIn) closeProfileWindows(() => true);
   accountWasLoggedIn = loggedIn;
   broadcastAccount();
+  if (!pwaHost && agzosServicesClient) {
+    // Entrar/sair/trocar de conta: a lista muda na hora; o catálogo novo vem em seguida.
+    broadcast("agzos:services", agzosServicesClient.list());
+    broadcast("agzos:flags", featureFlags());
+    if (loggedIn) void agzosServicesClient.refresh();
+  }
   if (loggedIn && !pwaHost) {
     void agzosSyncService()
       .accountChanged(accountService().state().email)
@@ -11942,7 +11953,48 @@ function purgeRemovedProfiles() {
 }
 
 /** No início (antes das janelas): lista de perfis, limpeza e conferência da sessão. */
+/** PNG/JPEG/WebP por assinatura (o servidor já confere; aqui de novo, sem confiar). */
+function iconTypeOk(bytes) {
+  const b = Buffer.from(bytes);
+  return (
+    b.length >= 12 &&
+    ((b[0] === 0x89 && b.toString("latin1", 1, 4) === "PNG") ||
+      (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||
+      (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP"))
+  );
+}
+
+function agzosServicesService() {
+  if (agzosServicesClient) return agzosServicesClient;
+  const ICON_MAX = 256 * 1024;
+  agzosServicesClient = createAgzosServices({
+    account: accountService(),
+    database,
+    fetchIcon: async ({ slug, etag }) => {
+      const route = `/catalog/icon/${encodeURIComponent(slug)}?v=${encodeURIComponent(etag)}`;
+      const result = await accountService().authedRequest("GET", route, { reply: "bytes" });
+      if (!result?.ok || !result.bytes || result.bytes.length > ICON_MAX) return null;
+      if (!iconTypeOk(result.bytes)) return null;
+      // Recodifica no main: a casca só recebe o PNG que o nativeImage produziu.
+      const image = nativeImage.createFromBuffer(Buffer.from(result.bytes));
+      if (image.isEmpty()) return null;
+      const { width, height } = image.getSize();
+      const resized =
+        Math.max(width, height) > 256
+          ? image.resize(width >= height ? { width: 256 } : { height: 256 })
+          : image;
+      return `data:image/png;base64,${resized.toPNG().toString("base64")}`;
+    },
+    onChange: ({ flags } = {}) => {
+      broadcast("agzos:services", agzosServicesClient.list());
+      if (flags) broadcast("agzos:flags", featureFlags());
+    },
+  });
+  return agzosServicesClient;
+}
+
 function startAccounts() {
+  if (!pwaHost) agzosServicesService();
   profileStore = googleProfiles.createProfileStore({ database });
   purgeRemovedProfiles();
   accountWasLoggedIn = accountService().isLoggedIn();
@@ -11952,6 +12004,33 @@ function startAccounts() {
     .then(() => onAccountChanged());
   // Offline o modal do início não espera mais que isso.
   accountReady = Promise.race([verify, new Promise((resolve) => setTimeout(resolve, 5000))]);
+}
+
+/** 5.5.8: Serviços Agzos. Só a casca da janela (quadro principal) fala com o catálogo. */
+function registerServicesIpc() {
+  const shell = (event) =>
+    Boolean(
+      ctxOfEvent(event) &&
+      isAppInterface(event.sender) &&
+      event.senderFrame === event.sender.mainFrame,
+    );
+  const empty = { items: [], notices: [], fetchedAt: null, loggedIn: false };
+  ipcMain.handle("services:list", (event) =>
+    shell(event) && agzosServicesClient && featureFlags().agzos_services
+      ? agzosServicesClient.list()
+      : empty,
+  );
+  ipcMain.handle("services:refresh", async (event) => {
+    if (!shell(event) || !agzosServicesClient || !featureFlags().agzos_services) {
+      return { ok: false, error: "unsupported" };
+    }
+    const result = await agzosServicesClient.refresh();
+    return { ...result, ...agzosServicesClient.list() };
+  });
+  // Task 4 implementa abrir e instalar.
+  for (const channel of ["services:open", "services:install", "services:install-extension"]) {
+    ipcMain.handle(channel, () => ({ ok: false, error: "unsupported" }));
+  }
 }
 
 function registerAccountIpc() {
@@ -12262,6 +12341,7 @@ app.whenReady().then(() => {
   startServices();
   registerIpc();
   registerAccountIpc();
+  registerServicesIpc();
   // 4.7: tema "Auto" das páginas segue o claro/escuro do sistema.
   nativeTheme.on("updated", () => reapplyPageTheme());
   startExtensions();
@@ -12391,6 +12471,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+  agzosServicesClient?.stop();
   // 4.5: nenhum túnel sobrevive ao app.
   tunnels.stopAll();
   // 6.0: some o controle; o que já toca no aparelho continua.

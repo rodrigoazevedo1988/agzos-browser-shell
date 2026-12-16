@@ -1,0 +1,246 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+
+const require = createRequire(import.meta.url);
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+type Item = { slug: string; name: string; [key: string]: unknown };
+const rules = require(path.join(root, "electron/agzos-services-rules.cjs")) as {
+  parseCatalog(json: unknown): {
+    items: Item[];
+    flags: Record<string, boolean>;
+    notices: { id: number }[];
+    version: number;
+    dropped: string[];
+  };
+  displayItem(item: unknown, extra?: unknown): Record<string, unknown>;
+  manifestFromCatalog(item: unknown): Record<string, unknown> | null;
+  matchServices(input: string, items: Item[]): Item[];
+};
+const flagsModule = require(path.join(root, "electron/feature-flags.cjs")) as {
+  resolveFlags(input: Record<string, Record<string, boolean>>): Record<string, boolean>;
+};
+const { createAgzosServices } = require(path.join(root, "electron/agzos-services.cjs")) as {
+  createAgzosServices(options: Record<string, unknown>): {
+    list(): {
+      items: { slug: string; icon: string | null }[];
+      fetchedAt: number | null;
+      loggedIn: boolean;
+    };
+    refresh(): Promise<{ ok: boolean; error?: string }>;
+    item(slug: string): Record<string, unknown> | null;
+    remoteFlags(): Record<string, boolean>;
+    stop(): void;
+  };
+};
+
+const good = (slug: string, extra: Record<string, unknown> = {}) => ({
+  slug,
+  name: slug.charAt(0).toUpperCase() + slug.slice(1),
+  description: "d",
+  url: `https://${slug}.example.com/`,
+  openMode: "pwa",
+  allowPanel: false,
+  locked: false,
+  position: 1,
+  ...extra,
+});
+
+describe("parseCatalog", () => {
+  it("descarta o item inválido e mantém o resto", () => {
+    const parsed = rules.parseCatalog({
+      version: 3,
+      items: [
+        good("office"),
+        good("httpsite", { url: "http://x.example.com/" }),
+        good("Bad_Slug"),
+        good("modo", { openMode: "janela" }),
+        good("escopo", { scope: "http://x.example.com/" }),
+        good("keyx"),
+      ],
+      flags: { cast: false, inexistente: true, kiosk: "sim" },
+      notices: [
+        { id: 1, text: "Oi", placement: "conta" },
+        { id: 2, text: "Ruim", link: "http://x", placement: "conta" },
+      ],
+    });
+    expect(parsed.items.map((item) => item.slug)).toEqual(["office", "keyx"]);
+    expect(parsed.dropped).toEqual(expect.arrayContaining(["httpsite", "modo", "escopo", "?"]));
+    expect(parsed.flags).toEqual({ cast: false });
+    expect(parsed.notices.map((notice) => notice.id)).toEqual([1]);
+    expect(parsed.version).toBe(3);
+  });
+
+  it("item bloqueado não leva endereço", () => {
+    const parsed = rules.parseCatalog({ items: [good("pro", { locked: true })] });
+    expect(parsed.items[0]?.["url"]).toBeUndefined();
+  });
+});
+
+describe("resolveFlags com a camada do CMS", () => {
+  it("usuário vence o CMS, CMS vence o código, env vence tudo", () => {
+    expect(
+      flagsModule.resolveFlags({ remote: { cast: false }, user: { cast: true } })["cast"],
+    ).toBe(true);
+    expect(flagsModule.resolveFlags({ remote: { kiosk: true } })["kiosk"]).toBe(true);
+    expect(flagsModule.resolveFlags({ remote: { cast: false } })["cast"]).toBe(false);
+    expect(
+      flagsModule.resolveFlags({
+        remote: { cast: false },
+        user: { cast: true },
+        env: { cast: false },
+      })["cast"],
+    ).toBe(false);
+    expect(flagsModule.resolveFlags({})["agzos_services"]).toBe(true);
+  });
+});
+
+function setup(initialEmail = "a@x.com") {
+  const meta = new Map<string, unknown>();
+  const state = { loggedIn: true, email: initialEmail };
+  const calls: { headers?: Record<string, string> }[] = [];
+  let reply: { ok: boolean; status?: number; data?: unknown; etag?: string; error?: string } = {
+    ok: true,
+    status: 200,
+    etag: '"e1"',
+    data: {
+      version: 1,
+      items: [good("office", { iconEtag: "ic1" })],
+      flags: { cast: false },
+      notices: [],
+    },
+  };
+  const onChange = vi.fn();
+  let clock = 1000;
+  const fetchIcon = vi.fn(async () => "data:image/png;base64,AAAA");
+  const service = createAgzosServices({
+    account: {
+      state: () => state,
+      authedRequest: async (
+        _m: string,
+        _r: string,
+        options: { headers?: Record<string, string> },
+      ) => {
+        calls.push(options);
+        return reply;
+      },
+    },
+    database: {
+      getMeta: (key: string) => meta.get(key),
+      setMeta: (key: string, value: unknown) => meta.set(key, value),
+    },
+    fetchIcon,
+    now: () => clock,
+    onChange,
+    intervalMs: 0,
+    log: () => {},
+  });
+  return {
+    service,
+    state,
+    calls,
+    onChange,
+    fetchIcon,
+    tick: (to: number) => (clock = to),
+    setReply: (next: typeof reply) => (reply = next),
+  };
+}
+
+describe("serviço do catálogo", () => {
+  it("200 grava o cache, baixa o ícone e avisa", async () => {
+    const t = setup();
+    expect(await t.service.refresh()).toEqual({ ok: true });
+    expect(t.onChange).toHaveBeenCalledWith({ flags: true });
+    const list = t.service.list();
+    expect(list.items[0]).toMatchObject({ slug: "office", icon: "data:image/png;base64,AAAA" });
+    expect(list.fetchedAt).toBe(1000);
+    expect(t.service.remoteFlags()).toEqual({ cast: false });
+    expect(t.service.item("office")?.["url"]).toBe("https://office.example.com/");
+  });
+
+  it("304 mantém o catálogo e manda If-None-Match", async () => {
+    const t = setup();
+    await t.service.refresh();
+    t.onChange.mockClear();
+    t.tick(2000);
+    t.setReply({ ok: true, status: 304, data: {} });
+    expect(await t.service.refresh()).toEqual({ ok: true });
+    expect(t.calls[1]?.headers).toEqual({ "If-None-Match": '"e1"' });
+    expect(t.service.list().items).toHaveLength(1);
+    expect(t.onChange).not.toHaveBeenCalled();
+  });
+
+  it("erro de rede mantém o cache e o fetchedAt antigo", async () => {
+    const t = setup();
+    await t.service.refresh();
+    t.tick(5000);
+    t.setReply({ ok: false, status: 0, error: "offline" });
+    const result = await t.service.refresh();
+    expect(result.ok).toBe(false);
+    expect(t.service.list().items).toHaveLength(1);
+    expect(t.service.list().fetchedAt).toBe(1000);
+  });
+
+  it("outra conta não vê o cache e logout esvazia a lista", async () => {
+    const t = setup();
+    await t.service.refresh();
+    t.state.email = "b@x.com";
+    expect(t.service.list().items).toEqual([]);
+    expect(t.service.remoteFlags()).toEqual({});
+    t.state.email = "a@x.com";
+    expect(t.service.list().items).toHaveLength(1);
+    t.state.loggedIn = false;
+    expect(t.service.list()).toMatchObject({ items: [], loggedIn: false });
+    expect((await t.service.refresh()).ok).toBe(false);
+  });
+
+  it("não baixa de novo um ícone com o mesmo etag", async () => {
+    const t = setup();
+    await t.service.refresh();
+    t.setReply({
+      ok: true,
+      status: 200,
+      etag: '"e2"',
+      data: { version: 2, items: [good("office", { iconEtag: "ic1" })], flags: {}, notices: [] },
+    });
+    await t.service.refresh();
+    expect(t.fetchIcon).toHaveBeenCalledTimes(1);
+    expect(t.service.list().items[0]?.icon).toBe("data:image/png;base64,AAAA");
+  });
+});
+
+describe("matchServices e manifesto", () => {
+  const items = [
+    { slug: "office", name: "Office" },
+    { slug: "agzos-wiki", name: "Wiki Agzos" },
+    { slug: "agzos-key", name: "Chaves" },
+    { slug: "agzos-flix", name: "Flix" },
+    { slug: "agzos-bundle", name: "Bundle" },
+  ];
+  it("começo do nome ou do slug, sem acento, até 3", () => {
+    expect(rules.matchServices("OFF", items).map((i) => i.slug)).toEqual(["office"]);
+    expect(rules.matchServices("chavés", items).map((i) => i.slug)).toEqual(["agzos-key"]);
+    expect(rules.matchServices("agzos", items)).toHaveLength(3);
+    expect(rules.matchServices("", items)).toEqual([]);
+  });
+
+  it("manifesto do catálogo", () => {
+    const manifest = rules.manifestFromCatalog({
+      ...good("office"),
+      icon: "data:image/png;base64,AAAA",
+    });
+    expect(manifest).toMatchObject({
+      name: "Office",
+      start_url: "https://office.example.com/",
+      scope: "https://office.example.com/",
+      agzosService: "office",
+    });
+    expect(rules.manifestFromCatalog({ ...good("pro"), locked: true, url: undefined })).toBeNull();
+    expect(rules.displayItem(good("office"), { installed: true })).toMatchObject({
+      installed: true,
+      hasExtension: false,
+    });
+  });
+});

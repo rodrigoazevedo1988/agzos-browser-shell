@@ -265,9 +265,10 @@ function createAgzosAccount({
       clearOnUnauthorized = true,
       type = null,
       reply = "json",
+      headers: extraHeaders = null,
     } = {},
   ) {
-    const headers = { "X-Agzos-Client": `agzos-browser/${clientVersion}` };
+    const headers = { ...(extraHeaders ?? {}), "X-Agzos-Client": `agzos-browser/${clientVersion}` };
     if (body !== undefined) headers["Content-Type"] = type ?? "application/json";
     if (auth) {
       const token = authToken || load()?.token;
@@ -291,10 +292,14 @@ function createAgzosAccount({
     } finally {
       clearTimeout(timer);
     }
+    const etag = response.headers?.get?.("etag");
+    // 304 (If-None-Match): nada mudou; quem chamou mantém o que já tem.
+    if (response.status === 304)
+      return { ok: true, status: 304, data: {}, ...(etag ? { etag } : {}) };
     if (response.ok && reply === "bytes") {
       try {
         const bytes = new Uint8Array(await response.arrayBuffer());
-        return { ok: true, status: response.status, bytes };
+        return { ok: true, status: response.status, bytes, ...(etag ? { etag } : {}) };
       } catch {
         return { ok: false, status: 0, error: MESSAGES.offline };
       }
@@ -319,7 +324,12 @@ function createAgzosAccount({
         data: isObject(data) ? data : {},
       };
     }
-    return { ok: true, status: response.status, data: isObject(data) ? data : {} };
+    return {
+      ok: true,
+      status: response.status,
+      data: isObject(data) ? data : {},
+      ...(etag ? { etag } : {}),
+    };
   }
 
   const failure = (result) => ({ ok: false, error: result.error, code: result.code ?? "" });
@@ -516,6 +526,14 @@ function createAgzosAccount({
       if (!result.ok) return failure(result);
       save(null);
       return { ok: true, state: view() };
+    },
+
+    /**
+     * Pedido autenticado só para o main (catálogo de serviços, 5.5.8): `headers` leva o
+     * If-None-Match, 304 volta como { ok: true, status: 304 } e `etag` vem na resposta.
+     */
+    authedRequest(method, route, { headers = null, reply = "json" } = {}) {
+      return request(method, route, undefined, { auth: true, headers, reply });
     },
 
     async services() {
