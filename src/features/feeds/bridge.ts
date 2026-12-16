@@ -59,7 +59,7 @@ export type PageWatchResult = {
 };
 
 export type PageWatchTaught =
-  | { tabId: number; selector: string; count: number; sample: string }
+  | { tabId: number; selector: string; count: number; sample: { title?: string; image?: string } }
   | { tabId: number; cancel: true };
 
 export type DesktopFeeds = {

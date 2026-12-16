@@ -5978,6 +5978,21 @@ function destroyWatchView() {
  * entra em `tabOfContents` nem `contexts`). Uma por vez (o serviço encadeia), 30 s de limite,
  * e destruída após 2 min ocioso.
  */
+/** Amostra do item ensinado: só `{ title?, image? }`, texto curto e imagem http(s). */
+function teachSampleOf(value) {
+  if (!value || typeof value !== "object") return {};
+  const out = {};
+  if (typeof value.title === "string" && value.title.trim())
+    out.title = value.title.trim().slice(0, 120);
+  if (typeof value.image === "string" && value.image.length <= 2000) {
+    try {
+      const url = new URL(value.image);
+      if (url.protocol === "http:" || url.protocol === "https:") out.image = url.href;
+    } catch {}
+  }
+  return out;
+}
+
 async function renderHidden(url, selector) {
   clearTimeout(watchIdleTimer);
   if (!watchView || watchView.webContents.isDestroyed()) {
@@ -6031,6 +6046,8 @@ async function renderHidden(url, selector) {
     const limit = new Promise((resolve) => {
       timer = setTimeout(() => resolve({ ok: false, error: "timeout" }), 30000);
     });
+    // Se o limite vencer, o trabalho ainda pode falhar depois (navegação para about:blank).
+    work.catch(() => {});
     return await Promise.race([work, limit]);
   } catch {
     return { ok: false, error: "render" };
@@ -6146,7 +6163,7 @@ function registerPageWatchIpc() {
           tabId: where.id,
           selector: data.selector.slice(0, 500),
           count: Number.isFinite(data.count) ? data.count : 0,
-          sample: typeof data.sample === "string" ? data.sample.slice(0, 300) : "",
+          sample: teachSampleOf(data.sample),
         });
       });
     }

@@ -274,7 +274,7 @@ const xmlEscape = (value: string) =>
 
 export function exportOpml(library: FeedsLibrary, now = Date.now()): string {
   const outline = (sub: FeedSubscription, indent: string) =>
-    `${indent}<outline type="rss" text="${xmlEscape(sub.title)}" title="${xmlEscape(sub.title)}" xmlUrl="${xmlEscape(sub.url)}"${sub.siteUrl ? ` htmlUrl="${xmlEscape(sub.siteUrl)}"` : ""}/>`;
+    `${indent}<outline type="${sub.watch ? "link" : "rss"}" text="${xmlEscape(sub.title)}" title="${xmlEscape(sub.title)}" xmlUrl="${xmlEscape(sub.url)}"${sub.siteUrl ? ` htmlUrl="${xmlEscape(sub.siteUrl)}"` : ""}${sub.watch ? ` agzos:watch="${xmlEscape(JSON.stringify(sub.watch))}"` : ""}/>`;
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<opml version="2.0">',
@@ -318,7 +318,24 @@ function attributesOf(source: string): Record<string, string> {
   return attrs;
 }
 
-export type OpmlFeed = { url: string; title: string; siteUrl?: string; folder: string | null };
+export type OpmlFeed = {
+  url: string;
+  title: string;
+  siteUrl?: string;
+  folder: string | null;
+  /** Página monitorada (atributo `agzos:watch`); sem ele é um feed comum. */
+  watch?: FeedWatch;
+};
+
+/** `agzos:watch` do OPML: JSON validado por `parseWatch`; lixo vira feed comum. */
+function watchOfOutline(raw: string | undefined): FeedWatch | undefined {
+  if (!raw || raw.length > 2000) return undefined;
+  try {
+    return parseWatch(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Feeds de um OPML. Pastas aninhadas viram uma pasta só (a de cima); outlines sem xmlUrl
@@ -341,10 +358,12 @@ export function parseOpml(text: string): OpmlFeed[] {
     if (url) {
       if (!feeds.some((feed) => feed.url === url)) {
         const siteUrl = httpUrl(attrs["htmlurl"]);
+        const watch = watchOfOutline(attrs["agzos:watch"]);
         feeds.push({
           url,
           title: title || hostLabel(url),
           ...(siteUrl ? { siteUrl } : {}),
+          ...(watch ? { watch } : {}),
           folder: parent,
         });
       }

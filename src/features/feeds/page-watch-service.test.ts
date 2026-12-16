@@ -90,7 +90,7 @@ describe("serviço do monitor de páginas", () => {
     expect(t.notes).toHaveLength(1);
     expect(t.notes[0]!.title).toBe("Site");
     expect(t.notes[0]!.body).toBe("2 novos");
-    expect(t.notes[0]!.key.startsWith(`${URL_A}:`)).toBe(true);
+    expect(t.notes[0]!.key).toMatch(/^pw:[0-9a-f]{16}$/);
   });
 
   it("um item novo avisa com o título do item", async () => {
@@ -222,5 +222,41 @@ describe("serviço do monitor de páginas", () => {
     expect(result.ok).toBe(true);
     expect(result.items).toHaveLength(5);
     expect(t.cache.size).toBe(0);
+  });
+
+  it("URL longa: chaves de aviso curtas e distintas passam pelo notificador real", async () => {
+    const { createFocusNotifier } = require("../../../electron/focus.cjs") as {
+      createFocusNotifier(deps: { show(note: unknown): void }): (payload: unknown) => unknown;
+    };
+    const shown: unknown[] = [];
+    const notifier = createFocusNotifier({ show: (note) => shown.push(note) });
+    const long = `https://site.test/lista?${"q=a&".repeat(75)}`;
+    expect(long.length).toBeGreaterThan(290);
+    const t = setup({ subs: [{ url: long, watch: { mode: "auto", every: 60 } }] });
+    const keys: string[] = [];
+    const svc = createPageWatchService({
+      fetchImpl: async () =>
+        new Response(t.bodies.get(long) ?? "", { headers: { "content-type": "text/html" } }),
+      render: async () => ({ ok: false, error: "render" }),
+      loadSection: () => ({ subscriptions: t.subs }),
+      cacheEntry: (url: string) => t.cache.get(url) ?? null,
+      putEntry: (url: string, entry: Entry) => t.cache.set(url, entry),
+      notify: (note: Note) => {
+        keys.push(note.key);
+        notifier(note);
+      },
+      enabled: () => true,
+      now: () => t.clock.at,
+    });
+    t.bodies.set(long, page(ids(1, 5)));
+    await svc.check(long);
+    t.bodies.set(long, page(ids(1, 6)));
+    await svc.check(long);
+    t.bodies.set(long, page(ids(1, 7)));
+    await svc.check(long);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys.every((key) => key.length <= 160)).toBe(true);
+    expect(shown).toHaveLength(2);
   });
 });

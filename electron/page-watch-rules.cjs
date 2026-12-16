@@ -513,12 +513,22 @@ function fromSelector(root, selector, pageUrl) {
   if (!steps) return [];
   const matches = createMatcher(steps);
   const items = [];
+  // Todo casamento conta para o limite (com ou sem item): cada bloco custa varreduras próprias.
+  let matched = 0;
+  // Fim (exclusivo, em ordem de visita) do último bloco processado: filhos dele não repetem o trabalho.
+  let skipped = null;
   for (const el of elements(root)) {
-    if (matches(el)) {
-      const item = itemOfBlock(el, pageUrl);
-      if (item) items.push(item);
-      if (items.length >= MAX_ITEMS * 3) break;
+    if (skipped && skipped.has(el)) continue;
+    if (!matches(el)) continue;
+    if (++matched > MAX_ITEMS * 9) break;
+    const item = itemOfBlock(el, pageUrl);
+    if (item) items.push(item);
+    else {
+      // Bloco sem link nem imagem: os casamentos aninhados nele também não teriam.
+      skipped ??= new Set();
+      for (const inner of elements(el, MAX_BLOCK_NODES)) skipped.add(inner);
     }
+    if (items.length >= MAX_ITEMS * 3) break;
   }
   return finish(items);
 }

@@ -191,7 +191,8 @@ function createPageWatchService({
     if (added.length) {
       try {
         notify({
-          key: `${url}:${added[0].id}`,
+          // Chave curta e estável: o notificador corta chaves em 160 caracteres e URLs longas colidiriam.
+          key: `pw:${itemId(url, added[0].id)}`,
           title: entry.title,
           body: added.length > 1 ? `${added.length} novos` : added[0].title,
           url,

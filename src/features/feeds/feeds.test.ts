@@ -645,4 +645,50 @@ describe("5.5.6 monitor de páginas: feeds.cjs convive com assinaturas watch", (
     expect(emitted).toEqual([{ at: 500 }]);
     expect(service.cacheEntry(WATCHED)).toMatchObject({ watch: true });
   });
+
+  it("OPML: assinatura monitorada faz ida e volta mantendo o watch", () => {
+    let library = addSubscription(
+      emptyFeedsLibrary(),
+      {
+        url: "https://site.test/lista?a=1&b=2",
+        title: 'Lista "A"',
+        watch: { mode: "render", every: 15, selector: "ul > li.item[data-x='1']" },
+      },
+      1,
+    );
+    library = addSubscription(library, { url: "https://site.test/feed.xml", title: "Feed" }, 2);
+    const xml = exportOpml(library, 0);
+    expect(xml).toContain("agzos:watch=");
+    const feeds = parseOpml(xml);
+    expect(feeds.find((feed) => feed.url.includes("lista"))?.watch).toEqual({
+      mode: "render",
+      every: 15,
+      selector: "ul > li.item[data-x='1']",
+    });
+    expect(feeds.find((feed) => feed.url.endsWith("feed.xml"))?.watch).toBeUndefined();
+    const { library: back } = importOpml(emptyFeedsLibrary(), feeds, 3);
+    expect(back.subscriptions.find((sub) => sub.url.includes("lista"))?.watch?.mode).toBe("render");
+    expect(back.subscriptions.find((sub) => sub.url.endsWith("feed.xml"))?.watch).toBeUndefined();
+  });
+
+  it("OPML: watch inválido vira feed comum e o limite de monitores é respeitado", () => {
+    const bad = `<opml><body><outline type="rss" text="X" xmlUrl="https://a.test/f" agzos:watch="nao-json"/></body></opml>`;
+    expect(parseOpml(bad)).toEqual([{ url: "https://a.test/f", title: "X", folder: null }]);
+    const watch = "{&quot;mode&quot;:&quot;auto&quot;,&quot;every&quot;:60}";
+    const outlines = Array.from(
+      { length: WATCH_LIMIT + 3 },
+      (_, i) =>
+        `<outline type="link" text="P${i}" xmlUrl="https://p.test/${i}" agzos:watch="${watch}"/>`,
+    ).join("");
+    const feeds = parseOpml(`<opml><body>${outlines}</body></opml>`);
+    const { library } = importOpml(emptyFeedsLibrary(), feeds, 1);
+    expect(library.subscriptions.filter((sub) => sub.watch)).toHaveLength(WATCH_LIMIT);
+  });
+
+  it("OPML de outros leitores continua importando como antes", () => {
+    const other = `<opml version="1.0"><body><outline text="Tech"><outline type="rss" text="Um" xmlUrl="https://um.test/rss" htmlUrl="https://um.test/"/></outline></body></opml>`;
+    expect(parseOpml(other)).toEqual([
+      { url: "https://um.test/rss", title: "Um", siteUrl: "https://um.test/", folder: "Tech" },
+    ]);
+  });
 });

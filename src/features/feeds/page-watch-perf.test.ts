@@ -79,3 +79,21 @@ describe("monitor de páginas: páginas patológicas", () => {
     expect(count).toBeLessThanOrEqual(100);
   });
 });
+
+describe("monitor de páginas: seletor em blocos sem link", () => {
+  const chains = (n: number) => "<div>".repeat(500) + "x" + "</div>".repeat(500);
+
+  it("390 cadeias de 500 <div> com seletor `div` termina em menos de 2 s", () => {
+    const html = chains(1).repeat(390);
+    const ms = timed(() => rules.extractItems(html, PAGE, "div"));
+    expect(ms).toBeLessThan(2000);
+  });
+
+  it("o mesmo DOM com seletor de 12 passos termina em menos de 2 s", () => {
+    const html = chains(1).repeat(390);
+    const ms = timed(() =>
+      rules.extractItems(html, PAGE, "div div div div div div div div div div div div"),
+    );
+    expect(ms).toBeLessThan(2000);
+  });
+});
