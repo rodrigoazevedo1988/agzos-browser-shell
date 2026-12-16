@@ -7,6 +7,15 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.6",
+    date: "2026-12-16",
+    items: [
+      'Novo: Feeds monitora sites sem RSS. Cole o endereço em Feeds e use "Monitorar esta página": o Agzos acha a lista de conteúdo da página (artigos, vídeos, fotos, produtos, posts) e avisa com uma notificação quando entra item novo. Funciona inclusive em páginas montadas por JavaScript e com o seu login, checando a cada 15 min, 1 h ou 6 h.',
+      'Novo: "Escolher itens na página" abre o site numa guia para você clicar num item de exemplo quando a detecção automática pegar a lista errada.',
+      'Novo: em páginas sem RSS, o ícone de feed na barra de endereço oferece "Monitorar esta página".',
+    ],
+  },
+  {
     version: "5.5.5",
     date: "2026-12-15",
     items: [
