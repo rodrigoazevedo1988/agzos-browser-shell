@@ -123,6 +123,33 @@ function installerRunner(
   return candidate && exists(candidate) ? candidate : execPath;
 }
 
+/** Versão de uma pasta de download: "5.5.8" ou "5.5.8-<sufixo>" (quando a anterior travou). */
+function downloadDirVersion(name) {
+  const match = /^(\d+\.\d+\.\d+)(?:-[a-z0-9]+)?$/.exec(String(name));
+  return match ? match[1] : null;
+}
+
+/**
+ * Pasta vazia para baixar a versão. No Windows a pasta de uma tentativa anterior pode não sair
+ * (EPERM/EBUSY: antivírus lendo o .exe novo, instalador que roda a partir dela, arquivo só
+ * leitura); antes isso travava a atualização para sempre. Então usa outra pasta, com sufixo,
+ * e a velha sai no próximo início.
+ */
+function freshDownloadDir(workDir, version, options = {}) {
+  const { remove = fs.rmSync, make = fs.mkdirSync, log = () => {}, suffix } = options;
+  const base = path.join(workDir, version);
+  try {
+    remove(base, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    make(base, { recursive: true });
+    return base;
+  } catch (error) {
+    log(`update: ${base} não saiu (${error?.code ?? error?.message ?? error}); usando outra pasta`);
+  }
+  const dir = path.join(workDir, `${version}-${suffix ?? crypto.randomBytes(4).toString("hex")}`);
+  make(dir, { recursive: true });
+  return dir;
+}
+
 function run(command, args) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error) =>
@@ -261,21 +288,28 @@ function createUpdater({
     // Sem instalação anterior.
   }
   // Sobras de downloads antigos.
+  // Cada pasta tem a própria tentativa: uma travada (antivírus, instalador que ainda roda) não
+  // impede de apagar as outras, e fica para o próximo início.
+  let leftovers = [];
   try {
-    for (const name of fs.readdirSync(workDir)) {
-      if (parseVersion(name) && compareVersions(name, currentVersion) <= 0) {
-        fs.rmSync(path.join(workDir, name), { recursive: true, force: true });
-      }
-    }
+    leftovers = fs.readdirSync(workDir);
   } catch {
     // Pasta ainda não existe.
+  }
+  for (const name of leftovers) {
+    const version = downloadDirVersion(name);
+    if (version && compareVersions(version, currentVersion) <= 0) {
+      try {
+        fs.rmSync(path.join(workDir, name), { recursive: true, force: true });
+      } catch (error) {
+        log(`update: sobra ${name} não saiu (${error?.code ?? error?.message ?? error})`);
+      }
+    }
   }
 
   async function download(manifest) {
     const { asset, version } = manifest;
-    const dir = path.join(workDir, version);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = freshDownloadDir(workDir, version, { log });
     const archive = path.join(dir, asset.name);
     set({ status: "downloading", version, progress: 0, error: null });
     const response = await fetchImpl(asset.url, { cache: "no-store" });
@@ -448,5 +482,7 @@ module.exports = {
   parseManifest,
   installTarget,
   installerRunner,
+  freshDownloadDir,
+  downloadDirVersion,
   DEFAULT_FEED,
 };

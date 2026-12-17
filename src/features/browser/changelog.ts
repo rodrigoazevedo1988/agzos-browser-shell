@@ -7,6 +7,13 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.5.9",
+    date: "2026-12-17",
+    items: [
+      'Corrigido: no Windows, a atualização automática podia parar com "EPERM, Permission denied" quando um arquivo de uma tentativa anterior continuava em uso (por exemplo, lido pelo antivírus). Agora o download usa outra pasta e a sobra é apagada no próximo início.',
+    ],
+  },
+  {
     version: "5.5.8",
     date: "2026-12-16",
     items: [

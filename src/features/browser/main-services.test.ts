@@ -53,6 +53,16 @@ const updaterModule = require(path.join(electronDir, "updater.cjs")) as {
     execPath: string,
     options?: { exists?: (file: string) => boolean; read?: (file: string) => string },
   ) => string;
+  freshDownloadDir: (
+    workDir: string,
+    version: string,
+    options?: {
+      remove?: (target: string, options: object) => void;
+      log?: (line: string) => void;
+      suffix?: string;
+    },
+  ) => string;
+  downloadDirVersion: (name: string) => string | null;
   createUpdater: (options: Record<string, unknown>) => {
     state(): UpdateState;
     check(): Promise<UpdateState>;
@@ -288,6 +298,48 @@ describe("atualização automática", () => {
       app.kill();
       installer.kill();
     }
+  });
+
+  it("pasta da tentativa anterior travada (EPERM no Windows) não trava a atualização", () => {
+    const { freshDownloadDir, downloadDirVersion } = updaterModule;
+    const workDir = tempDir("agzos-travada-");
+    const base = path.join(workDir, "5.5.8");
+    fs.mkdirSync(base);
+    const logs: string[] = [];
+    const locked = (target: string) => {
+      if (target === base) throw Object.assign(new Error("Permission denied"), { code: "EPERM" });
+    };
+    const dir = freshDownloadDir(workDir, "5.5.8", {
+      remove: locked,
+      log: (line: string) => logs.push(line),
+      suffix: "ab12",
+    });
+    expect(dir).toBe(path.join(workDir, "5.5.8-ab12"));
+    expect(fs.statSync(dir).isDirectory()).toBe(true);
+    expect(logs.join()).toContain("EPERM");
+    // Sem trava: a pasta de sempre, vazia.
+    fs.writeFileSync(path.join(base, "velho.zip"), "x");
+    expect(freshDownloadDir(workDir, "5.5.8")).toBe(base);
+    expect(fs.readdirSync(base)).toEqual([]);
+    // A limpeza do início reconhece as pastas com sufixo.
+    expect(downloadDirVersion("5.5.8-ab12")).toBe("5.5.8");
+    expect(downloadDirVersion("5.5.8")).toBe("5.5.8");
+    expect(downloadDirVersion("instalar.log")).toBeNull();
+  });
+
+  it("limpeza do início apaga sobras com sufixo e segue quando uma não sai", () => {
+    const workDir = tempDir("agzos-sobras-");
+    for (const name of ["1.3.9", "1.4.0-ab12", "1.5.0"]) fs.mkdirSync(path.join(workDir, name));
+    updaterModule.createUpdater({
+      feedUrl: "https://agzosagency.com.br/browser/latest.json",
+      currentVersion: "1.4.0",
+      platform: "linux",
+      arch: "x64",
+      execPath: "/nao/existe/agzos-browser",
+      workDir,
+      fetchImpl: async () => new Response("{}"),
+    });
+    expect(fs.readdirSync(workDir).sort()).toEqual(["1.5.0"]);
   });
 
   it("falha da instalação anterior fica visível, mesmo depois de verificar de novo", async () => {
