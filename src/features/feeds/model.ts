@@ -11,7 +11,8 @@ export const FOLDERS_LIMIT = 100;
 export const READ_LIMIT = 5000;
 const NAME_LIMIT = 160;
 
-export type FeedFolder = { id: string; name: string };
+/** 5.6.0: `parentId` põe a pasta dentro de outra; `collapsed` é a sanfona fechada. */
+export type FeedFolder = { id: string; name: string; parentId?: string; collapsed?: boolean };
 
 /**
  * 5.5.6 monitor de páginas: página sem RSS vigiada pelo próprio app. "auto" tenta achar a lista
@@ -94,10 +95,22 @@ export function parseFeedsLibrary(value: unknown): FeedsLibrary {
     const id = cleanName(raw["id"], 64);
     const name = cleanName(raw["name"]);
     if (!id || !name || folders.some((folder) => folder.id === id)) continue;
-    folders.push({ id, name });
+    const parentId = cleanName(raw["parentId"], 64);
+    folders.push({
+      id,
+      name,
+      ...(parentId ? { parentId } : {}),
+      ...(raw["collapsed"] === true ? { collapsed: true } : {}),
+    });
     if (folders.length >= FOLDERS_LIMIT) break;
   }
   const folderIds = new Set(folders.map((folder) => folder.id));
+  // Pai que sumiu ou que fecha um ciclo: a pasta volta para o nível de cima.
+  for (const folder of folders) {
+    if (!folder.parentId) continue;
+    if (!folderIds.has(folder.parentId) || folderTreeIds(folders, folder.id).has(folder.parentId))
+      delete folder.parentId;
+  }
   const subscriptions: FeedSubscription[] = [];
   for (const raw of Array.isArray(value["subscriptions"]) ? value["subscriptions"] : []) {
     if (!isObject(raw)) continue;
@@ -216,12 +229,88 @@ export function moveSubscription(library: FeedsLibrary, id: string, folderId: st
   };
 }
 
-export function addFolder(library: FeedsLibrary, name: string, id = newFeedsId("pasta")) {
+/** Pastas direto dentro de `parentId` (null: as do nível de cima), na ordem gravada. */
+export const childFolders = (folders: FeedFolder[], parentId: string | null): FeedFolder[] =>
+  folders.filter((folder) => (folder.parentId ?? null) === parentId);
+
+/** A pasta e tudo que está dentro dela, em qualquer nível. */
+export function folderTreeIds(folders: FeedFolder[], id: string): Set<string> {
+  const ids = new Set([id]);
+  // O Set cresce durante a volta: cada pasta entra uma vez só, mesmo com ciclo no disco.
+  for (const current of ids) {
+    for (const folder of folders) if (folder.parentId === current) ids.add(folder.id);
+  }
+  return ids;
+}
+
+/** Pastas na ordem da árvore com o caminho inteiro ("Notícias / Esportes"), para os seletores. */
+export function folderOptions(
+  folders: FeedFolder[],
+  parentId: string | null = null,
+  prefix = "",
+): { id: string; label: string }[] {
+  return childFolders(folders, parentId).flatMap((folder) => {
+    const label = `${prefix}${folder.name}`;
+    return [{ id: folder.id, label }, ...folderOptions(folders, folder.id, `${label} / `)];
+  });
+}
+
+const folderNamed = (folders: FeedFolder[], name: string, parentId: string | null) =>
+  childFolders(folders, parentId).find(
+    (folder) => folder.name.toLowerCase() === cleanName(name).toLowerCase(),
+  );
+
+/** Cria a pasta; o nome só não pode repetir dentro da mesma pasta de cima. */
+export function addFolder(
+  library: FeedsLibrary,
+  name: string,
+  id = newFeedsId("pasta"),
+  parentId: string | null = null,
+): FeedsLibrary {
   const label = cleanName(name);
   if (!label || library.folders.length >= FOLDERS_LIMIT) return library;
-  const same = library.folders.find((folder) => folder.name.toLowerCase() === label.toLowerCase());
-  if (same) return library;
-  return { ...library, folders: [...library.folders, { id, name: label }] };
+  if (parentId && !library.folders.some((folder) => folder.id === parentId)) return library;
+  if (folderNamed(library.folders, label, parentId)) return library;
+  return {
+    ...library,
+    folders: [...library.folders, { id, name: label, ...(parentId ? { parentId } : {}) }],
+  };
+}
+
+/** Põe a pasta dentro de outra (null: nível de cima); nunca dentro dela mesma. */
+export function moveFolder(
+  library: FeedsLibrary,
+  id: string,
+  parentId: string | null,
+): FeedsLibrary {
+  if (parentId) {
+    if (!library.folders.some((folder) => folder.id === parentId)) return library;
+    if (folderTreeIds(library.folders, id).has(parentId)) return library;
+  }
+  return {
+    ...library,
+    folders: library.folders.map((folder) => {
+      if (folder.id !== id) return folder;
+      const { parentId: _old, ...rest } = folder;
+      return parentId ? { ...rest, parentId } : rest;
+    }),
+  };
+}
+
+/** Abre ou fecha a sanfona da pasta. */
+export function setFolderCollapsed(
+  library: FeedsLibrary,
+  id: string,
+  collapsed: boolean,
+): FeedsLibrary {
+  return {
+    ...library,
+    folders: library.folders.map((folder) => {
+      if (folder.id !== id) return folder;
+      const { collapsed: _old, ...rest } = folder;
+      return collapsed ? { ...rest, collapsed } : rest;
+    }),
+  };
 }
 
 export function renameFolder(library: FeedsLibrary, id: string, name: string) {
@@ -235,14 +324,21 @@ export function renameFolder(library: FeedsLibrary, id: string, name: string) {
   };
 }
 
-/** Apaga a pasta; os feeds dela voltam para "Sem pasta". */
-export const removeFolder = (library: FeedsLibrary, id: string): FeedsLibrary => ({
-  ...library,
-  folders: library.folders.filter((folder) => folder.id !== id),
-  subscriptions: library.subscriptions.map((sub) =>
-    sub.folderId === id ? { ...sub, folderId: null } : sub,
-  ),
-});
+/** Apaga a pasta; feeds e subpastas dela sobem para a pasta de cima (ou "Sem pasta"). */
+export function removeFolder(library: FeedsLibrary, id: string): FeedsLibrary {
+  const parentId = library.folders.find((folder) => folder.id === id)?.parentId ?? null;
+  const lifted = childFolders(library.folders, id).reduce(
+    (current, folder) => moveFolder(current, folder.id, parentId),
+    library,
+  );
+  return {
+    ...lifted,
+    folders: lifted.folders.filter((folder) => folder.id !== id),
+    subscriptions: lifted.subscriptions.map((sub) =>
+      sub.folderId === id ? { ...sub, folderId: parentId } : sub,
+    ),
+  };
+}
 
 /** Marca (ou desmarca) itens como lidos. */
 export function setRead(library: FeedsLibrary, ids: string[], read: boolean): FeedsLibrary {
@@ -288,12 +384,15 @@ export function exportOpml(library: FeedsLibrary, now = Date.now()): string {
     "  </head>",
     "  <body>",
   ];
-  for (const folder of library.folders) {
-    const subs = library.subscriptions.filter((sub) => sub.folderId === folder.id);
-    lines.push(`    <outline text="${xmlEscape(folder.name)}" title="${xmlEscape(folder.name)}">`);
-    for (const sub of subs) lines.push(outline(sub, "      "));
-    lines.push("    </outline>");
-  }
+  const pushFolder = (folder: FeedFolder, indent: string) => {
+    const name = xmlEscape(folder.name);
+    lines.push(`${indent}<outline text="${name}" title="${name}">`);
+    for (const child of childFolders(library.folders, folder.id)) pushFolder(child, `${indent}  `);
+    for (const sub of library.subscriptions.filter((item) => item.folderId === folder.id))
+      lines.push(outline(sub, `${indent}  `));
+    lines.push(`${indent}</outline>`);
+  };
+  for (const folder of childFolders(library.folders, null)) pushFolder(folder, "    ");
   for (const sub of library.subscriptions.filter((item) => item.folderId === null)) {
     lines.push(outline(sub, "    "));
   }
@@ -326,7 +425,10 @@ export type OpmlFeed = {
   url: string;
   title: string;
   siteUrl?: string;
+  /** Pasta de cima. */
   folder: string | null;
+  /** Caminho completo, só quando o feed está numa subpasta. */
+  path?: string[];
   /** Página monitorada (atributo `agzos:watch`); sem ele é um feed comum. */
   watch?: FeedWatch;
 };
@@ -342,8 +444,8 @@ function watchOfOutline(raw: string | undefined): FeedWatch | undefined {
 }
 
 /**
- * Feeds de um OPML. Pastas aninhadas viram uma pasta só (a de cima); outlines sem xmlUrl
- * com filhos são pastas. Sem DOMParser: funciona igual na casca e nos testes.
+ * Feeds de um OPML. Outlines sem xmlUrl com filhos são pastas, e as aninhadas viram subpastas
+ * (`path`). Sem DOMParser: funciona igual na casca e nos testes.
  */
 export function parseOpml(text: string): OpmlFeed[] {
   const feeds: OpmlFeed[] = [];
@@ -358,7 +460,7 @@ export function parseOpml(text: string): OpmlFeed[] {
     const selfClosing = match[3] === "/";
     const url = httpUrl(attrs["xmlurl"]);
     const title = cleanName(attrs["title"] || attrs["text"]);
-    const parent = folders.find((folder) => folder !== null) ?? null;
+    const path = folders.filter((folder) => folder !== null);
     if (url) {
       if (!feeds.some((feed) => feed.url === url)) {
         const siteUrl = httpUrl(attrs["htmlurl"]);
@@ -368,7 +470,8 @@ export function parseOpml(text: string): OpmlFeed[] {
           title: title || hostLabel(url),
           ...(siteUrl ? { siteUrl } : {}),
           ...(watch ? { watch } : {}),
-          folder: parent,
+          folder: path[0] ?? null,
+          ...(path.length > 1 ? { path } : {}),
         });
       }
       if (!selfClosing) folders.push(null);
@@ -389,11 +492,12 @@ export function importOpml(
   let added = 0;
   for (const feed of feeds) {
     let folderId: string | null = null;
-    if (feed.folder) {
-      next = addFolder(next, feed.folder);
-      folderId =
-        next.folders.find((folder) => folder.name.toLowerCase() === feed.folder!.toLowerCase())
-          ?.id ?? null;
+    for (const name of feed.path ?? (feed.folder ? [feed.folder] : [])) {
+      next = addFolder(next, name, undefined, folderId);
+      // No limite de pastas a subpasta não nasce: o feed fica na última que existe.
+      const folder = folderNamed(next.folders, name, folderId);
+      if (!folder) break;
+      folderId = folder.id;
     }
     const before = next.subscriptions.length;
     next = addSubscription(next, { ...feed, folderId }, now);

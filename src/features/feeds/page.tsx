@@ -1,5 +1,6 @@
 import {
   CheckCheck,
+  ChevronRight,
   Download,
   ExternalLink,
   FolderPlus,
@@ -21,17 +22,23 @@ import { feedErrorText, type FeedItem, type FeedItemContent } from "./bridge";
 import { FeedContent } from "./content";
 import {
   addFolder,
+  childFolders,
   exportOpml,
+  folderOptions,
+  folderTreeIds,
   importOpml,
+  moveFolder,
   moveSubscription,
   parseOpml,
   removeFolder,
   removeSubscription,
   renameFolder,
   renameSubscription,
+  setFolderCollapsed,
   setRead,
   isUnreadItem,
   unreadByFeed,
+  type FeedFolder,
   type FeedSubscription,
 } from "./model";
 import { useFeedItems, useFeedsLibrary } from "./store";
@@ -96,6 +103,9 @@ export function FeedsPage({
     name: string;
   } | null>(null);
   const [newFolder, setNewFolder] = useState<string | null>(null);
+  // Pasta onde a nova nasce ("Nova subpasta"); null: nível de cima.
+  const [newFolderIn, setNewFolderIn] = useState<string | null>(null);
+  const [looseClosed, setLooseClosed] = useState(false);
   const opmlInput = useRef<HTMLInputElement>(null);
 
   const subscribed = useMemo(
@@ -114,10 +124,12 @@ export function FeedsPage({
     if (scope.kind === "unread") return items.filter((item) => isUnreadItem(read, item));
     if (scope.kind === "feed") return items.filter((item) => item.feedUrl === scope.url);
     if (scope.kind === "folder") {
-      return items.filter((item) => subscribed.get(item.feedUrl)?.folderId === scope.id);
+      const inside = folderTreeIds(library.folders, scope.id);
+      return items.filter((item) => inside.has(subscribed.get(item.feedUrl)?.folderId ?? ""));
     }
     return items;
-  }, [items, read, scope, subscribed]);
+  }, [items, library.folders, read, scope, subscribed]);
+  const folderChoices = useMemo(() => folderOptions(library.folders), [library.folders]);
 
   const selected = useMemo(
     () =>
@@ -265,6 +277,55 @@ export function FeedsPage({
     );
   };
 
+  const toggleFolder = (folder: FeedFolder) =>
+    void update((current) => setFolderCollapsed(current, folder.id, !folder.collapsed));
+
+  /** Pasta em sanfona, com as subpastas e os feeds dentro; a contagem soma tudo. */
+  const folderSection = (folder: FeedFolder) => {
+    const inside = folderTreeIds(library.folders, folder.id);
+    const active = scope.kind === "folder" && scope.id === folder.id;
+    const count = library.subscriptions.reduce(
+      (sum, sub) => sum + (inside.has(sub.folderId ?? "") ? (unread.get(sub.url) ?? 0) : 0),
+      0,
+    );
+    const subs = library.subscriptions.filter((sub) => sub.folderId === folder.id);
+    return (
+      <section key={folder.id} className="feeds-folder" aria-label={`Pasta ${folder.name}`}>
+        <div className={cn("feeds-folder-row", active && "active")}>
+          <button
+            type="button"
+            className="feeds-folder-toggle"
+            aria-expanded={!folder.collapsed}
+            aria-label={`${folder.collapsed ? "Abrir" : "Recolher"} a pasta ${folder.name}`}
+            onClick={() => toggleFolder(folder)}
+          >
+            <ChevronRight aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="feeds-nav-item folder"
+            aria-current={active ? "true" : undefined}
+            onClick={() => {
+              // Primeiro clique mostra a pasta (e abre); na pasta já escolhida, abre e fecha.
+              if (active || folder.collapsed) toggleFolder(folder);
+              setScope({ kind: "folder", id: folder.id });
+              setSelected(null);
+            }}
+          >
+            <span>{folder.name}</span>
+            {count > 0 && <small>{count}</small>}
+          </button>
+        </div>
+        {!folder.collapsed && (
+          <div className="feeds-folder-content">
+            {childFolders(library.folders, folder.id).map(folderSection)}
+            {subs.length > 0 && <ul>{subs.map(feedRow)}</ul>}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   const looseFeeds = library.subscriptions.filter((sub) => sub.folderId === null);
   const scopeTitle =
     scope.kind === "unread"
@@ -301,9 +362,9 @@ export function FeedsPage({
             onChange={(event) => setFolderForNew(event.target.value)}
           >
             <option value="">Sem pasta</option>
-            {library.folders.map((folder) => (
+            {folderChoices.map((folder) => (
               <option key={folder.id} value={folder.id}>
-                {folder.name}
+                {folder.label}
               </option>
             ))}
           </select>
@@ -313,7 +374,14 @@ export function FeedsPage({
         </form>
         <div className="feeds-tools">
           {newFolder === null ? (
-            <Button size="sm" variant="ghost" onClick={() => setNewFolder("")}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setNewFolderIn(null);
+                setNewFolder("");
+              }}
+            >
               <FolderPlus /> Nova pasta
             </Button>
           ) : (
@@ -323,12 +391,17 @@ export function FeedsPage({
                 event.preventDefault();
                 const name = newFolder.trim();
                 setNewFolder(null);
-                if (name) void update((current) => addFolder(current, name));
+                if (name)
+                  void update((current) => addFolder(current, name, undefined, newFolderIn));
               }}
             >
               <input
-                aria-label="Nome da pasta"
-                placeholder="Nome da pasta"
+                aria-label={newFolderIn ? "Nome da subpasta" : "Nome da pasta"}
+                placeholder={
+                  newFolderIn
+                    ? `Subpasta em ${library.folders.find((folder) => folder.id === newFolderIn)?.name ?? ""}`
+                    : "Nome da pasta"
+                }
                 autoFocus
                 value={newFolder}
                 onChange={(event) => setNewFolder(event.target.value)}
@@ -426,31 +499,21 @@ export function FeedsPage({
               </button>
             </li>
           </ul>
-          {library.folders.map((folder) => {
-            const subs = library.subscriptions.filter((sub) => sub.folderId === folder.id);
-            const active = scope.kind === "folder" && scope.id === folder.id;
-            const count = subs.reduce((sum, sub) => sum + (unread.get(sub.url) ?? 0), 0);
-            return (
-              <section key={folder.id} className="feeds-folder" aria-label={`Pasta ${folder.name}`}>
-                <button
-                  type="button"
-                  className={cn("feeds-nav-item", "folder", active && "active")}
-                  onClick={() => {
-                    setScope({ kind: "folder", id: folder.id });
-                    setSelected(null);
-                  }}
-                >
-                  <span>{folder.name}</span>
-                  {count > 0 && <small>{count}</small>}
-                </button>
-                <ul>{subs.map(feedRow)}</ul>
-              </section>
-            );
-          })}
+          {childFolders(library.folders, null).map(folderSection)}
           {looseFeeds.length > 0 && (
             <section className="feeds-folder" aria-label="Sem pasta">
-              {library.folders.length > 0 && <p className="feeds-folder-label">Sem pasta</p>}
-              <ul>{looseFeeds.map(feedRow)}</ul>
+              {library.folders.length > 0 && (
+                <button
+                  type="button"
+                  className="feeds-nav-item feeds-folder-label"
+                  aria-expanded={!looseClosed}
+                  onClick={() => setLooseClosed(!looseClosed)}
+                >
+                  <ChevronRight aria-hidden="true" />
+                  <span>Sem pasta</span>
+                </button>
+              )}
+              {!(looseClosed && library.folders.length > 0) && <ul>{looseFeeds.map(feedRow)}</ul>}
             </section>
           )}
           {loaded && !library.subscriptions.length && (
@@ -496,9 +559,9 @@ export function FeedsPage({
                     }}
                   >
                     <option value="">Sem pasta</option>
-                    {library.folders.map((folder) => (
+                    {folderChoices.map((folder) => (
                       <option key={folder.id} value={folder.id}>
-                        {folder.name}
+                        {folder.label}
                       </option>
                     ))}
                   </select>
@@ -536,6 +599,37 @@ export function FeedsPage({
               )}
               {currentFolder && (
                 <>
+                  <select
+                    aria-label="Pôr dentro da pasta"
+                    value={currentFolder.parentId ?? ""}
+                    onChange={(event) => {
+                      const parentId = event.target.value || null;
+                      void update((current) => moveFolder(current, currentFolder.id, parentId));
+                    }}
+                  >
+                    <option value="">Pasta principal</option>
+                    {folderChoices
+                      .filter(
+                        (folder) =>
+                          !folderTreeIds(library.folders, currentFolder.id).has(folder.id),
+                      )
+                      .map((folder) => (
+                        <option key={folder.id} value={folder.id}>
+                          Dentro de {folder.label}
+                        </option>
+                      ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      if (currentFolder.collapsed) toggleFolder(currentFolder);
+                      setNewFolderIn(currentFolder.id);
+                      setNewFolder("");
+                    }}
+                  >
+                    <FolderPlus /> Nova subpasta
+                  </Button>
                   <Button
                     size="icon"
                     variant="ghost"
@@ -555,7 +649,7 @@ export function FeedsPage({
                     size="icon"
                     variant="ghost"
                     aria-label="Apagar a pasta"
-                    title="Apagar a pasta (os feeds ficam, sem pasta)"
+                    title="Apagar a pasta (feeds e subpastas sobem um nível)"
                     onClick={() => {
                       void update((current) => removeFolder(current, currentFolder.id));
                       setScope({ kind: "all" });

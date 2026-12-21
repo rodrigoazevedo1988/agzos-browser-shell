@@ -153,3 +153,40 @@ test("5.4: Agenda cria evento repetido com lembrete, troca de visão, exporta e 
   await expect(page.getByText("1 evento importado.")).toBeVisible();
   await expect(agenda.locator(".agenda-allday .agenda-chip")).toContainText("Feriado");
 });
+
+test("5.6.0: Feeds com pastas em sanfona e subpastas", async ({ page }, info) => {
+  await go(page, "agzos://feeds");
+  const opml = `<?xml version="1.0"?><opml version="2.0"><body>
+    <outline text="Notícias"><outline text="Esportes"><outline type="rss" text="Blog A" xmlUrl="https://a.example/rss"/></outline>
+    <outline type="rss" text="Blog B" xmlUrl="https://b.example/rss"/></outline></body></opml>`;
+  await page.getByLabel("Arquivo OPML").setInputFiles({
+    name: "feeds.opml",
+    mimeType: "text/x-opml",
+    buffer: Buffer.from(opml),
+  });
+  const nav = page.getByRole("navigation", { name: "Feeds assinados" });
+  const parent = nav.getByRole("region", { name: "Pasta Notícias" });
+  await expect(parent.getByRole("region", { name: "Pasta Esportes" })).toContainText("Blog A");
+
+  // Subpasta nova dentro da subpasta escolhida.
+  await nav.getByRole("button", { name: "Esportes", exact: true }).click();
+  await page.getByRole("button", { name: "Nova subpasta" }).click();
+  await page.getByLabel("Nome da subpasta").fill("Futebol");
+  await page.getByLabel("Nome da subpasta").press("Enter");
+  await expect(
+    nav.getByRole("region", { name: "Pasta Esportes" }).getByRole("region", {
+      name: "Pasta Futebol",
+    }),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("feeds-subpastas.png") });
+
+  // Fechada continua fechada depois de recarregar.
+  await nav.getByRole("button", { name: "Recolher a pasta Notícias" }).click();
+  await expect(nav.getByText("Blog B")).toBeHidden();
+  await reload(page);
+  const toggle = nav.getByRole("button", { name: "Abrir a pasta Notícias" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByText("Blog B")).toBeHidden();
+  await toggle.click();
+  await expect(nav.getByText("Blog B")).toBeVisible();
+});

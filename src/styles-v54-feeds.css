@@ -101,8 +101,54 @@
 .feeds-folder > ul {
   padding-left: 10px;
 }
-.feeds-folder-label {
-  margin: 0 0 4px 8px;
+/* 5.6.0: pastas em sanfona, com subpastas */
+.feeds-folder-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.feeds-folder-row:hover {
+  background: var(--muted);
+}
+.feeds-folder-row.active {
+  background: color-mix(in oklab, var(--primary) 12%, var(--muted));
+}
+.feeds-folder-row .feeds-nav-item {
+  flex: 1;
+  min-width: 0;
+  padding-left: 2px;
+  background: transparent;
+}
+.feeds-folder-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.feeds-folder-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+.feeds-nav [aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.feeds-folder-content {
+  margin-left: 11px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+.feeds-folder-content .feeds-folder {
+  margin-top: 2px;
+}
+.feeds-nav-item.feeds-folder-label {
+  margin: 0 0 4px;
   color: var(--muted-foreground);
   font-size: 11.5px;
   font-weight: 600;

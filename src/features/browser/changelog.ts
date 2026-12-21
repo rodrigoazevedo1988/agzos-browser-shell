@@ -7,6 +7,15 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.6.0",
+    date: "2026-12-21",
+    items: [
+      "Novo: as pastas do Feeds abrem e fecham em sanfona, e o Agzos lembra quais ficaram fechadas. A contagem de não lidos da pasta continua visível com ela fechada.",
+      'Novo: subpastas no Feeds. Escolha uma pasta e use "Nova subpasta", ou ponha uma pasta que já existe dentro de outra. Abrir a pasta principal mostra os itens de todas as subpastas.',
+      "Melhorado: importar e exportar OPML mantém as subpastas.",
+    ],
+  },
+  {
     version: "5.5.9",
     date: "2026-12-17",
     items: [

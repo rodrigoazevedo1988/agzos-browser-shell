@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   addFolder,
+  folderOptions,
+  folderTreeIds,
+  moveFolder,
+  setFolderCollapsed,
   addSubscription,
   emptyFeedsLibrary,
   exportOpml,
@@ -347,6 +351,43 @@ describe("5.4 feeds: biblioteca e OPML", () => {
     expect(library.read).toEqual(["ok"]);
   });
 
+  it("subpastas: aninhar sem ciclo, sanfona, apagar sobe um nível e OPML ida e volta", () => {
+    let library = addFolder(emptyFeedsLibrary(), "Pai", "p1");
+    library = addFolder(library, "Filha", "p2", "p1");
+    library = addFolder(library, "Neta", "p3", "p2");
+    library = addSubscription(library, { url: "https://a.com/rss", folderId: "p3" }, 1, "a");
+    expect([...folderTreeIds(library.folders, "p1")]).toEqual(["p1", "p2", "p3"]);
+    expect(moveFolder(library, "p1", "p3")).toBe(library);
+    expect(folderOptions(library.folders).map((folder) => folder.label)).toEqual([
+      "Pai",
+      "Pai / Filha",
+      "Pai / Filha / Neta",
+    ]);
+    const closed = setFolderCollapsed(library, "p2", true);
+    expect(parseFeedsLibrary(JSON.parse(JSON.stringify(closed)))).toEqual(closed);
+
+    const back = importOpml(emptyFeedsLibrary(), parseOpml(exportOpml(library)), 1).library;
+    expect(folderOptions(back.folders)).toHaveLength(3);
+    expect(back.subscriptions[0]!.folderId).toBe(back.folders[2]!.id);
+
+    const removed = removeFolder(library, "p2");
+    expect(removed.folders).toEqual([
+      { id: "p1", name: "Pai" },
+      { id: "p3", name: "Neta", parentId: "p1" },
+    ]);
+    expect(removeFolder(library, "p3").subscriptions[0]!.folderId).toBe("p2");
+
+    // Ciclo ou pai inexistente no disco: ninguém some da árvore.
+    const broken = parseFeedsLibrary({
+      folders: [
+        { id: "x", name: "X", parentId: "y" },
+        { id: "y", name: "Y", parentId: "x" },
+        { id: "z", name: "Z", parentId: "sumiu" },
+      ],
+    });
+    expect(folderOptions(broken.folders)).toHaveLength(3);
+  });
+
   it("exporta e importa OPML com pastas (ida e volta)", () => {
     let library = addFolder(emptyFeedsLibrary(), "Tech & Cia", "p1");
     library = addSubscription(
@@ -387,7 +428,7 @@ describe("5.4 feeds: biblioteca e OPML", () => {
       <outline text="Solto" xmlUrl="https://y.com/atom"></outline>
       <outline text="Ruim" xmlUrl="javascript:alert(1)"/></body></opml>`;
     expect(parseOpml(opml)).toEqual([
-      { url: "https://x.com/rss", title: "X", folder: "Grupo" },
+      { url: "https://x.com/rss", title: "X", folder: "Grupo", path: ["Grupo", "Sub"] },
       { url: "https://y.com/atom", title: "Solto", folder: null },
     ]);
   });
