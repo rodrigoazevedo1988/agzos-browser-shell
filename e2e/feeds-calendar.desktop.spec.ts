@@ -129,6 +129,17 @@ test("5.4: assina o feed pela barra, lê sem script, atualiza com ETag e assina 
     await expect(feeds.locator(".feeds-item", { hasText: "Post dois" })).toBeVisible();
     await expect(nav.getByRole("button", { name: /Blog Falso/ })).toContainText("1");
 
+    // 5.6.1: pesquisa sem acento e sem caixa, contagem, vazio e limpar.
+    const search = feeds.getByLabel("Pesquisar nos feeds");
+    await search.fill("SEGÚNDO post");
+    await expect(feeds.locator(".feeds-item")).toHaveCount(1);
+    await expect(feeds.locator(".feeds-item")).toContainText("Post dois");
+    await window.screenshot({ path: test.info().outputPath("feeds-pesquisa.png") });
+    await search.fill("nada disso");
+    await expect(feeds.getByText(/Nada encontrado para "nada disso"/)).toBeVisible();
+    await feeds.getByRole("button", { name: "Limpar a pesquisa" }).click();
+    await expect(feeds.locator(".feeds-item")).toHaveCount(2);
+
     // O contrato do painel da página inicial (summary.ts) lê os mesmos itens pelo main.
     const items = await window.evaluate(() =>
       (

@@ -8,10 +8,12 @@ import {
   Pencil,
   RefreshCw,
   Rss,
+  Search,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
@@ -41,6 +43,7 @@ import {
   type FeedFolder,
   type FeedSubscription,
 } from "./model";
+import { itemSearchText, matchesSearch, searchWords } from "./search";
 import { useFeedItems, useFeedsLibrary } from "./store";
 import { setWatchDraft, useWatchDraft } from "./watch-draft";
 import { watchListTitle, watchListWhen } from "./watch-item";
@@ -91,6 +94,10 @@ export function FeedsPage({
   const { snapshot, reload } = useFeedItems(signature);
   const [scope, setScope] = useState<Scope>({ kind: "all" });
   const [address, setAddress] = useState("");
+  const [query, setQuery] = useState("");
+  const words = useMemo(() => searchWords(query), [query]);
+  // A lista pode ter milhares de itens: digitar não espera ela redesenhar.
+  const deferredWords = useDeferredValue(words);
   const [folderForNew, setFolderForNew] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -120,7 +127,7 @@ export function FeedsPage({
   const unread = useMemo(() => unreadByFeed(library, items), [library, items]);
   const totalUnread = [...unread.values()].reduce((sum, count) => sum + count, 0);
 
-  const visible = useMemo(() => {
+  const inScope = useMemo(() => {
     if (scope.kind === "unread") return items.filter((item) => isUnreadItem(read, item));
     if (scope.kind === "feed") return items.filter((item) => item.feedUrl === scope.url);
     if (scope.kind === "folder") {
@@ -129,6 +136,22 @@ export function FeedsPage({
     }
     return items;
   }, [items, library.folders, read, scope, subscribed]);
+  const searchTexts = useMemo(
+    () =>
+      new Map(
+        deferredWords.length
+          ? inScope.map((item) => [item, itemSearchText(item, subscribed.get(item.feedUrl)?.title)])
+          : [],
+      ),
+    [deferredWords.length, inScope, subscribed],
+  );
+  const visible = useMemo(
+    () =>
+      deferredWords.length
+        ? inScope.filter((item) => matchesSearch(searchTexts.get(item) ?? "", deferredWords))
+        : inScope,
+    [deferredWords, inScope, searchTexts],
+  );
   const folderChoices = useMemo(() => folderOptions(library.folders), [library.folders]);
 
   const selected = useMemo(
@@ -523,6 +546,27 @@ export function FeedsPage({
 
         <section className="feeds-list" aria-label="Itens">
           <header className="feeds-list-head">
+            <div className="feeds-search" role="search">
+              <Search aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Pesquisar nos feeds"
+                placeholder={
+                  scope.kind === "all" ? "Pesquisar nos feeds" : `Pesquisar em ${scopeTitle}`
+                }
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setQuery("");
+                }}
+              />
+              {deferredWords.length > 0 && <small role="status">{visible.length}</small>}
+              {query && (
+                <button type="button" aria-label="Limpar a pesquisa" onClick={() => setQuery("")}>
+                  <X aria-hidden="true" />
+                </button>
+              )}
+            </div>
             {renaming ? (
               <form
                 className="feeds-rename"
@@ -724,8 +768,17 @@ export function FeedsPage({
           </ul>
           {!visible.length && library.subscriptions.length > 0 && (
             <p className="library-empty">
-              {scope.kind === "unread" ? "Tudo lido por aqui." : "Nenhum item ainda."}
+              {deferredWords.length
+                ? `Nada encontrado para "${query.trim()}" em ${scopeTitle}.`
+                : scope.kind === "unread"
+                  ? "Tudo lido por aqui."
+                  : "Nenhum item ainda."}
             </p>
+          )}
+          {!visible.length && deferredWords.length > 0 && scope.kind !== "all" && (
+            <Button size="sm" variant="ghost" onClick={() => setScope({ kind: "all" })}>
+              <Search /> Pesquisar em todos os feeds
+            </Button>
           )}
         </section>
 

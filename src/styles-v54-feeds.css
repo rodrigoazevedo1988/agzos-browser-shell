@@ -101,6 +101,53 @@
 .feeds-folder > ul {
   padding-left: 10px;
 }
+/* 5.6.1: pesquisa nos itens */
+.feeds-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--muted);
+}
+.feeds-search:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+.feeds-page .feeds-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+.feeds-search svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.feeds-search small {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.feeds-search button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
 /* 5.6.0: pastas em sanfona, com subpastas */
 .feeds-folder-row {
   display: flex;

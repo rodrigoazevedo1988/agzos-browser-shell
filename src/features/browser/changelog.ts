@@ -7,6 +7,13 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.6.1",
+    date: "2026-12-21",
+    items: [
+      "Novo: pesquisa no Feeds. Procure por título, trecho, autor ou nome do feed, com ou sem acento, em todos os feeds ou só na pasta ou no feed aberto.",
+    ],
+  },
+  {
     version: "5.6.0",
     date: "2026-12-21",
     items: [
