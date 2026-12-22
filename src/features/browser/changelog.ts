@@ -7,6 +7,13 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.6.2",
+    date: "2026-12-22",
+    items: [
+      "Corrigido: sites, painéis de equipamentos, servidores locais e proxies que pedem usuário e senha pelo navegador agora abrem a janela de login. Antes, a página mostrava só o erro de acesso não autorizado.",
+    ],
+  },
+  {
     version: "5.6.1",
     date: "2026-12-21",
     items: [

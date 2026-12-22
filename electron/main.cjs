@@ -214,6 +214,7 @@ const winInstall = require("./win-install.cjs");
 const pwaChrome = require("./pwa-chrome.cjs");
 const { installSpatialNav } = require("./spatial-nav.cjs");
 const displayPicker = require("./display-picker.cjs");
+const httpAuth = require("./http-auth.cjs");
 const videoWin = require("./video-window.cjs");
 const clipboardImage = require("./clipboard-image.cjs");
 const splash = require("./splash.cjs");
@@ -2060,6 +2061,67 @@ async function pickDisplaySource(parent) {
     void contents
       .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(displayPicker.pickerHtml())}`)
       .catch(() => finish(null));
+  });
+}
+
+/** Diálogo do login HTTP (http-auth.cjs); resolve com a resposta crua ou null. */
+function askHttpLogin(contents, payload) {
+  const parent = windowOfContents(contents);
+  const usable = parent && !parent.isDestroyed() ? parent : null;
+  const dialogWindow = new BrowserWindow({
+    width: 420,
+    height: 350,
+    useContentSize: true,
+    title: "Fazer login",
+    ...(usable ? { parent: usable, modal: process.platform !== "darwin" } : {}),
+    show: false,
+    autoHideMenuBar: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    webPreferences: {
+      partition: "agzos-http-auth",
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  dialogWindow.setMenuBarVisibility(false);
+  const page = dialogWindow.webContents;
+  page.setWindowOpenHandler(() => ({ action: "deny" }));
+  page.on("will-navigate", (event) => event.preventDefault());
+  return new Promise((resolve) => {
+    let done = false;
+    const cancel = () => finish(null);
+    // Outra navegação ou guia fechada: o pedido não vale mais.
+    const onNavigation = (details) => {
+      if (details.isMainFrame && !details.isSameDocument) cancel();
+    };
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      if (!contents.isDestroyed()) {
+        contents.off("destroyed", cancel);
+        contents.off("did-start-navigation", onNavigation);
+      }
+      resolve(value);
+      if (!dialogWindow.isDestroyed()) dialogWindow.destroy();
+    };
+    contents.once("destroyed", cancel);
+    contents.on("did-start-navigation", onNavigation);
+    dialogWindow.on("closed", cancel);
+    page.once("did-finish-load", () => {
+      dialogWindow.show();
+      page.focus();
+      void page
+        .executeJavaScript(`window.ask(${JSON.stringify(payload)})`)
+        .then(finish)
+        .catch(cancel);
+    });
+    void page
+      .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(httpAuth.dialogHtml())}`)
+      .catch(cancel);
   });
 }
 
@@ -12611,6 +12673,13 @@ app.on("certificate-error", (event, contents, url, error, certificate, callback,
     lastCertificateError.set(contents.id, key);
   }
   callback(false);
+});
+
+// 5.6.2: login HTTP (401/407). Sem preventDefault o Electron cancela o pedido.
+const answerHttpLogin = httpAuth.createHttpAuth({ ask: askHttpLogin });
+app.on("login", (event, contents, details, authInfo, callback) => {
+  if (isWatchContents(contents)) return;
+  answerHttpLogin(event, contents, details, authInfo, callback);
 });
 
 let releasingPanels = null;
