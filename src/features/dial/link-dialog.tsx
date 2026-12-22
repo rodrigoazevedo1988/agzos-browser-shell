@@ -12,7 +12,6 @@ import {
 import { domainOf } from "@/features/browser/favicon";
 import type { QuickLink } from "@/features/browser/types";
 import { SiteIcon } from "@/features/browser/ui/site-icon";
-import { KEY_SOUND } from "@/features/sounds/sounds";
 
 import { DIAL_CATEGORIES, dialLinkOf } from "./dial";
 
@@ -72,7 +71,7 @@ export function LinkDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="link-dialog" {...KEY_SOUND}>
+      <DialogContent className="link-dialog">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>O ícone vem sozinho do site, pelo domínio.</DialogDescription>

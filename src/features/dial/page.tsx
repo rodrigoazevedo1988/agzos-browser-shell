@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { QuickLink } from "@/features/browser/types";
 import { HomeNav } from "@/features/browser/ui/home-nav";
 import { SiteIcon } from "@/features/browser/ui/site-icon";
-import { HOVER_SOUND, KEY_SOUND } from "@/features/sounds/sounds";
+import { HOVER_SOUND } from "@/features/sounds/sounds";
 import { cn } from "@/lib/utils";
 
 import { categoriesOf, dialHref, filterDial, type DialScope } from "./dial";
@@ -90,7 +90,7 @@ export function DialPage({
   return (
     <div className="dial-page">
       <HomeNav current="dial" onHome={onHome} onDial={() => {}} />
-      <form className="dial-search" onSubmit={search} role="search" {...KEY_SOUND}>
+      <form className="dial-search" onSubmit={search} role="search">
         <div className="dial-scope" role="radiogroup" aria-label="Onde pesquisar">
           {(
             [

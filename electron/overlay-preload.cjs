@@ -22,3 +22,22 @@ ipcRenderer.on("agzos:overlay-pointer", (_event, point) => {
   const target = document.elementFromPoint(x, y);
   if (target) target.dispatchEvent(new Event("agzos-pointer", { bubbles: true }));
 });
+
+// Som de digitação nos campos dos painéis: só avisa que uma tecla desceu (o main decide se
+// o som está ligado). Mesma regra de src/features/sounds/sounds.ts.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    const altGraph = event.getModifierState("AltGraph");
+    if (!altGraph && (event.ctrlKey || event.metaKey || event.altKey)) return;
+    if (event.key.length !== 1 && !/^(Backspace|Delete|Enter|Dead|Process)$/.test(event.key))
+      return;
+    const target = event.target;
+    const text =
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement &&
+        !/^(button|checkbox|radio|range|submit|reset|file|color|image)$/.test(target.type));
+    if (text) ipcRenderer.send("agzos:key-tick");
+  },
+  true,
+);

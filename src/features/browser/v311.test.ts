@@ -130,6 +130,11 @@ describe("sons", () => {
     expect(isTypingKey(key("Tab"))).toBe(false);
     expect(isTypingKey(key("ArrowLeft"))).toBe(false);
     expect(isTypingKey(key("c", { ctrlKey: true }))).toBe(false);
+    // Acento (tecla morta), Enter e AltGr (Ctrl+Alt no Windows) também são digitação.
+    expect(isTypingKey(key("Dead"))).toBe(true);
+    expect(isTypingKey(key("Enter"))).toBe(true);
+    const altGraph = { ctrlKey: true, altKey: true, getModifierState: () => true };
+    expect(isTypingKey(key("€", altGraph))).toBe(true);
   });
 
   it("preferências: padrão ligado a 40 %, valores inválidos voltam ao padrão", () => {

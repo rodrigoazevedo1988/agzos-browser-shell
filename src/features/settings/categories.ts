@@ -45,6 +45,8 @@ export type SettingsGroup = {
 export type SettingsCategory = {
   id: CategoryId;
   label: string;
+  /** Uma linha abaixo do título: o que se ajusta aqui. */
+  hint: string;
   /** Vai separado, no rodapé da navegação. */
   footer?: boolean;
   /**
@@ -59,6 +61,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "geral",
     label: "Geral",
+    hint: "Inicialização, busca, navegador padrão e downloads.",
     keywords: [
       "inicial",
       "iniciar",
@@ -104,6 +107,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "aparencia",
     label: "Aparência",
+    hint: "Temas, cores, barras, efeitos e sons da interface.",
     keywords: [
       "+tema",
       "+escuro",
@@ -132,14 +136,19 @@ export const CATEGORIES: SettingsCategory[] = [
     ],
     groups: [
       {
+        id: "temas",
+        label: "Temas e cores",
+        keywords: ["temas", "cor", "acento", "destaque"],
+      },
+      {
         id: "tema-layout",
-        label: "Tema e layout",
+        label: "Layout",
         keywords: ["tema", "escuro", "claro", "layout", "barra", "vertical", "favoritos", "pip"],
       },
       {
         id: "personalizacao",
-        label: "Personalização",
-        keywords: ["cor", "acento", "efeito", "blur", "papel de parede", "wallpaper", "fundo"],
+        label: "Efeitos e papel de parede",
+        keywords: ["efeito", "blur", "papel de parede", "wallpaper", "fundo"],
       },
       {
         id: "sons",
@@ -151,6 +160,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "privacidade",
     label: "Privacidade e segurança",
+    hint: "Bloqueio de anúncios, permissões dos sites, dados e senhas.",
     keywords: [
       "+privacidade",
       "+seguranca",
@@ -217,6 +227,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "desempenho",
     label: "Desempenho",
+    hint: "Aceleração de vídeo e guias que dormem para poupar memória.",
     keywords: [
       "+desempenho",
       "+performance",
@@ -248,6 +259,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "ferramentas",
     label: "Ferramentas",
+    hint: "PDF, cores, tradução, tema das páginas e DevTools.",
     keywords: [
       "ferramenta",
       "!colortools",
@@ -301,6 +313,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "ia",
     label: "Agzos AI",
+    hint: "Chaves e modelos usados pelo assistente.",
     keywords: ["!agzos ai", "!groq", "modelo", "llama", "inteligencia artificial", "assistente"],
     groups: [
       {
@@ -313,6 +326,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "terminal",
     label: "Terminal",
+    hint: "Shell, aparência, automação, chaves e conexões SSH.",
     keywords: [
       "!terminal",
       "!shell",
@@ -350,6 +364,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "apps",
     label: "Apps e extensões",
+    hint: "Serviços Agzos, sites instalados como app e extensões.",
     keywords: [
       "+app",
       "+apps",
@@ -385,6 +400,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "atalhos",
     label: "Atalhos e gestos",
+    hint: "Teclado, cadeias de comandos e gestos do mouse e do trackpad.",
     keywords: [
       "+atalho",
       "tecla",
@@ -418,6 +434,7 @@ export const CATEGORIES: SettingsCategory[] = [
   {
     id: "sobre",
     label: "Sobre o Agzos",
+    hint: "Versão, atualizações, histórico e favoritos.",
     footer: true,
     keywords: [
       "+sobre",

@@ -1,6 +1,6 @@
 /**
  * Sons da interface (3.1.1): tick de navegação no hover da barra lateral e dos cards do
- * Discador, e tick de teclado nos campos de busca, endereço e dos modais. Tudo opcional
+ * Discador, e tick de teclado em qualquer campo onde se digita (interface e páginas). Tudo opcional
  * (Configurações → Sons). Puro: o player fica em player.ts.
  */
 
@@ -56,17 +56,40 @@ export function createThrottle(gaps: Record<SoundKind, number> = SOUND_GAP_MS) {
   };
 }
 
-/** Teclas que tocam o tick: caracteres, apagar e espaço (não Tab, setas, Ctrl+C…). */
+/**
+ * Teclas que tocam o tick: caracteres, acentos (tecla morta), Enter, apagar e espaço (não
+ * Tab, setas, Ctrl+C…). AltGr conta como digitação: no Windows ele chega como Ctrl+Alt.
+ * As páginas usam a mesma regra em electron/page-preload.cjs.
+ */
 export function isTypingKey(event: {
   key: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  getModifierState?: (key: string) => boolean;
 }): boolean {
-  if (event.ctrlKey || event.metaKey || event.altKey) return false;
-  return event.key.length === 1 || event.key === "Backspace" || event.key === "Delete";
+  const altGraph = event.getModifierState?.("AltGraph") === true;
+  if (!altGraph && (event.ctrlKey || event.metaKey || event.altKey)) return false;
+  return (
+    event.key.length === 1 ||
+    ["Backspace", "Delete", "Enter", "Dead", "Process"].includes(event.key)
+  );
 }
 
-/** Marcas nos elementos (data-sound): quem toca o quê. */
+const NOT_TEXT = /^(button|checkbox|radio|range|submit|reset|file|color|image)$/;
+
+/** Elemento em que se escreve: campo de texto, área de texto ou editor (contenteditable). */
+export function isTextTarget(target: EventTarget | null | undefined): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return !NOT_TEXT.test(target.type);
+  // `editContext`: o editor de código (Monaco) escreve por ele, sem contenteditable.
+  return (
+    target instanceof HTMLTextAreaElement || target.isContentEditable || hasEditContext(target)
+  );
+}
+
+const hasEditContext = (element: HTMLElement) =>
+  Boolean((element as HTMLElement & { editContext?: unknown }).editContext);
+
+/** Marca nos elementos que tocam o som ao passar o mouse. */
 export const HOVER_SOUND = { "data-sound": "hover" } as const;
-export const KEY_SOUND = { "data-sound": "keys" } as const;

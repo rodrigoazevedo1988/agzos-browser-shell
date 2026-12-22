@@ -7,6 +7,16 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.6.3",
+    date: "2026-12-22",
+    items: [
+      "Novo: galeria com 94 temas prontos para o navegador inteiro, em versões escura e clara: Claude Code, GitHub, Dracula, Nord, Catppuccin, Tokyo Night, Gruvbox, Neon, Oceano e muitos outros. Fica em Configurações › Aparência, com miniatura, busca e filtro.",
+      "Novo: qualquer tema pronto pode ser personalizado, exportado e usado na troca automática por horário. O botão Escuro/Claro passa para a outra versão do mesmo tema.",
+      "Novo: o som de digitação toca em qualquer lugar onde você digita: sites, painéis laterais, menus e terminal, não só na barra de endereço. A página só avisa que uma tecla foi pressionada, nunca qual.",
+      'Melhorado: Configurações com atalhos para cada grupo, busca sempre à vista (tecla "/"), contagem de resultados e volta ao topo ao trocar de categoria. Os controles deslizantes seguem a cor do tema.',
+    ],
+  },
+  {
     version: "5.6.2",
     date: "2026-12-22",
     items: [

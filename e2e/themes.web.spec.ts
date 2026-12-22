@@ -59,7 +59,7 @@ test("5.4: temas — cria, edita, exporta, importa, papel de parede e persistên
   await expect.poll(() => cssVar("--background")).toBe("#203040");
   await expect.poll(() => cssVar("--agz-tab-radius")).toBe("12px");
   await expect(stage).not.toHaveClass(/(^|\s)dark(\s|$)/);
-  await expect(editor.getByRole("button", { name: "Tema Oceano" })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Tema Oceano", exact: true })).toBeVisible();
 
   // Papel de parede: GIF recusado pela assinatura (mesmo dizendo ser PNG); PNG aceito.
   const image = editor.getByLabel("Imagem do papel de parede");
@@ -116,7 +116,7 @@ test("5.4: temas — cria, edita, exporta, importa, papel de parede e persistên
     buffer: Buffer.from(text),
   });
   await expect(editor.getByRole("status")).toContainText("Oceano");
-  await expect(editor.getByRole("button", { name: "Tema Oceano" })).toHaveAttribute(
+  await expect(editor.getByRole("button", { name: "Tema Oceano", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -131,4 +131,33 @@ test("5.4: temas — cria, edita, exporta, importa, papel de parede e persistên
   await expect(stage).not.toHaveClass(/agz-themed/);
   await expect.poll(() => cssVar("--background")).toBe("");
   expect(errors).toEqual([]);
+});
+
+test("temas prontos: busca, aplica, troca de versão no Escuro/Claro e personaliza", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await hydrated(page);
+  await go(page, "agzos://configuracoes");
+  await page
+    .getByRole("navigation", { name: "Seções das configurações" })
+    .getByRole("button", { name: "Aparência" })
+    .click();
+  const editor = page.getByTestId("themes-editor");
+  const stage = page.locator("main.browser-stage").first();
+  await editor.getByLabel("Buscar tema").fill("claude");
+  await expect(editor.getByText("2 temas", { exact: true })).toBeVisible();
+  await editor.getByRole("button", { name: "Tema Claude Code Escuro" }).click();
+  await expect(stage).toHaveClass(/agz-themed/);
+  await page.getByRole("radio", { name: "Claro" }).click();
+  await expect(editor.getByRole("button", { name: "Tema Claude Code Claro" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(stage).not.toHaveClass(/(^|\s)dark(\s|$)/);
+  await editor.getByRole("button", { name: "Personalizar este tema" }).click();
+  await expect(editor.getByLabel("Nome do tema")).toHaveValue("Claude Code Claro (meu)");
+  await page.reload();
+  await hydrated(page);
+  await expect(stage).toHaveClass(/agz-themed/);
 });

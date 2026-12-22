@@ -3160,6 +3160,8 @@ let gestureConfig = {
   wheel: false,
   altDraw: false,
   swipeInverted: false,
+  // Som de digitação: as páginas só avisam cada tecla com ele ligado (keySoundConfig).
+  keySound: false,
 };
 
 function emitGesture(ctx, gesture, surface, extra = {}) {
@@ -3204,6 +3206,24 @@ function gestureTargets() {
   }
   for (const win of pwaWindows.values()) list.push(pwaPageOf(win));
   return list.filter((contents) => contents && !contents.isDestroyed());
+}
+
+/** Manda a configuração a todos os quadros: os iframes também detectam gestos e teclas. */
+function pushGestureConfig() {
+  for (const contents of gestureTargets()) {
+    for (const frame of contents.mainFrame.framesInSubtree) {
+      try {
+        frame.send("agzos:gestures-config", gestureConfig);
+      } catch {
+        // Quadro saindo: o próximo documento pede a configuração ao carregar.
+      }
+    }
+  }
+}
+
+/** Uma tecla de digitação desceu fora da casca: a casca da janela toca o som. */
+function emitKeyTick(ctx) {
+  if (gestureConfig.keySound && ctx) send(ctx, "agzos:key-tick");
 }
 
 // 5.4.0: páginas de PWA → quem aplica o gesto nelas (preenchido em openPwaWindowHere).
@@ -8105,8 +8125,23 @@ function registerIpc() {
       altDraw: value.altDraw === true,
       // 5.4.0: só os PWAs leem (sem casca, o main aplica o deslizar direto na página).
       swipeInverted: value.swipeInverted === true,
+      keySound: gestureConfig.keySound,
     };
-    for (const contents of gestureTargets()) contents.send("agzos:gestures-config", gestureConfig);
+    pushGestureConfig();
+  });
+  ipcMain.handle("sounds:key-config", (event, enabled) => {
+    if (!ctxOfEvent(event) || gestureConfig.keySound === (enabled === true)) return;
+    gestureConfig = { ...gestureConfig, keySound: enabled === true };
+    pushGestureConfig();
+  });
+  // Sem conteúdo: a página, o painel ou o menu nunca diz qual tecla foi. O PWA não tem
+  // casca, então o som sai de uma janela do navegador.
+  ipcMain.on("agzos:key-tick", (event) => {
+    const ctx =
+      gestureSurface(event.sender)?.ctx ??
+      overlayOfEvent(event) ??
+      (pwaPageGestures.has(event.sender) ? [...contexts.values()][0] : null);
+    emitKeyTick(ctx);
   });
   // Clique direito sem gesto: o page-preload segurou o menu; repete o clique para ele abrir.
   ipcMain.on("agzos:context-menu-replay", (event, payload) => {
@@ -9242,6 +9277,13 @@ function openTerminalPip(ctx) {
   const id = pip.webContents.id;
   terminalPipOwner.set(id, ctx);
   ctx.terminalPip = pip;
+  // Só há o terminal nesta janela: toda tecla de digitação toca o som.
+  pip.webContents.on("before-input-event", (_event, input) => {
+    if (input.type !== "keyDown" || input.control || input.meta || input.alt) return;
+    if (input.key.length === 1 || ["Backspace", "Delete", "Enter", "Dead"].includes(input.key)) {
+      emitKeyTick(ctx);
+    }
+  });
   pip.once("ready-to-show", () => pip.show());
   let timer = null;
   const saveBounds = () => {

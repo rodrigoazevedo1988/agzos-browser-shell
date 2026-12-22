@@ -728,6 +728,7 @@ function installGestures(top) {
     rockerRight: false,
     wheel: false,
     altDraw: false,
+    keySound: false,
   };
   ipcRenderer
     .invoke("gestures:get")
@@ -762,7 +763,19 @@ function installGestures(top) {
   // Digitando num campo (tecla há pouco) ou selecionando texto: nada de gesto. Sem
   // instanceof: o listener também roda em documentos de iframes (outro realm).
   let lastKeyAt = 0;
-  const onKeyAny = () => (lastKeyAt = Date.now());
+  function onKeyAny(event) {
+    lastKeyAt = Date.now();
+    // Som de digitação: mesma regra de isTypingKey e isTextTarget (src/features/sounds/
+    // sounds.ts). Só avisa que uma tecla desceu; qual tecla nunca sai da página.
+    if (!config.keySound || !event.isTrusted) return;
+    const altGraph = event.getModifierState("AltGraph");
+    if (!altGraph && (event.ctrlKey || event.metaKey || event.altKey)) return;
+    const key = String(event.key);
+    if (key.length !== 1 && !/^(Backspace|Delete|Enter|Dead|Process)$/.test(key)) return;
+    const target = event.composedPath()[0];
+    if (!target || target.tagName === "SELECT") return;
+    if (editable(target) || target.editContext) send("agzos:key-tick");
+  }
   function editable(el) {
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
     if (!el || el.nodeType !== 1) return false;

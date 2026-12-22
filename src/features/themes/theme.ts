@@ -3,6 +3,11 @@
 // agendamento por horário), as variáveis CSS que a casca e a camada aplicam e o arquivo
 // `.agzostheme` (JSON com a imagem em base64), validado de forma estrita na importação.
 
+import { contrastText } from "./color";
+import { themePreset } from "./presets";
+
+export { contrastText };
+
 export const THEME_FORMAT = "agzos-theme";
 export const THEME_FILE_VERSION = 1;
 export const THEME_FILE_EXTENSION = "agzostheme";
@@ -354,7 +359,8 @@ const VALID_ID = /^[a-z0-9-]{1,40}$/;
 
 function parseSchedule(value: unknown, ids: Set<string>): ThemeSchedule {
   if (!isRecord(value)) return { ...DEFAULT_SCHEDULE };
-  const id = (raw: unknown) => (typeof raw === "string" && ids.has(raw) ? raw : null);
+  const id = (raw: unknown) =>
+    typeof raw === "string" && (ids.has(raw) || themePreset(raw)) ? raw : null;
   const minutes = (raw: unknown, fallback: number) =>
     intInRange(raw, { min: 0, max: MINUTES_PER_DAY - 1 }) ? raw : fallback;
   return {
@@ -385,8 +391,9 @@ export function parseThemeLibrary(value: unknown): ThemeLibrary {
       updatedAt: typeof updatedAt === "number" && Number.isFinite(updatedAt) ? updatedAt : 0,
     });
   }
+  const active = value["activeId"];
   const activeId =
-    typeof value["activeId"] === "string" && ids.has(value["activeId"]) ? value["activeId"] : null;
+    typeof active === "string" && (ids.has(active) || themePreset(active)) ? active : null;
   return { activeId, themes, schedule: parseSchedule(value["schedule"], ids) };
 }
 
@@ -408,6 +415,11 @@ function fits(library: ThemeLibrary): Result<ThemeLibrary> {
     return fail("Sem espaço para mais papéis de parede: remova um tema ou use imagens menores");
   }
   return ok(library);
+}
+
+/** Tema do usuário ou pronto com este id. */
+export function themeById(library: ThemeLibrary, id: string | null): Theme | null {
+  return library.themes.find((theme) => theme.id === id) ?? themePreset(id);
 }
 
 /** Adiciona (e, com `activate`, já ativa) um tema validado. */
@@ -457,7 +469,7 @@ export function removeTheme(library: ThemeLibrary, id: string): ThemeLibrary {
 }
 
 export function setActiveTheme(library: ThemeLibrary, id: string | null): ThemeLibrary {
-  if (id !== null && !library.themes.some((theme) => theme.id === id)) return library;
+  if (themeById(library, id) === null && id !== null) return library;
   return { ...library, activeId: id };
 }
 
@@ -475,18 +487,16 @@ export function isDaytime(minutes: number, dayStart: number, nightStart: number)
 
 /** Tema que vale agora: o do horário (agendamento ligado) ou o ativo. */
 export function resolveTheme(library: ThemeLibrary, date: Date): Theme | null {
-  const byId = (id: string | null) =>
-    id === null ? null : (library.themes.find((theme) => theme.id === id) ?? null);
   const { schedule } = library;
   if (schedule.enabled) {
     const minutes = date.getHours() * 60 + date.getMinutes();
     const id = isDaytime(minutes, schedule.dayStart, schedule.nightStart)
       ? schedule.dayThemeId
       : schedule.nightThemeId;
-    const scheduled = byId(id);
+    const scheduled = themeById(library, id);
     if (scheduled) return scheduled;
   }
-  return byId(library.activeId);
+  return themeById(library, library.activeId);
 }
 
 /** "07:30" ↔ minutos. */
@@ -505,22 +515,6 @@ export function timeToMinutes(text: string): number | null {
 }
 
 // --- aplicação ---
-
-function luminance(hex: string): number {
-  const channel = (offset: number) => {
-    const value = parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-/** Texto legível sobre a cor (o maior contraste entre branco e quase preto). */
-export function contrastText(hex: string): string {
-  const light = luminance(hex);
-  const onWhite = 1.05 / (light + 0.05);
-  const onBlack = (light + 0.05) / (luminance("#111111") + 0.05);
-  return onWhite >= onBlack ? "#ffffff" : "#111111";
-}
 
 /**
  * Variáveis que o tema define (as derivadas, como --card e --border, saem destas no CSS de

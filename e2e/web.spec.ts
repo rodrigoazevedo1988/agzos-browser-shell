@@ -629,7 +629,7 @@ test("1.5.2: menu do ⋯ com o essencial e página de configurações com seçõ
   await expect(nav.getByRole("button", { name: "Geral" })).toHaveAttribute("aria-current", "page");
   // 4.5: na página, o tema é Escuro/Claro (4.9.7: em Aparência > Tema e layout).
   await nav.getByRole("button", { name: "Aparência" }).click();
-  await expect(page.getByRole("heading", { name: "Tema e layout" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Temas e cores" })).toBeVisible();
   await page.getByRole("radio", { name: "Escuro" }).click();
   await expect(page.locator(".browser-stage")).toHaveClass(/dark/);
   await nav.getByRole("button", { name: "Atalhos e gestos" }).click();

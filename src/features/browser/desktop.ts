@@ -1015,6 +1015,10 @@ export type DesktopBridge = DesktopExtras & {
   onPwaChanged(callback: () => void): () => void;
   /** Gestos (4.0): o que as páginas detectam (repassado a cada guia e painel). */
   gesturesConfig(config: GestureConfig): Promise<void>;
+  /** Som de digitação: liga/desliga o aviso das páginas, dos painéis e dos menus. */
+  keySoundConfig(enabled: boolean): Promise<void>;
+  /** Uma tecla de digitação desceu fora da casca (sem dizer qual). */
+  onKeyTick(callback: () => void): () => void;
   /** Gesto visto na casca (botão lateral numa página interna, deslizar). */
   gesture(gesture: GestureId): void;
   onGesture(callback: (payload: GestureEvent) => void): () => void;

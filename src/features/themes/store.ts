@@ -10,10 +10,12 @@ import {
   saveSection,
 } from "@/features/browser/persistence/section-store";
 
+import { presetInMode } from "./presets";
 import {
   emptyThemeLibrary,
   parseThemeLibrary,
   resolveTheme,
+  setActiveTheme,
   type Result,
   type Theme,
   type ThemeLibrary,
@@ -77,6 +79,14 @@ export async function updateThemes(
     return { ok: false, error: "Não foi possível gravar o tema" };
   }
   return next;
+}
+
+/** Claro/Escuro escolhido à mão: um tema pronto passa para a outra versão da família. */
+export function switchPresetMode(dark: boolean) {
+  const { library, enabled } = snapshot;
+  const id = presetInMode(library.activeId, dark ? "dark" : "light");
+  if (!enabled || id === null || id === library.activeId) return;
+  void updateThemes((current) => setActiveTheme(current, id));
 }
 
 /**

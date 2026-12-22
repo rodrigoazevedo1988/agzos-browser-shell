@@ -16,7 +16,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import symbolUrl from "@/assets/agzos-symbol-red.svg";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ import { HIBERNATE_MINUTES, type Prefs } from "@/features/browser/store/state";
 import { PermissionSelect } from "@/features/site/panel";
 import { PERMISSION_LABELS } from "@/features/site/permissions";
 import { playSound } from "@/features/sounds/player";
-import { SOUND_TICKS, soundGain, type SoundTick } from "@/features/sounds/sounds";
+import { SOUND_TICKS, isTextTarget, soundGain, type SoundTick } from "@/features/sounds/sounds";
 import { Toggle } from "@/features/ui/toggle";
 import { DEFAULT_GESTURES, GESTURES, type GesturePrefs } from "@/features/gestures/gestures";
 import { ChainsSettings, type ChainRuntime } from "@/features/chains/editor";
@@ -67,7 +67,8 @@ import { DefaultBrowserSetting } from "./default-browser-row";
 import { TabStacksSettings } from "./v53-rows";
 import { SpatialNavSettings } from "./v54-spatial-rows";
 import { AutoHideSetting, StatusBarSetting, ToolbarEditorSetting } from "./v54-rows";
-import { ThemeSettings } from "@/features/themes/settings";
+import { AccentNote, ThemeSettings } from "@/features/themes/settings";
+import { switchPresetMode } from "@/features/themes/store";
 import { CookieNoticesSettings } from "@/features/cookie-notices/settings";
 import { withCookieNoticeHost } from "@/features/cookie-notices/rules";
 import { FlixSettings } from "./flix-rows";
@@ -219,13 +220,13 @@ export function buildSettingsRows(
     {
       id: "tema",
       category: "aparencia",
-      group: "tema-layout",
-      label: "Tema",
+      group: "temas",
+      label: "Modo escuro ou claro",
       keywords: "tema escuro claro cores noite dark light",
       node: (
         <div className="settings-block">
           <div className="flex flex-col gap-1">
-            <strong>Tema</strong>
+            <strong>Modo</strong>
             <small>Vale para a interface do navegador; as páginas dos sites não mudam.</small>
           </div>
           <div className="theme-choice" role="radiogroup" aria-label="Tema">
@@ -240,12 +241,47 @@ export function buildSettingsRows(
                 type="button"
                 role="radio"
                 aria-checked={prefs.dark === option.dark}
-                onClick={() => setPrefs({ dark: option.dark })}
+                onClick={() => {
+                  switchPresetMode(option.dark);
+                  setPrefs({ dark: option.dark });
+                }}
               >
                 {option.label}
               </button>
             ))}
           </div>
+        </div>
+      ),
+    },
+    {
+      // 5.4 (flag theme_share): temas compartilháveis.
+      id: "temas",
+      category: "aparencia",
+      group: "temas",
+      label: "Temas",
+      keywords:
+        "tema temas cores cantos arredondamento papel de parede prontos galeria claude code dracula nord exportar importar agzostheme horario agendar",
+      node: (
+        <ThemeSettings
+          desktop={desktop ? desktopBridge() : null}
+          look={{ dark: prefs.dark, accentColor: prefs.accentColor }}
+        />
+      ),
+    },
+    {
+      id: "cor-acento",
+      category: "aparencia",
+      group: "temas",
+      label: "Cor de acento",
+      keywords: "cor tema accent color rgb mandala",
+      node: (
+        <div className="settings-block flex-col items-start gap-4">
+          <strong>Cor de acento da interface</strong>
+          <ColorPicker
+            color={prefs.accentColor}
+            onChange={(accentColor) => setPrefs({ accentColor })}
+          />
+          <AccentNote />
         </div>
       ),
     },
@@ -382,22 +418,6 @@ export function buildSettingsRows(
       ),
     },
     {
-      id: "cor-acento",
-      category: "aparencia",
-      group: "personalizacao",
-      label: "Cor de acento",
-      keywords: "cor tema accent color rgb mandala",
-      node: (
-        <div className="settings-block flex-col items-start gap-4">
-          <strong>Cor de acento da interface</strong>
-          <ColorPicker
-            color={prefs.accentColor}
-            onChange={(accentColor) => setPrefs({ accentColor })}
-          />
-        </div>
-      ),
-    },
-    {
       id: "ui-blur",
       category: "aparencia",
       group: "personalizacao",
@@ -487,21 +507,6 @@ export function buildSettingsRows(
       ),
     },
     {
-      // 5.4 (flag theme_share): temas compartilháveis.
-      id: "temas",
-      category: "aparencia",
-      group: "personalizacao",
-      label: "Temas",
-      keywords:
-        "tema temas cores cantos arredondamento papel de parede exportar importar agzostheme horario agendar",
-      node: (
-        <ThemeSettings
-          desktop={desktop ? desktopBridge() : null}
-          look={{ dark: prefs.dark, accentColor: prefs.accentColor }}
-        />
-      ),
-    },
-    {
       id: "sons-geral",
       category: "aparencia",
       group: "sons",
@@ -537,11 +542,15 @@ export function buildSettingsRows(
       category: "aparencia",
       group: "sons",
       label: "Som do teclado",
-      keywords: "digitar teclas busca endereco tick",
+      keywords: "digitar digitacao teclas sites paginas maquina de escrever tick",
       node: (
         <Toggle
           label="Som do teclado"
-          hint="Na busca, na barra de endereço e nos campos dos modais"
+          hint={
+            desktop
+              ? "Em qualquer lugar onde você digita: sites, barra de endereço, painéis e terminal"
+              : "Em qualquer campo da interface"
+          }
           checked={prefs.soundKeys}
           disabled={!prefs.sounds}
           onChange={(soundKeys) => setPrefs({ soundKeys })}
@@ -552,11 +561,11 @@ export function buildSettingsRows(
       id: "sons-tick",
       category: "aparencia",
       group: "sons",
-      label: "Tick do teclado",
+      label: "Estilo do som",
       keywords: "som tecla mecanico suave maquina escrever",
       node: (
-        <label className="sf-select">
-          <span>Tick do teclado</span>
+        <label className="settings-select">
+          <span>Estilo do som</span>
           <span className="settings-inline">
             <select
               value={prefs.soundTick}
@@ -1415,6 +1424,26 @@ export function SettingsPage(props: SettingsPageProps) {
   const [query, setQuery] = useState("");
   // Seção antiga que virou grupo ("Extensões", "Sons"…): rola até o grupo depois de mostrar.
   const [scrollTo, setScrollTo] = useState<string | null>(requested?.group ?? null);
+  const mainRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [visibleGroup, setVisibleGroup] = useState<string | null>(null);
+  /** Troca de categoria: limpa a busca e volta ao topo. */
+  const open = (id: CategoryId) => {
+    setQuery("");
+    setSection(id);
+    mainRef.current?.scrollTo({ top: 0 });
+  };
+  // "/" leva à busca, como em outros navegadores (menos com o cursor num campo).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isTextTarget(event.target)) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const requestedAt = props.requestedSection?.at;
   useEffect(() => {
     if (!props.requestedSection) return;
@@ -1430,16 +1459,7 @@ export function SettingsPage(props: SettingsPageProps) {
     setScrollTo(null);
   }, [scrollTo, section]);
 
-  const categories = useMemo(
-    () =>
-      groupRows(
-        buildSettingsRows(props, (id) => {
-          setQuery("");
-          setSection(id);
-        }),
-      ),
-    [props],
-  );
+  const categories = useMemo(() => groupRows(buildSettingsRows(props, open)), [props]);
 
   // Cada palavra precisa aparecer (em qualquer ordem): "atalho fav" acha o Ctrl+D. O nome do
   // grupo e o da categoria contam: "terminal ssh" acha as conexões.
@@ -1464,6 +1484,23 @@ export function SettingsPage(props: SettingsPageProps) {
     : null;
   const current = categories.find((item) => item.category.id === section) ?? categories[0]!;
 
+  const found = matches?.flatMap((item) => item.groups).flatMap((view) => view.rows).length ?? 0;
+  // Grupo no topo da área visível: marca o atalho dele.
+  const onScroll = () => {
+    const main = mainRef.current;
+    if (!main) return;
+    const limit = main.getBoundingClientRect().top + 150;
+    const passed = current.groups.filter(({ group }) => {
+      const element = document.getElementById(`settings-group-${group.id}`);
+      return element !== null && element.getBoundingClientRect().top <= limit;
+    });
+    const atEnd = main.scrollTop > 0 && main.scrollTop + main.clientHeight >= main.scrollHeight - 2;
+    setVisibleGroup((atEnd ? current.groups.at(-1) : passed.at(-1))?.group.id ?? null);
+  };
+  const shownGroup = current.groups.some(({ group }) => group.id === visibleGroup)
+    ? visibleGroup
+    : current.groups[0]?.group.id;
+
   const navItem = (item: CategoryView) => {
     const active = !matches && item.category.id === current.category.id;
     const Icon = CATEGORY_ICONS[item.category.id];
@@ -1473,10 +1510,7 @@ export function SettingsPage(props: SettingsPageProps) {
         type="button"
         className={cn("settings-nav-item", active && "active")}
         aria-current={active ? "page" : undefined}
-        onClick={() => {
-          setQuery("");
-          setSection(item.category.id);
-        }}
+        onClick={() => open(item.category.id)}
       >
         <Icon aria-hidden="true" />
         {item.category.label}
@@ -1496,22 +1530,54 @@ export function SettingsPage(props: SettingsPageProps) {
           {categories.filter((item) => item.category.footer).map(navItem)}
         </div>
       </nav>
-      <main className="settings-main">
-        <label className="library-search settings-search">
-          <Search aria-hidden="true" />
-          <input
-            type="search"
-            placeholder="Pesquise nas configurações"
-            aria-label="Pesquise nas configurações"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+      <main className="settings-main" ref={mainRef} onScroll={onScroll}>
+        <div className="settings-top">
+          <label className="library-search settings-search">
+            <Search aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              placeholder="Pesquise nas configurações"
+              aria-label="Pesquise nas configurações"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                mainRef.current?.scrollTo({ top: 0 });
+              }}
+              onKeyDown={(event) => event.key === "Escape" && setQuery("")}
+            />
+            {!query && <kbd aria-hidden="true">/</kbd>}
+          </label>
+          {!matches && current.groups.length > 1 && (
+            <div className="settings-jump" role="group" aria-label="Ir para o grupo">
+              {current.groups.map(({ group }) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-current={group.id === shownGroup ? "true" : undefined}
+                  onClick={() => setScrollTo(group.id)}
+                >
+                  {group.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {matches && matches.length > 0 && (
+            <p className="settings-found" role="status">
+              {found === 1 ? "1 configuração encontrada" : `${found} configurações encontradas`}
+            </p>
+          )}
+        </div>
         {matches ? (
           matches.length ? (
             matches.map((item) => <CategorySection key={item.category.id} view={item} />)
           ) : (
-            <p className="settings-empty">Nenhuma configuração com "{query.trim()}".</p>
+            <div className="settings-empty">
+              <p>Nenhuma configuração com "{query.trim()}".</p>
+              <Button size="sm" variant="outline" onClick={() => setQuery("")}>
+                Limpar a busca
+              </Button>
+            </div>
           )
         ) : (
           <CategorySection view={current} />
@@ -1526,6 +1592,7 @@ function CategorySection({ view }: { view: CategoryView }) {
   return (
     <section className="settings-section-card" aria-labelledby={`settings-${category.id}`}>
       <h2 id={`settings-${category.id}`}>{category.label}</h2>
+      <p className="settings-hint">{category.hint}</p>
       {view.groups.map(({ group, rows }) => (
         <section
           key={group.id}

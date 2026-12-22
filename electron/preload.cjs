@@ -225,6 +225,8 @@ contextBridge.exposeInMainWorld("agzosDesktop", {
   onPwaState: subscribe("agzos:pwa-state"),
   onPwaChanged: subscribe("agzos:pwa-changed"),
   gesturesConfig: (config) => ipcRenderer.invoke("gestures:config", config),
+  keySoundConfig: (enabled) => ipcRenderer.invoke("sounds:key-config", enabled === true),
+  onKeyTick: subscribe("agzos:key-tick"),
   gesture: (gesture) => ipcRenderer.send("agzos:gesture", { gesture }),
   onGesture: subscribe("agzos:gesture"),
   sidePanelNav: (app, action) => ipcRenderer.invoke("sidepanel:nav", { app, action }),

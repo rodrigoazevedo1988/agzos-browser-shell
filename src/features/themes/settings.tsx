@@ -3,14 +3,15 @@
 // `.agzostheme` (no app pelos diálogos do main; na web pelo seletor de arquivo) e o
 // agendamento por horário.
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { DesktopBridge } from "@/features/browser/desktop";
 import type { FeatureFlags } from "@/features/browser/desktop-v48";
 import { Toggle } from "@/features/ui/toggle";
 
-import { updateThemes, useThemeStore } from "./store";
+import { THEME_PRESETS, presetInMode, themePreset } from "./presets";
+import { updateThemes, useActiveTheme, useThemeStore } from "./store";
 import {
   MAX_THEME_FILE_BYTES,
   MAX_WALLPAPER_BYTES,
@@ -53,20 +54,58 @@ const IMPORT_ERRORS: Record<string, string> = {
   unavailable: "Temas compartilháveis estão desligados",
 };
 
-function Swatch({ theme }: { theme: ThemeContent }) {
+type Filter = "all" | "dark" | "light";
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "Todos" },
+  { id: "dark", label: "Escuros" },
+  { id: "light", label: "Claros" },
+];
+
+const plain = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+/** Miniatura da janela do navegador com as cores do tema. */
+function Preview({ theme }: { theme: ThemeContent }) {
+  const { background, foreground, accent, bar } = theme.colors;
+  const style = {
+    "--p-bg": background,
+    "--p-fg": foreground,
+    "--p-accent": accent,
+    "--p-bar": bar,
+    "--p-radius": `${Math.round(theme.radius.tabs / 2)}px`,
+  } as CSSProperties;
   return (
-    <span
-      className="themes-swatch"
-      aria-hidden="true"
-      style={theme.wallpaper ? { backgroundImage: wallpaperCss(theme.wallpaper) } : undefined}
-    >
-      {COLOR_LABELS.map(({ key }) => (
-        <i
-          key={key}
-          style={{ background: theme.colors[key], opacity: theme.wallpaper ? 0.85 : 1 }}
-        />
-      ))}
+    <span className="themes-preview" aria-hidden="true" style={style}>
+      <span className="themes-preview-tabs">
+        <i />
+        <i />
+      </span>
+      <span className="themes-preview-bar">
+        <i />
+      </span>
+      <span
+        className="themes-preview-page"
+        style={theme.wallpaper ? { backgroundImage: wallpaperCss(theme.wallpaper) } : undefined}
+      >
+        <i />
+        <i />
+        <i />
+      </span>
     </span>
+  );
+}
+
+/** Aviso na cor de acento: com um tema ativo, vale a cor dele. */
+export function AccentNote() {
+  const theme = useActiveTheme();
+  if (!theme) return null;
+  return (
+    <small>
+      O tema {theme.name} usa a própria cor. A escolhida aqui vale com o tema Agzos (Padrão).
+    </small>
   );
 }
 
@@ -98,8 +137,25 @@ export function ThemeSettings({
   const editing: Theme | null =
     library.themes.find((theme) => theme.id === editingId) ??
     library.themes.find((theme) => theme.id === library.activeId) ??
-    library.themes[0] ??
     null;
+  const preset = themePreset(library.activeId);
+
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const words = plain(search).split(/\s+/).filter(Boolean);
+  const shown = [...library.themes, ...THEME_PRESETS].filter((theme) => {
+    if (filter !== "all" && theme.mode !== filter) return false;
+    const text = plain(`${theme.name} ${"keywords" in theme ? theme.keywords : "meu"}`);
+    return words.every((word) => text.includes(word));
+  });
+
+  // A galeria abre já no tema em uso.
+  const gallery = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = gallery.current;
+    const active = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (list && active) list.scrollTop = active.offsetTop - list.offsetTop - 8;
+  }, [loaded, enabled]);
 
   // Rascunho do tema em edição: muda na hora e grava com um pequeno atraso.
   const draftFor = useRef<string | null>(null);
@@ -142,14 +198,17 @@ export function ThemeSettings({
     setMessage(result.ok ? success : null);
   };
 
+  /** Tema novo: do visual de agora ou, com um tema pronto ativo, uma cópia dele. */
   const create = async () => {
     const id = newThemeId();
     const result = await updateThemes((current) =>
-      addTheme(current, themeFromLook(look, `Tema ${current.themes.length + 1}`), {
-        id,
-        now: Date.now(),
-        activate: true,
-      }),
+      addTheme(
+        current,
+        preset
+          ? { ...themeContentOf(preset), name: `${preset.name} (meu)` }
+          : themeFromLook(look, `Tema ${current.themes.length + 1}`),
+        { id, now: Date.now(), activate: true },
+      ),
     );
     if (result.ok) setEditingId(id);
     report(result);
@@ -191,10 +250,11 @@ export function ThemeSettings({
   };
 
   const onExport = async () => {
-    if (!draft) return;
-    const text = serializeThemeFile(draft);
+    const content = draft ?? preset;
+    if (!content) return;
+    const text = serializeThemeFile(content);
     if (desktop) {
-      const result = await desktop.themeExport(draft.name, text);
+      const result = await desktop.themeExport(content.name, text);
       if (result.ok) report(result, `Tema exportado em ${result.fileName}`);
       else if (result.error !== "canceled")
         report({ ok: false, error: "Não foi possível exportar" });
@@ -203,7 +263,7 @@ export function ThemeSettings({
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = themeFileName(draft.name);
+    link.download = themeFileName(content.name);
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     report({ ok: true }, "Tema exportado");
@@ -275,21 +335,51 @@ export function ThemeSettings({
           <div className="flex flex-col gap-1">
             <strong>Temas</strong>
             <small>
-              Escolha o tema da interface. &quot;Padrão&quot; usa o modo e a cor de acento acima.
+              Clique para aplicar em todas as janelas. &quot;Agzos&quot; é o padrão, com o modo e a
+              cor de acento que você escolheu.
             </small>
           </div>
-          <div className="themes-list" role="group" aria-label="Temas salvos">
-            <button
-              type="button"
-              className="themes-item"
-              aria-pressed={library.activeId === null}
-              onClick={() => void updateThemes((current) => setActiveTheme(current, null))}
-            >
-              <span className="themes-swatch" aria-hidden="true" />
-              <strong>Padrão</strong>
-              <small>Sem tema</small>
-            </button>
-            {library.themes.map((theme) => (
+          <div className="themes-tools">
+            <div className="theme-choice" role="group" aria-label="Filtrar temas">
+              {FILTERS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={filter === item.id}
+                  onClick={() => setFilter(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              placeholder="Buscar tema…"
+              aria-label="Buscar tema"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <small aria-live="polite">
+              {shown.length === 1 ? "1 tema" : `${shown.length} temas`}
+            </small>
+          </div>
+          <div className="themes-list" role="group" aria-label="Galeria de temas" ref={gallery}>
+            {words.length === 0 && (
+              <button
+                type="button"
+                className="themes-item"
+                aria-pressed={library.activeId === null}
+                onClick={() => {
+                  setEditingId(null);
+                  void updateThemes((current) => setActiveTheme(current, null));
+                }}
+              >
+                <Preview theme={themeFromLook(look)} />
+                <strong>Agzos</strong>
+                <small>Padrão</small>
+              </button>
+            )}
+            {shown.map((theme) => (
               <button
                 key={theme.id}
                 type="button"
@@ -297,24 +387,32 @@ export function ThemeSettings({
                 aria-pressed={library.activeId === theme.id}
                 aria-label={`Tema ${theme.name}`}
                 onClick={() => {
-                  setEditingId(theme.id);
+                  setEditingId(themePreset(theme.id) ? null : theme.id);
                   void updateThemes((current) => setActiveTheme(current, theme.id));
                 }}
               >
-                <Swatch theme={theme} />
+                <Preview theme={theme} />
                 <strong>{theme.name}</strong>
-                <small>{theme.mode === "dark" ? "Escuro" : "Claro"}</small>
+                <small>
+                  {themePreset(theme.id) ? (theme.mode === "dark" ? "Escuro" : "Claro") : "Meu"}
+                </small>
               </button>
             ))}
+            {shown.length === 0 && <p className="themes-note">Nenhum tema com essa busca.</p>}
           </div>
           <div className="themes-actions">
             <Button size="sm" variant="outline" disabled={!loaded} onClick={() => void create()}>
-              Novo tema
+              {preset ? "Personalizar este tema" : "Novo tema"}
             </Button>
             <Button size="sm" variant="outline" disabled={!loaded} onClick={() => void onImport()}>
               Importar tema…
             </Button>
-            <Button size="sm" variant="outline" disabled={!draft} onClick={() => void onExport()}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!draft && !preset}
+              onClick={() => void onExport()}
+            >
               Exportar tema…
             </Button>
             <Button size="sm" variant="outline" disabled={!editing} onClick={() => void onRemove()}>
@@ -453,14 +551,18 @@ export function ThemeSettings({
             label="Trocar de tema pelo horário"
             hint="Um tema de dia e outro de noite (por exemplo, claro de dia e escuro à noite)"
             checked={schedule.enabled}
-            disabled={library.themes.length === 0}
             onChange={(on) =>
               void updateThemes((current) =>
                 setSchedule(current, {
                   enabled: on,
-                  dayThemeId: current.schedule.dayThemeId ?? current.themes[0]?.id ?? null,
+                  dayThemeId:
+                    current.schedule.dayThemeId ??
+                    presetInMode(current.activeId, "light") ??
+                    current.themes[0]?.id ??
+                    null,
                   nightThemeId:
                     current.schedule.nightThemeId ??
+                    presetInMode(current.activeId, "dark") ??
                     current.themes[1]?.id ??
                     current.themes[0]?.id ??
                     null,
@@ -493,11 +595,21 @@ export function ThemeSettings({
                     }
                   >
                     <option value="">Tema escolhido acima</option>
-                    {library.themes.map((theme) => (
-                      <option key={theme.id} value={theme.id}>
-                        {theme.name}
-                      </option>
-                    ))}
+                    {[
+                      { label: "Meus temas", themes: library.themes },
+                      { label: "Temas prontos", themes: THEME_PRESETS },
+                    ].map(
+                      ({ label, themes }) =>
+                        themes.length > 0 && (
+                          <optgroup key={label} label={label}>
+                            {themes.map((theme) => (
+                              <option key={theme.id} value={theme.id}>
+                                {theme.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ),
+                    )}
                   </select>
                 </label>
               ))}

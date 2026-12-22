@@ -4,7 +4,6 @@ import { FormEvent, useState, type ReactNode } from "react";
 import logoUrl from "@/assets/agzos-logo.svg";
 import { Button } from "@/components/ui/button";
 import type { HomeMode } from "@/features/dashboard/layout";
-import { KEY_SOUND } from "@/features/sounds/sounds";
 import { useActiveTheme } from "@/features/themes/store";
 import { wallpaperCss } from "@/features/themes/theme";
 import { cn } from "@/lib/utils";
@@ -105,7 +104,7 @@ export function StartPage({
       >
         <img className="brand-logo" src={logoUrl} alt="Agzos" />
         <p className="brand-tagline">Navegue com clareza. Decida com controle.</p>
-        <form className="start-search" onSubmit={search} {...KEY_SOUND}>
+        <form className="start-search" onSubmit={search}>
           <Search aria-hidden="true" />
           <input
             value={query}

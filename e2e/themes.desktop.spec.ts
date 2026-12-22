@@ -109,10 +109,9 @@ test("5.4 temas: exporta e importa pelo main, aplica na camada e persiste", asyn
     await pick(`${exportedPath}.agzostheme`);
     await editor.getByRole("button", { name: "Importar tema…" }).click();
     await expect(editor.getByRole("status")).toContainText("Floresta");
-    await expect(editor.getByRole("button", { name: "Tema Floresta" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(
+      editor.getByRole("button", { name: "Tema Floresta", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
 
     // Reabrir o app: o tema ativo vem do SQLite.
     await app.close();

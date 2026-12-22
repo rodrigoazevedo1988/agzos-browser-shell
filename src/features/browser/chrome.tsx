@@ -88,6 +88,7 @@ import { useDesktopSync } from "./desktop-sync";
 import { PanelView, type PanelSpec } from "./overlay/panels";
 import { useLiveOverlay } from "./overlay/use-live-overlay";
 import { useThemeShell } from "@/features/themes/shell";
+import { switchPresetMode } from "@/features/themes/store";
 import { WorkspaceButton } from "./ui/workspace-panel";
 import { SIDE_PANEL_APPS, type SidePanelApp, panelWidthOf, sidePanelApp } from "./side-panels";
 import {
@@ -444,7 +445,7 @@ export function AgzosBrowser() {
   usePersistence(state, dispatch);
 
   const { prefs } = state;
-  useUiSounds(prefs);
+  useUiSounds(prefs, desktop);
 
   // Tema, cor de acento e glassmorphism também no <html>: os menus do Radix (favoritos,
   // dropdowns) são renderizados em portais no document.body, fora de .browser-stage, e
@@ -1750,6 +1751,10 @@ export function AgzosBrowser() {
   });
   beforeOmniboxRef.current = v54.beforeOmniboxFocus;
   // 5.4: tema ativo (flag theme_share): variáveis CSS na casca e na camada.
+  const toggleDark = () => {
+    switchPresetMode(!prefs.dark);
+    setPrefs({ dark: !prefs.dark });
+  };
   const themeShell = useThemeShell({
     desktop,
     flags: v48.flags,
@@ -3102,7 +3107,7 @@ export function AgzosBrowser() {
                 onOpenUrl: (url) => openUrl(url, true),
                 onZoom: (direction) => void desktop?.zoom(activeTab.id, direction),
                 onFullscreen: () => void desktop?.toggleFullscreen(),
-                onToggleDark: () => setPrefs({ dark: !prefs.dark }),
+                onToggleDark: () => toggleDark(),
                 onClose: closePanel,
               },
             }
@@ -3610,7 +3615,7 @@ export function AgzosBrowser() {
             setKeySection("logins");
             togglePanel("key");
           }}
-          onToggleDark={() => setPrefs({ dark: !prefs.dark })}
+          onToggleDark={() => toggleDark()}
           onToggleAi={() => setPrefs({ aiOpen: !prefs.aiOpen })}
           onExtensionsMenu={desktop ? (anchor) => void openExtensionsMenu(anchor) : undefined}
           reader={readerButton}
