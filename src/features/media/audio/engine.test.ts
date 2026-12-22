@@ -64,6 +64,28 @@ function make() {
 
 const LIST = ["/m/a.mp3", "/m/b.mp3", "/m/c.mp3"].map(track);
 
+describe("MusicEngine: página fechada", () => {
+  it("shutdown para os dois decks e esvazia a fila, mesmo no meio do crossfade", () => {
+    vi.useFakeTimers();
+    const { engine, decks } = make();
+    engine.setCrossfade(4);
+    engine.playList(LIST, 0);
+    decks[0]!.duration = 100;
+    decks[0]!.currentTime = 97;
+    decks[0]!.emit("timeupdate");
+    expect(decks[1]!.paused).toBe(false);
+    engine.shutdown();
+    vi.advanceTimersByTime(10_000);
+    expect(decks.map((deck) => [deck.paused, deck.src])).toEqual([
+      [true, ""],
+      [true, ""],
+    ]);
+    expect(engine.getState()).toMatchObject({ playing: false, track: null });
+    expect(engine.getState().queue.order).toEqual([]);
+    vi.useRealTimers();
+  });
+});
+
 describe("MusicEngine: fila e troca de faixas", () => {
   afterEach(() => {
     vi.useRealTimers();

@@ -7,6 +7,8 @@ import { hostOf, splitShownIds } from "./store/selectors";
 import { homeEntry } from "./store/state";
 import { TAB_GROUP_COLORS, type Tab, type TabGroupColor } from "./types";
 import type { BrowserState } from "./store/state";
+import { musicFileOf } from "@/features/media/audio/model";
+import { releaseMusicFile } from "@/features/media/audio/session";
 import {
   editorTitleOf,
   isEditorUrl,
@@ -167,10 +169,12 @@ export function useDesktopSync({
             return;
         }
       }),
-      desktop.onOpenRequest(({ url, from, tile }) =>
+      desktop.onOpenRequest(({ url, from, tile }) => {
+        const song = musicFileOf(url);
+        if (song) releaseMusicFile(song);
         // 5.1: arquivo de vídeo/áudio abre nas páginas da biblioteca (casca), não numa guia.
         // 5.0.3: texto aberto de fora vai para o editor (uma guia por arquivo).
-        isEditorUrl(url)
+        return isEditorUrl(url)
           ? dispatch({
               type: "tab/open-page",
               entry: {
@@ -195,8 +199,8 @@ export function useDesktopSync({
                   : { title: hostOf(url) ?? url, url, kind: "page" },
                 from,
                 ...(tile ? { tile: true } : {}),
-              }),
-      ),
+              });
+      }),
       desktop.onFullscreen(({ active }) => dispatch({ type: "fullscreen/set", active })),
       desktop.onHotkey((input) => runHotkeyRef.current(input)),
       desktop.onTabMenuAction(({ action, tabId }) => runCommandRef.current(action, tabId)),

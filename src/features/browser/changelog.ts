@@ -7,6 +7,16 @@ export type ChangelogEntry = { version: string; date: string; items: string[] };
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "5.6.4",
+    date: "2026-12-22",
+    items: [
+      "Corrigido: no Músicas, sair da aba e voltar não recomeça mais a faixa, e a tela volta na mesma pasta ou playlist.",
+      "Corrigido: fechar a aba do Músicas para a reprodução. Antes, o som seguia até fechar o navegador.",
+      "Melhorado: Músicas de cara nova. A página ganha a cor da capa que está tocando, o início destaca a faixa atual, e a tela cheia tem todos os controles e mostra a próxima. Músicas sem capa ganham uma capa desenhada.",
+      "Novo: página Favoritas no Músicas, duplo clique para tocar, busca que ignora acentos e duração das faixas já na lista.",
+    ],
+  },
+  {
     version: "5.6.3",
     date: "2026-12-22",
     items: [

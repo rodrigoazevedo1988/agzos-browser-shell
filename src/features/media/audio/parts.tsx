@@ -1,9 +1,10 @@
 import {
-  FolderOpen,
   GripVertical,
   Heart,
   ListPlus,
+  ListEnd,
   MoreHorizontal,
+  Pause,
   Play,
   Trash2,
 } from "lucide-react";
@@ -12,8 +13,8 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 
 import type { MediaBridge } from "@/features/media/bridge";
 import type { Playlist } from "./playlists";
 import type { Track } from "./engine";
-import { formatDuration, formatDurationOrDash } from "./format";
-import { Cover } from "./player";
+import { formatDurationOrDash } from "./format";
+import { Cover, SleeveArt } from "./cover";
 import { folderCover } from "./library";
 import { rowActions, type RowActions } from "./rows";
 
@@ -63,10 +64,11 @@ export function FolderCard({
   return (
     <button type="button" ref={ref} className="mx-card" onClick={onOpen} title={path}>
       <span className="mx-card-art">
-        {cover ? <img src={cover} alt="" draggable={false} /> : <FolderOpen aria-hidden="true" />}
-        <span className="mx-card-play" aria-hidden="true">
-          <Play />
-        </span>
+        {cover ? (
+          <img src={cover} alt="" draggable={false} />
+        ) : (
+          <SleeveArt name={name} className="mx-art-fill" />
+        )}
       </span>
       <strong>{name}</strong>
       <span>{subtitle ?? "Pasta"}</span>
@@ -74,19 +76,43 @@ export function FolderCard({
   );
 }
 
-/** Cartão de faixa (recentes): capa, título e artista; toca a lista a partir dela. */
-export function TrackCard({ track, onPlay }: { track: Track; onPlay: () => void }) {
+/** Faixa em ladrilho (recentes): capa, título e artista; toca a lista a partir dela. */
+export function TrackCard({
+  track,
+  active,
+  playing,
+  onPlay,
+}: {
+  track: Track;
+  active: boolean;
+  playing: boolean;
+  onPlay: () => void;
+}) {
   return (
-    <button type="button" className="mx-card" onClick={onPlay} title={track.path}>
-      <span className="mx-card-art">
-        <Cover track={track} className="mx-card-img" />
-        <span className="mx-card-play" aria-hidden="true">
-          <Play />
-        </span>
+    <button
+      type="button"
+      className={`mx-tile ${active ? "is-active" : ""}`}
+      onClick={onPlay}
+      title={track.path}
+    >
+      <Cover track={track} className="mx-tile-art" />
+      <span className="mx-tile-text">
+        <strong>{track.title}</strong>
+        <small>{track.artist ?? track.name}</small>
       </span>
-      <strong>{track.title}</strong>
-      <span>{track.artist ?? track.name}</span>
+      {active && playing ? <Equalizer /> : <Play className="mx-tile-play" aria-hidden="true" />}
     </button>
+  );
+}
+
+/** Barrinhas em movimento: esta é a faixa que está tocando. */
+export function Equalizer() {
+  return (
+    <span className="mx-eq" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
   );
 }
 
@@ -152,16 +178,25 @@ export function TrackTable({
                   setDragFrom(null);
                 }}
                 onKeyDown={onKey}
+                onDoubleClick={(event) => {
+                  if (!(event.target as HTMLElement).closest("button")) actions.onPlay(index);
+                }}
               >
                 <td className="mx-col-no">
                   <button
                     type="button"
                     className="mx-row-play"
-                    aria-label={`Tocar ${track.title}`}
-                    onClick={() => actions.onPlay(index)}
+                    aria-label={`${active && actions.playing ? "Pausar" : "Tocar"} ${track.title}`}
+                    onClick={() => (active ? actions.onToggle() : actions.onPlay(index))}
                   >
-                    <span className="mx-no">{index + 1}</span>
-                    <Play aria-hidden="true" />
+                    <span className="mx-no">
+                      {active && actions.playing ? <Equalizer /> : index + 1}
+                    </span>
+                    {active && actions.playing ? (
+                      <Pause aria-hidden="true" />
+                    ) : (
+                      <Play aria-hidden="true" />
+                    )}
                   </button>
                   {actions.onMove ? <GripVertical className="mx-grip" aria-hidden="true" /> : null}
                 </td>
@@ -180,14 +215,14 @@ export function TrackTable({
                   <div className="mx-row-actions">
                     <button
                       type="button"
-                      className={`mx-icon-btn ${liked ? "is-on" : ""}`}
+                      className={`mx-icon-btn mx-like ${liked ? "is-on" : ""}`}
                       aria-label={
-                        liked ? `Tirar ${track.title} dos favoritos` : `Favoritar ${track.title}`
+                        liked ? `Tirar ${track.title} das favoritas` : `Favoritar ${track.title}`
                       }
                       aria-pressed={liked}
                       onClick={() => actions.onLike(track.path)}
                     >
-                      <Heart aria-hidden="true" fill={liked ? "currentColor" : "none"} />
+                      <Heart aria-hidden="true" />
                     </button>
                     <RowMenu track={track} actions={actions} />
                     {actions.onRemove ? (
@@ -214,6 +249,8 @@ export function TrackTable({
 /** Menu da linha: tocar a seguir, fila e playlists. Fecha com Esc ou clique fora. */
 function RowMenu({ track, actions }: { track: Track; actions: RowActions }) {
   const [open, setOpen] = useState(false);
+  // Perto do fim da lista o menu abre para cima, para não sumir atrás da barra.
+  const [up, setUp] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -238,13 +275,22 @@ function RowMenu({ track, actions }: { track: Track; actions: RowActions }) {
         aria-label={`Mais ações de ${track.title}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={(event) => {
+          const list = event.currentTarget.closest(".mx-main")?.getBoundingClientRect();
+          const button = event.currentTarget.getBoundingClientRect();
+          setUp(Boolean(list && list.bottom - button.bottom < 330 && button.top - list.top > 330));
+          setOpen((value) => !value);
+        }}
         onKeyDown={(event) => event.key === "Escape" && setOpen(false)}
       >
         <MoreHorizontal aria-hidden="true" />
       </button>
       {open ? (
-        <div className="mx-menu" role="menu" aria-label={`Ações de ${track.title}`}>
+        <div
+          className={`mx-menu ${up ? "is-up" : ""}`}
+          role="menu"
+          aria-label={`Ações de ${track.title}`}
+        >
           <button
             type="button"
             role="menuitem"
@@ -253,7 +299,7 @@ function RowMenu({ track, actions }: { track: Track; actions: RowActions }) {
             <ListPlus aria-hidden="true" /> Tocar a seguir
           </button>
           <button type="button" role="menuitem" onClick={done(() => actions.onEnqueue(track.path))}>
-            <ListPlus aria-hidden="true" /> Adicionar à fila
+            <ListEnd aria-hidden="true" /> Adicionar à fila
           </button>
           <p className="mx-menu-title">Adicionar à playlist</p>
           {actions.playlists.length ? (

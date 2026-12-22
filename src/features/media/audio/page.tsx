@@ -30,16 +30,30 @@ import {
   toggleFavorite,
 } from "./store";
 import { Sidebar, type MusicView } from "./sidebar";
-import { HomeView, FolderView, PlaylistView, SearchView, type Trail } from "./views";
+import { isVideoName } from "@/features/media/video/model";
+import { claimMusicFile } from "./session";
+import { HomeView, LikedView, FolderView, PlaylistView, SearchView, type Trail } from "./views";
 import type { MusicCtx } from "./rows";
-import { ExpandedView, NowPlaying, QueuePanel } from "./player";
+import { Ambient, ExpandedView, NowPlaying, QueuePanel } from "./player";
 
 export type MusicPageProps = {
   url: string;
+  /** Guia que mostra a página: o arquivo do endereço toca uma vez por guia. */
+  tabId: number;
   onNotice: (text: string) => void;
   /** Segundos de transição (preferência em Configurações > Recursos, por `features.music`). */
   crossfade: number;
   onCrossfade: (seconds: number) => void;
+};
+
+/** Onde a pessoa estava: trocar de guia desmonta a página, e a volta continua daqui. */
+const kept = {
+  view: { kind: "home" } as MusicView,
+  trail: [] as Trail,
+  query: "",
+  index: null as MediaItem[] | null,
+  queueOpen: false,
+  expanded: false,
 };
 
 /** agzos://musica. Na web (sem a ponte do app) mostra só o aviso. */
@@ -73,6 +87,7 @@ function itemOfPath(path: string): MediaItem {
 function MusicApp({
   bridge,
   url,
+  tabId,
   onNotice,
   crossfade,
   onCrossfade,
@@ -81,19 +96,21 @@ function MusicApp({
   const library = useLibrary();
   const state = useEngineState(engine);
   useTagVersion();
-  const [view, setView] = useState<MusicView>({ kind: "home" });
-  const [trail, setTrail] = useState<Trail>([]);
+  const [view, setView] = useState<MusicView>(kept.view);
+  const [trail, setTrail] = useState<Trail>(kept.trail);
   const [roots, setRoots] = useState<MediaRoot[] | null>(null);
   const [listing, setListing] = useState<MediaListing | null>(null);
   const [listError, setListError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [index, setIndex] = useState<MediaItem[] | null>(null);
+  const [query, setQuery] = useState(kept.query);
+  const [index, setIndex] = useState<MediaItem[] | null>(kept.index);
   const [indexing, setIndexing] = useState(false);
   // A fila começa fechada: a página divide a janela com a casca (painel lateral, abas).
-  const [queueOpen, setQueueOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(kept.queueOpen);
+  const [expanded, setExpanded] = useState(kept.expanded);
   const rootRef = useRef<HTMLDivElement>(null);
-  const handledFile = useRef<string | null>(null);
+  useEffect(() => {
+    Object.assign(kept, { view, trail, query, index, queueOpen, expanded });
+  }, [view, trail, query, index, queueOpen, expanded]);
 
   // Motor: resolve caminhos pela ponte, grava recentes e segue a transição escolhida.
   useEffect(() => {
@@ -171,20 +188,36 @@ function MusicApp({
     };
   }, [bridge, view.kind, index, roots]);
 
-  // Arquivo aberto de fora (agzos://musica?file=…): toca e lê as tags.
+  // Arquivo aberto de fora (agzos://musica?file=…): toca e lê as tags. Só na primeira vez
+  // da guia: a página remonta a cada troca de guia, e a música não pode recomeçar.
   useEffect(() => {
     const file = musicFileOf(url);
-    if (!engine || !file || handledFile.current === file) return;
-    handledFile.current = file;
+    if (!engine || !file || !claimMusicFile(tabId, file)) return;
     const item = itemOfPath(file);
     engine.playList([trackFromItem(item)], 0);
     void enrich(bridge, engine, item);
-  }, [bridge, engine, url]);
+  }, [bridge, engine, url, tabId]);
 
-  // Playlists: faixas sem tags lidas ainda ganham título e duração.
+  // Playlists, favoritas e recentes: faixas sem tags lidas ainda ganham título e duração.
   const openList =
     view.kind === "playlist" ? library.playlists.find((list) => list.id === view.id) : undefined;
-  const playlistPaths = useMemo(() => openList?.tracks ?? [], [openList]);
+  const likedPaths = useMemo(
+    () => library.favorites.filter((path) => !isVideoName(path)),
+    [library.favorites],
+  );
+  const recentPaths = useMemo(
+    () => library.recent.filter((item) => item.kind === "audio").map((item) => item.path),
+    [library.recent],
+  );
+  const playlistPaths = useMemo(() => {
+    if (view.kind === "liked") return likedPaths;
+    if (view.kind !== "home") return openList?.tracks ?? [];
+    // No início: os recentes que aparecem e as faixas que dão a capa de cada playlist.
+    return [
+      ...recentPaths.slice(0, 8),
+      ...library.playlists.flatMap((list) => list.tracks.slice(0, 4)),
+    ];
+  }, [view.kind, likedPaths, openList, recentPaths, library.playlists]);
   useEffect(() => {
     if (!engine || !playlistPaths.length) return;
     let alive = true;
@@ -226,7 +259,10 @@ function MusicApp({
     library,
     playingPath,
     liked,
+    playing: state.playing,
+    toggle: () => engine?.toggle(),
     trackOf,
+    pathTrack,
     playTracks,
     openFolder,
     openPlaylist: (id) => setView({ kind: "playlist", id }),
@@ -270,9 +306,7 @@ function MusicApp({
     }
   }, [library.playlists, view]);
 
-  const recentTracks = library.recent
-    .filter((item) => item.kind === "audio")
-    .map((item) => pathTrack(item.path));
+  const recentTracks = recentPaths.map(pathTrack);
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!engine) return;
@@ -280,6 +314,7 @@ function MusicApp({
     const native = isNativeTarget(target.tagName, target.isContentEditable);
     if (event.key === "Escape" && expanded) {
       setExpanded(false);
+      rootRef.current?.focus();
       return;
     }
     const action = musicAction(
@@ -356,15 +391,28 @@ function MusicApp({
       );
     }
     if (view.kind === "playlist") return playlistsView;
-    return <HomeView ctx={ctx} roots={roots} recent={recentTracks} />;
+    if (view.kind === "liked") return <LikedView ctx={ctx} tracks={likedPaths.map(pathTrack)} />;
+    return (
+      <HomeView
+        ctx={ctx}
+        roots={roots}
+        recent={recentTracks}
+        current={state.track}
+        onExpand={() => setExpanded(true)}
+        onAddFolder={() => void addFolder()}
+      />
+    );
   })();
 
   return (
-    <div className="mx-root" ref={rootRef} onKeyDown={onKey}>
-      <div className="mx-body">
+    // tabIndex: um clique no fundo deixa o foco na página, e os atalhos seguem valendo.
+    <div className="mx-root" ref={rootRef} tabIndex={-1} onKeyDown={onKey}>
+      <Ambient track={state.track} />
+      <div className="mx-body" inert={expanded}>
         <Sidebar
           view={view}
           library={library}
+          likedCount={likedPaths.length}
           crossfade={crossfade}
           onView={(next) => setView(next)}
           onOpenFolder={(path) => openFolder(path, baseName(path))}
@@ -373,7 +421,12 @@ function MusicApp({
           onCreatePlaylist={createPlaylistNamed}
           onCrossfade={onCrossfade}
         />
-        <main className="mx-main" aria-label="Conteúdo">
+        {/* A chave faz cada tela começar do topo. */}
+        <main
+          key={view.kind === "playlist" ? view.id : `${view.kind}-${trail.length}`}
+          className="mx-main"
+          aria-label="Conteúdo"
+        >
           {main}
         </main>
         {queueOpen && engine ? (
@@ -396,7 +449,17 @@ function MusicApp({
         expanded={expanded}
       />
       {expanded ? (
-        <ExpandedView engine={engine} state={state} onClose={() => setExpanded(false)} />
+        <ExpandedView
+          engine={engine}
+          state={state}
+          liked={Boolean(state.track && liked.has(state.track.path))}
+          trackOf={pathTrack}
+          onLike={() => state.track && void toggleFavorite(state.track.path)}
+          onClose={() => {
+            setExpanded(false);
+            rootRef.current?.focus();
+          }}
+        />
       ) : null}
     </div>
   );

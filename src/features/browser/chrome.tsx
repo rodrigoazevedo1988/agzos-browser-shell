@@ -213,6 +213,7 @@ import { AccountButton } from "@/features/account/button";
 import { ACCOUNT_URL } from "@/features/account/model";
 import { isVideosUrl } from "@/features/media/video/model";
 import { isMusicUrl } from "@/features/media/audio/model";
+import { syncMusicTabs } from "@/features/media/audio/session";
 import { ProfilePicker } from "@/features/account/picker";
 import { ConnectNotice } from "@/features/account/profiles";
 import { useAgzosAccount } from "@/features/account/use-account";
@@ -613,6 +614,10 @@ export function AgzosBrowser() {
     for (const id of coveredRef.current) if (!next.has(id)) void desktop.tabCover(id, false);
     coveredRef.current = next;
   }, [desktop, readers]);
+  // Fechou a última guia do Música (ou saiu do endereço): a reprodução para.
+  useEffect(() => {
+    syncMusicTabs(state.tabs.filter((tab) => isMusicUrl(entryOf(tab).url)).map((tab) => tab.id));
+  }, [state.tabs]);
   // Navegou ou fechou a guia: sai do modo leitura dela.
   useEffect(() => {
     setReaders((current) => {
@@ -4127,6 +4132,7 @@ export function AgzosBrowser() {
                       <Suspense fallback={<p className="library-empty">Abrindo Músicas…</p>}>
                         <MusicPage
                           url={pageUrl}
+                          tabId={activeTab.id}
                           onNotice={setNotice}
                           crossfade={prefs.features.music.crossfade}
                           onCrossfade={(seconds) => setFeatures({ music: { crossfade: seconds } })}

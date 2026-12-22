@@ -2,7 +2,6 @@ import {
   ChevronDown,
   ListMusic,
   Maximize2,
-  Music2,
   Pause,
   Play,
   Repeat,
@@ -17,25 +16,14 @@ import {
   GripVertical,
   Heart,
 } from "lucide-react";
-import { useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 
+import { Cover } from "./cover";
 import type { EngineState, MusicEngine, Track } from "./engine";
 import { currentTrack, upcoming } from "./queue";
 import { formatDuration, formatDurationOrDash } from "./format";
 import { usePosition } from "./hooks";
 import { Visualizer } from "./visualizer";
-
-/** Capa (blob:) ou o desenho vermelho padrão quando a faixa não tem arte embutida. */
-export function Cover({ track, className }: { track: Track | null; className?: string }) {
-  if (track?.cover) {
-    return <img className={className ?? "mx-cover"} src={track.cover} alt="" draggable={false} />;
-  }
-  return (
-    <div className={`${className ?? "mx-cover"} mx-cover-empty`} aria-hidden="true">
-      <Music2 />
-    </div>
-  );
-}
 
 function trackLine(track: Track | null): { title: string; sub: string } {
   if (!track) return { title: "Nada tocando", sub: "Escolha uma música para começar" };
@@ -55,8 +43,9 @@ export function SeekBar({ engine, duration }: { engine: MusicEngine | null; dura
       <span className="mx-time">{formatDuration(shown)}</span>
       <input
         type="range"
-        className="mx-range mx-seek-range"
+        className="mx-range"
         aria-label="Posição da música"
+        aria-valuetext={`${formatDuration(shown)} de ${formatDuration(total)}`}
         min={0}
         max={total || 1}
         step={0.1}
@@ -67,6 +56,93 @@ export function SeekBar({ engine, duration }: { engine: MusicEngine | null; dura
       />
       <span className="mx-time">{formatDuration(total)}</span>
     </div>
+  );
+}
+
+const REPEAT_LABEL = { off: "Repetir desligado", all: "Repetir tudo", one: "Repetir uma" } as const;
+
+/** Embaralhar, anterior, tocar, próxima e repetir: os mesmos na barra e na tela cheia. */
+function Transport({ engine, state }: { engine: MusicEngine | null; state: EngineState }) {
+  const { queue, track, playing } = state;
+  const RepeatIcon = queue.repeat === "one" ? Repeat1 : Repeat;
+  return (
+    <div className="mx-controls">
+      <button
+        type="button"
+        className={`mx-icon-btn mx-mode mx-hide-compact ${queue.shuffle ? "is-on" : ""}`}
+        aria-label="Embaralhar"
+        title="Embaralhar"
+        aria-pressed={queue.shuffle}
+        onClick={() => engine?.setShuffle(!queue.shuffle)}
+      >
+        <Shuffle aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="mx-icon-btn mx-step"
+        aria-label="Anterior"
+        title="Anterior (Ctrl + ←)"
+        disabled={!track}
+        onClick={() => engine?.prev()}
+      >
+        <SkipBack aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="mx-play"
+        aria-label={playing ? "Pausar" : "Tocar"}
+        title={playing ? "Pausar (Espaço)" : "Tocar (Espaço)"}
+        disabled={!engine || (!track && !queue.order.length)}
+        onClick={() => engine?.toggle()}
+      >
+        {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+      </button>
+      <button
+        type="button"
+        className="mx-icon-btn mx-step"
+        aria-label="Próxima"
+        title="Próxima (Ctrl + →)"
+        disabled={!track}
+        onClick={() => engine?.next()}
+      >
+        <SkipForward aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`mx-icon-btn mx-mode mx-hide-compact ${queue.repeat !== "off" ? "is-on" : ""}`}
+        aria-label={REPEAT_LABEL[queue.repeat]}
+        title={REPEAT_LABEL[queue.repeat]}
+        aria-pressed={queue.repeat !== "off"}
+        onClick={() => engine?.cycleRepeat()}
+      >
+        <RepeatIcon aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function LikeButton({
+  liked,
+  disabled,
+  onLike,
+}: {
+  liked: boolean;
+  disabled: boolean;
+  onLike: () => void;
+}) {
+  const label = liked ? "Tirar das favoritas" : "Favoritar";
+  return (
+    <button
+      type="button"
+      className={`mx-icon-btn mx-like ${liked ? "is-on" : ""}`}
+      aria-label={label}
+      title={label}
+      aria-pressed={liked}
+      disabled={disabled}
+      onClick={onLike}
+    >
+      <Heart aria-hidden="true" />
+    </button>
   );
 }
 
@@ -96,9 +172,6 @@ export function NowPlaying({
 }) {
   const track = state.track;
   const line = trackLine(track);
-  const { queue } = state;
-  const hasTrack = track !== null;
-  const RepeatIcon = queue.repeat === "one" ? Repeat1 : Repeat;
   return (
     <footer className="mx-bar" aria-label="Tocando agora">
       <div className="mx-bar-track">
@@ -107,6 +180,7 @@ export function NowPlaying({
           className="mx-bar-cover"
           onClick={onExpand}
           aria-label="Abrir Tocando agora"
+          title="Abrir Tocando agora"
         >
           <Cover track={track} />
         </button>
@@ -114,72 +188,11 @@ export function NowPlaying({
           <strong>{line.title}</strong>
           <span>{line.sub}</span>
         </div>
-        <button
-          type="button"
-          className={`mx-icon-btn ${liked ? "is-on" : ""}`}
-          aria-label={liked ? "Tirar dos favoritos" : "Favoritar"}
-          aria-pressed={liked}
-          disabled={!hasTrack}
-          onClick={onLike}
-        >
-          <Heart aria-hidden="true" fill={liked ? "currentColor" : "none"} />
-        </button>
+        <LikeButton liked={liked} disabled={!track} onLike={onLike} />
       </div>
 
       <div className="mx-bar-center">
-        <div className="mx-controls">
-          <button
-            type="button"
-            className={`mx-icon-btn mx-hide-compact ${queue.shuffle ? "is-on" : ""}`}
-            aria-label="Embaralhar"
-            aria-pressed={queue.shuffle}
-            onClick={() => engine?.setShuffle(!queue.shuffle)}
-          >
-            <Shuffle aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="mx-icon-btn"
-            aria-label="Anterior"
-            disabled={!hasTrack}
-            onClick={() => engine?.prev()}
-          >
-            <SkipBack aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="mx-play"
-            aria-label={state.playing ? "Pausar" : "Tocar"}
-            disabled={!engine || (!hasTrack && !queue.order.length)}
-            onClick={() => engine?.toggle()}
-          >
-            {state.playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            className="mx-icon-btn"
-            aria-label="Próxima"
-            disabled={!hasTrack}
-            onClick={() => engine?.next()}
-          >
-            <SkipForward aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={`mx-icon-btn mx-hide-compact ${queue.repeat !== "off" ? "is-on" : ""}`}
-            aria-label={
-              queue.repeat === "one"
-                ? "Repetir uma"
-                : queue.repeat === "all"
-                  ? "Repetir tudo"
-                  : "Repetir desligado"
-            }
-            aria-pressed={queue.repeat !== "off"}
-            onClick={() => engine?.cycleRepeat()}
-          >
-            <RepeatIcon aria-hidden="true" />
-          </button>
-        </div>
+        <Transport engine={engine} state={state} />
         <SeekBar engine={engine} duration={state.duration} />
         {state.error ? (
           <p className="mx-bar-error" role="status">
@@ -215,6 +228,7 @@ export function NowPlaying({
           type="button"
           className={`mx-icon-btn ${queueOpen ? "is-on" : ""}`}
           aria-label="Fila de reprodução"
+          title="Fila de reprodução"
           aria-pressed={queueOpen}
           onClick={onQueue}
         >
@@ -224,6 +238,7 @@ export function NowPlaying({
           type="button"
           className={`mx-icon-btn mx-hide-compact ${expanded ? "is-on" : ""}`}
           aria-label="Tocando agora"
+          title="Tocando agora"
           aria-pressed={expanded}
           onClick={onExpand}
         >
@@ -234,27 +249,36 @@ export function NowPlaying({
   );
 }
 
-/** Tocando agora: capa grande, fundo desfocado da capa e o visualizador. */
+/** Tocando agora: capa grande sobre a própria luz, controles completos e a próxima faixa. */
 export function ExpandedView({
   engine,
   state,
+  liked,
+  trackOf,
+  onLike,
   onClose,
 }: {
   engine: MusicEngine | null;
   state: EngineState;
+  liked: boolean;
+  trackOf: (path: string) => Track;
+  onLike: () => void;
   onClose: () => void;
 }) {
   const track = state.track;
   const line = trackLine(track);
+  const following = upcoming(state.queue)[0];
+  const ref = useRef<HTMLElement>(null);
+  // O foco entra na tela (e não num botão): Espaço continua tocando e pausando, Esc fecha.
+  useEffect(() => ref.current?.focus(), []);
   return (
-    <section className="mx-expanded" aria-label="Tocando agora">
-      <div className="mx-expanded-backdrop" aria-hidden="true">
-        {track?.cover ? <img src={track.cover} alt="" /> : null}
-      </div>
+    <section className="mx-expanded" aria-label="Tocando agora" ref={ref} tabIndex={-1}>
+      <Ambient track={track} />
       <button
         type="button"
         className="mx-icon-btn mx-expanded-close"
         aria-label="Fechar Tocando agora"
+        title="Fechar (Esc)"
         onClick={onClose}
       >
         <ChevronDown aria-hidden="true" />
@@ -262,43 +286,46 @@ export function ExpandedView({
       <div className="mx-expanded-body">
         <Cover track={track} className="mx-expanded-cover" />
         <div className="mx-expanded-info">
-          <p className="mx-kicker">Tocando agora</p>
-          <h2>{line.title}</h2>
-          <p>{line.sub}</p>
-          <Visualizer engine={engine} playing={state.playing} />
-          <div className="mx-controls">
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label="Anterior"
-              disabled={!track}
-              onClick={() => engine?.prev()}
-            >
-              <SkipBack aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="mx-play"
-              aria-label={state.playing ? "Pausar" : "Tocar"}
-              disabled={!engine || (!track && !state.queue.order.length)}
-              onClick={() => engine?.toggle()}
-            >
-              {state.playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-            </button>
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label="Próxima"
-              disabled={!track}
-              onClick={() => engine?.next()}
-            >
-              <SkipForward aria-hidden="true" />
-            </button>
+          <div className="mx-expanded-title">
+            <div>
+              <h2>{line.title}</h2>
+              <p>{line.sub}</p>
+            </div>
+            <LikeButton liked={liked} disabled={!track} onLike={onLike} />
           </div>
+          <Visualizer engine={engine} playing={state.playing} />
           <SeekBar engine={engine} duration={state.duration} />
+          <Transport engine={engine} state={state} />
+          {state.error ? (
+            <p className="mx-bar-error" role="status">
+              {state.error}
+            </p>
+          ) : null}
+          {following ? (
+            <button
+              type="button"
+              className="mx-following"
+              onClick={() => engine?.jumpTo(state.queue.index + 1)}
+            >
+              <Cover track={trackOf(following)} className="mx-thumb" />
+              <span>
+                <small>A seguir</small>
+                <strong>{trackOf(following).title}</strong>
+              </span>
+            </button>
+          ) : null}
         </div>
       </div>
     </section>
+  );
+}
+
+/** A luz da página: a capa que está tocando, muito desfocada (ou a cor da capa desenhada). */
+export function Ambient({ track }: { track: Track | null }) {
+  return (
+    <div className="mx-ambient" aria-hidden="true">
+      {track ? <Cover key={track.path} track={track} className="mx-ambient-art" /> : null}
+    </div>
   );
 }
 
@@ -350,11 +377,11 @@ export function QueuePanel({
       </header>
       {now ? (
         <div className="mx-queue-now">
-          <span className="mx-kicker">Tocando</span>
+          <h3>Tocando</h3>
           <QueueRow track={trackOf(now)} active />
         </div>
       ) : null}
-      <p className="mx-kicker mx-queue-next">A seguir</p>
+      <h3>A seguir{after.length ? <small>{after.length}</small> : null}</h3>
       {after.length ? (
         <ol className="mx-queue-list">
           {after.map((path, offset) => (

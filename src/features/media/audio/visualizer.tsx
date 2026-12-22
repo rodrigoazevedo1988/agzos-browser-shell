@@ -3,9 +3,9 @@ import { useEffect, useRef } from "react";
 import type { MusicEngine } from "./engine";
 
 const BARS = 32;
-const RED = "209, 10, 17";
+const RED = "255, 90, 92";
 
-/** Barras vermelhas do AnalyserNode. Com movimento reduzido, atualiza a 4 quadros por segundo. */
+/** Barras do AnalyserNode. Com movimento reduzido, atualiza a 4 quadros por segundo. */
 export function Visualizer({
   engine,
   playing,

@@ -1,10 +1,23 @@
-import { ChevronRight, FolderOpen, Pencil, Pin, PinOff, Play, Shuffle, Trash2 } from "lucide-react";
+import {
+  ChevronRight,
+  FolderPlus,
+  Heart,
+  Maximize2,
+  Pause,
+  Pencil,
+  Pin,
+  PinOff,
+  Play,
+  Search,
+  Shuffle,
+  Trash2,
+} from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import type { MediaBridge, MediaListing, MediaRoot, MediaItem } from "@/features/media/bridge";
-import type { MediaLibrary } from "@/features/browser/persistence/snapshot";
 import { baseName, formatTotal } from "./format";
 import type { Track } from "./engine";
+import { Cover, ListArt, SleeveArt } from "./cover";
 import { FolderCard, TrackCard, TrackTable } from "./parts";
 import { rowActions, type MusicCtx } from "./rows";
 import type { Playlist } from "./playlists";
@@ -15,124 +28,233 @@ function totalOf(tracks: Track[]): number {
   return tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0);
 }
 
-function Section({
-  title,
-  empty,
-  count,
-  children,
-}: {
-  title: string;
-  empty: string;
-  count: number;
-  children: ReactNode;
-}) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mx-section">
       <h2>{title}</h2>
-      {count > 0 ? children : <p className="mx-empty-line">{empty}</p>}
+      {children}
     </section>
   );
 }
 
-/** Lista do início: recentes, pastas fixadas, playlists e as pastas do computador. */
+/** Cabeçalho de pasta, playlist e favoritas: capa, nome, total e botões. */
+function ListHead({
+  art,
+  title,
+  meta,
+  children,
+}: {
+  art: ReactNode;
+  title: ReactNode;
+  meta: string;
+  children: ReactNode;
+}) {
+  return (
+    <header className="mx-album-head">
+      <div className="mx-album-art" aria-hidden="true">
+        {art}
+      </div>
+      <div className="mx-album-text">
+        {title}
+        <p className="mx-lead">{meta}</p>
+        <div className="mx-actions">{children}</div>
+      </div>
+    </header>
+  );
+}
+
+function PlayButtons({ ctx, tracks }: { ctx: MusicCtx; tracks: Track[] }) {
+  return (
+    <>
+      <button
+        type="button"
+        className="mx-btn"
+        disabled={!tracks.length}
+        onClick={() => ctx.playTracks(tracks, 0)}
+      >
+        <Play aria-hidden="true" /> Tocar tudo
+      </button>
+      <button
+        type="button"
+        className="mx-btn-ghost"
+        disabled={!tracks.length}
+        onClick={() => ctx.playTracks(tracks, 0, true)}
+      >
+        <Shuffle aria-hidden="true" /> Embaralhar
+      </button>
+    </>
+  );
+}
+
+function countOf(tracks: Track[]): string {
+  const total = totalOf(tracks);
+  const count = tracks.length === 1 ? "1 música" : `${tracks.length} músicas`;
+  return total ? `${count}, ${formatTotal(total)}` : count;
+}
+
+/** Início: a faixa atual em destaque, o que tocou há pouco, as pastas e as playlists. */
 export function HomeView({
   ctx,
   roots,
   recent,
+  current,
+  onExpand,
+  onAddFolder,
 }: {
   ctx: MusicCtx;
   roots: MediaRoot[] | null;
   recent: Track[];
+  current: Track | null;
+  onExpand: () => void;
+  onAddFolder: () => void;
 }) {
   const pinned = ctx.library.folders;
+  const folders = [
+    ...pinned.map((path) => ({ path, name: baseName(path), subtitle: "Fixada" })),
+    ...(roots ?? [])
+      .filter((root) => !pinned.includes(root.path))
+      .map((root) => ({ path: root.path, name: root.label, subtitle: root.path })),
+  ];
+  const { playlists } = ctx.library;
   return (
     <div className="mx-view">
-      <header className="mx-hero">
-        <p className="mx-kicker">Biblioteca local</p>
-        <h1>Músicas</h1>
-        <p className="mx-lead">
-          Toque as músicas das pastas do seu computador, sem enviar nada para lugar nenhum.
-        </p>
-      </header>
+      {current ? (
+        <header className="mx-now">
+          <button
+            type="button"
+            className="mx-now-cover"
+            aria-label="Ver a capa em tela cheia"
+            onClick={onExpand}
+          >
+            <Cover track={current} className="mx-art-fill" />
+          </button>
+          <div className="mx-now-text">
+            <p>{ctx.playing ? "Tocando agora" : "Em pausa"}</p>
+            <h1>{current.title}</h1>
+            <p>{[current.artist, current.album].filter(Boolean).join(", ") || current.name}</p>
+            <div className="mx-actions">
+              <button type="button" className="mx-btn" onClick={ctx.toggle}>
+                {ctx.playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+                {ctx.playing ? "Pausar" : "Continuar"}
+              </button>
+              <button type="button" className="mx-btn-ghost" onClick={onExpand}>
+                <Maximize2 aria-hidden="true" /> Tela cheia
+              </button>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="mx-hero">
+          <h1>Músicas</h1>
+          <p className="mx-lead">
+            {folders.length || recent.length
+              ? "As músicas das pastas do seu computador. Escolha uma pasta e aperte tocar."
+              : roots === null
+                ? "Procurando pastas…"
+                : "Nenhuma pasta de música por aqui ainda. Aponte onde ficam as suas."}
+          </p>
+          {roots !== null && !folders.length ? (
+            <div className="mx-actions">
+              <button type="button" className="mx-btn" onClick={onAddFolder}>
+                <FolderPlus aria-hidden="true" /> Adicionar pasta
+              </button>
+            </div>
+          ) : null}
+        </header>
+      )}
 
-      <Section
-        title="Tocados recentemente"
-        empty="Nada tocado ainda. Escolha uma pasta para começar."
-        count={recent.length}
-      >
-        <div className="mx-grid">
-          {recent.slice(0, 12).map((track, index) => (
-            <TrackCard
-              key={track.path}
-              track={track}
-              onPlay={() => ctx.playTracks(recent, index)}
-            />
-          ))}
-        </div>
-      </Section>
+      {recent.length ? (
+        <Section title="Ouvidas há pouco">
+          <div className="mx-tiles">
+            {recent.slice(0, 8).map((track, index) => (
+              <TrackCard
+                key={track.path}
+                track={track}
+                active={track.path === ctx.playingPath}
+                playing={ctx.playing}
+                onPlay={() =>
+                  track.path === ctx.playingPath ? ctx.toggle() : ctx.playTracks(recent, index)
+                }
+              />
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
-      <Section title="Pastas fixadas" empty="Fixe uma pasta para vê-la aqui." count={pinned.length}>
-        <div className="mx-grid">
-          {pinned.map((path) => (
-            <FolderCard
-              key={path}
-              bridge={ctx.bridge}
-              name={baseName(path)}
-              path={path}
-              onOpen={() => ctx.openFolder(path, baseName(path))}
-            />
-          ))}
-        </div>
-      </Section>
+      {playlists.length ? (
+        <Section title="Playlists">
+          <div className="mx-grid">
+            {playlists.map((list) => (
+              <button
+                key={list.id}
+                type="button"
+                className="mx-card"
+                onClick={() => ctx.openPlaylist(list.id)}
+              >
+                <span className="mx-card-art">
+                  <ListArt name={list.name} tracks={list.tracks.map(ctx.pathTrack)} />
+                </span>
+                <strong>{list.name}</strong>
+                <span>
+                  {list.tracks.length === 1 ? "1 música" : `${list.tracks.length} músicas`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
-      <Section
-        title="Playlists"
-        empty="Crie uma playlist na barra lateral."
-        count={ctx.library.playlists.length}
-      >
-        <div className="mx-grid">
-          {ctx.library.playlists.map((list) => (
-            <button
-              key={list.id}
-              type="button"
-              className="mx-card"
-              onClick={() => ctx.openPlaylist(list.id)}
-            >
-              <span className="mx-card-art mx-card-art-list">
-                <Play aria-hidden="true" />
-              </span>
-              <strong>{list.name}</strong>
-              <span>{list.tracks.length} músicas</span>
-            </button>
-          ))}
-        </div>
-      </Section>
-
-      <Section
-        title="Pastas do computador"
-        empty={roots === null ? "Procurando pastas…" : "Nenhuma pasta de música encontrada."}
-        count={roots?.length ?? 0}
-      >
-        <div className="mx-grid">
-          {(roots ?? []).map((root) => (
-            <button
-              key={root.id}
-              type="button"
-              className="mx-card"
-              onClick={() => ctx.openFolder(root.path, root.label)}
-            >
-              <span className="mx-card-art">
-                <FolderOpen aria-hidden="true" />
-              </span>
-              <strong>{root.label}</strong>
-              <span className="mx-path">{root.path}</span>
-            </button>
-          ))}
-        </div>
-      </Section>
+      {folders.length ? (
+        <Section title="Pastas">
+          <div className="mx-grid">
+            {folders.map((folder) => (
+              <FolderCard
+                key={folder.path}
+                bridge={ctx.bridge}
+                name={folder.name}
+                path={folder.path}
+                subtitle={folder.subtitle}
+                onOpen={() => ctx.openFolder(folder.path, folder.name)}
+              />
+            ))}
+          </div>
+        </Section>
+      ) : null}
     </div>
   );
 }
+
+/** Favoritas: todas as músicas marcadas com o coração, da mais nova para a mais antiga. */
+export function LikedView({ ctx, tracks }: { ctx: MusicCtx; tracks: Track[] }) {
+  return (
+    <div className="mx-view">
+      <ListHead
+        art={
+          <span className="mx-liked-art">
+            <Heart />
+          </span>
+        }
+        title={<h1>Favoritas</h1>}
+        meta={countOf(tracks)}
+      >
+        <PlayButtons ctx={ctx} tracks={tracks} />
+      </ListHead>
+      {tracks.length ? (
+        <TrackTable
+          label="Músicas favoritas"
+          tracks={tracks}
+          playingPath={ctx.playingPath}
+          actions={rowActions(ctx, {}, tracks)}
+        />
+      ) : (
+        <p className="mx-empty-line">Toque no coração de uma música para guardá-la aqui.</p>
+      )}
+    </div>
+  );
+}
+
+/** Sem acento e em minúsculas: "aguas" acha "Águas". */
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Busca no índice das pastas (nome, título, artista e álbum; todas as palavras batem). */
 export function SearchView({
@@ -148,13 +270,14 @@ export function SearchView({
   query: string;
   onQuery: (value: string) => void;
 }) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = plain(query.trim()).split(/\s+/).filter(Boolean);
   const matches: Track[] = [];
   if (index && terms.length) {
     for (const item of index) {
       const track = ctx.trackOf(item);
-      const haystack =
-        `${track.title} ${track.artist ?? ""} ${track.album ?? ""} ${item.name}`.toLowerCase();
+      const haystack = plain(
+        `${track.title} ${track.artist ?? ""} ${track.album ?? ""} ${item.name}`,
+      );
       if (terms.every((term) => haystack.includes(term))) matches.push(track);
       if (matches.length >= 300) break;
     }
@@ -165,6 +288,7 @@ export function SearchView({
         <h1>Buscar</h1>
         <label className="mx-search">
           <span className="mx-sr">Buscar músicas</span>
+          <Search aria-hidden="true" />
           <input
             type="search"
             autoFocus
@@ -232,7 +356,7 @@ export function FolderView({
               onClick={() => ctx.openFolder(root.path, root.label)}
             >
               <span className="mx-card-art">
-                <FolderOpen aria-hidden="true" />
+                <SleeveArt name={root.label} className="mx-art-fill" />
               </span>
               <strong>{root.label}</strong>
               <span className="mx-path">{root.path}</span>
@@ -244,54 +368,20 @@ export function FolderView({
   }
   const tracks = listing ? listing.items.map(ctx.trackOf) : [];
   const pinned = ctx.library.folders.includes(here.path);
-  const total = totalOf(tracks);
   return (
     <div className="mx-view">
       <Crumbs trail={trail} onTrail={onTrail} />
-      <header className="mx-album-head">
-        <div className="mx-album-art" aria-hidden="true">
-          {tracks.find((track) => track.cover)?.cover ? (
-            <img src={tracks.find((track) => track.cover)!.cover} alt="" />
-          ) : (
-            <FolderOpen />
-          )}
-        </div>
-        <div>
-          <p className="mx-kicker">Pasta</p>
-          <h1>{here.label}</h1>
-          <p className="mx-lead">
-            {listing
-              ? `${tracks.length} músicas${total ? ` · ${formatTotal(total)}` : ""}`
-              : "Carregando…"}
-          </p>
-          <div className="mx-actions">
-            <button
-              type="button"
-              className="mx-btn"
-              disabled={!tracks.length}
-              onClick={() => ctx.playTracks(tracks, 0)}
-            >
-              <Play aria-hidden="true" /> Tocar tudo
-            </button>
-            <button
-              type="button"
-              className="mx-btn-ghost"
-              disabled={!tracks.length}
-              onClick={() => ctx.playTracks(tracks, 0, true)}
-            >
-              <Shuffle aria-hidden="true" /> Embaralhar
-            </button>
-            <button
-              type="button"
-              className="mx-btn-ghost"
-              onClick={() => ctx.pin(here.path, !pinned)}
-            >
-              {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
-              {pinned ? "Desafixar" : "Fixar na barra"}
-            </button>
-          </div>
-        </div>
-      </header>
+      <ListHead
+        art={<ListArt name={here.label} tracks={tracks} />}
+        title={<h1>{here.label}</h1>}
+        meta={listing ? countOf(tracks) : error ? "" : "Carregando…"}
+      >
+        <PlayButtons ctx={ctx} tracks={tracks} />
+        <button type="button" className="mx-btn-ghost" onClick={() => ctx.pin(here.path, !pinned)}>
+          {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+          {pinned ? "Desafixar" : "Fixar na barra"}
+        </button>
+      </ListHead>
       {error ? (
         <p className="mx-empty-line" role="alert">
           {error}
@@ -379,7 +469,6 @@ export function PlaylistView({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(list.name);
   const [confirming, setConfirming] = useState(false);
-  const total = totalOf(tracks);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onRename(name);
@@ -387,13 +476,10 @@ export function PlaylistView({
   };
   return (
     <div className="mx-view">
-      <header className="mx-album-head">
-        <div className="mx-album-art" aria-hidden="true">
-          <Play />
-        </div>
-        <div>
-          <p className="mx-kicker">Playlist</p>
-          {renaming ? (
+      <ListHead
+        art={<ListArt name={list.name} tracks={tracks} />}
+        title={
+          renaming ? (
             <form onSubmit={submit} className="mx-inline-form">
               <input
                 aria-label="Nome da playlist"
@@ -411,49 +497,37 @@ export function PlaylistView({
             </form>
           ) : (
             <h1>{list.name}</h1>
-          )}
-          <p className="mx-lead">
-            {tracks.length} músicas{total ? ` · ${formatTotal(total)}` : ""}
-          </p>
-          <div className="mx-actions">
-            <button
-              type="button"
-              className="mx-btn"
-              disabled={!tracks.length}
-              onClick={() => ctx.playTracks(tracks, 0)}
-            >
-              <Play aria-hidden="true" /> Tocar
-            </button>
-            <button
-              type="button"
-              className="mx-btn-ghost"
-              disabled={!tracks.length}
-              onClick={() => ctx.playTracks(tracks, 0, true)}
-            >
-              <Shuffle aria-hidden="true" /> Embaralhar
-            </button>
-            <button
-              type="button"
-              className="mx-btn-ghost"
-              onClick={() => {
-                setName(list.name);
-                setRenaming(true);
-              }}
-            >
-              <Pencil aria-hidden="true" /> Renomear
-            </button>
-            {confirming ? (
-              <button type="button" className="mx-btn-danger" onClick={onDelete}>
-                <Trash2 aria-hidden="true" /> Apagar playlist
-              </button>
-            ) : (
-              <button type="button" className="mx-btn-ghost" onClick={() => setConfirming(true)}>
-                <Trash2 aria-hidden="true" /> Apagar
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+          )
+        }
+        meta={countOf(tracks)}
+      >
+        <PlayButtons ctx={ctx} tracks={tracks} />
+        <button
+          type="button"
+          className="mx-btn-ghost"
+          onClick={() => {
+            setName(list.name);
+            setRenaming(true);
+          }}
+        >
+          <Pencil aria-hidden="true" /> Renomear
+        </button>
+        {confirming ? (
+          <button
+            type="button"
+            className="mx-btn-danger"
+            autoFocus
+            onBlur={() => setConfirming(false)}
+            onClick={onDelete}
+          >
+            <Trash2 aria-hidden="true" /> Apagar de vez
+          </button>
+        ) : (
+          <button type="button" className="mx-btn-ghost" onClick={() => setConfirming(true)}>
+            <Trash2 aria-hidden="true" /> Apagar
+          </button>
+        )}
+      </ListHead>
       {tracks.length ? (
         <TrackTable
           label={`Músicas da playlist ${list.name}`}

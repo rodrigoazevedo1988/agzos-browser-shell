@@ -1,4 +1,4 @@
-import { Home, Library, ListMusic, Pin, Plus, Search, X, FolderPlus } from "lucide-react";
+import { Heart, Home, Library, ListMusic, Pin, Plus, Search, X, FolderPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import type { MediaLibrary } from "@/features/browser/persistence/snapshot";
@@ -6,12 +6,17 @@ import { baseName } from "./format";
 import { CROSSFADE_OPTIONS } from "./model";
 
 export type MusicView =
-  { kind: "home" } | { kind: "search" } | { kind: "folders" } | { kind: "playlist"; id: string };
+  | { kind: "home" }
+  | { kind: "search" }
+  | { kind: "folders" }
+  | { kind: "liked" }
+  | { kind: "playlist"; id: string };
 
 /** Barra lateral: navegação, pastas fixadas, playlists e a transição entre músicas. */
 export function Sidebar({
   view,
   library,
+  likedCount,
   crossfade,
   onView,
   onOpenFolder,
@@ -22,6 +27,7 @@ export function Sidebar({
 }: {
   view: MusicView;
   library: MediaLibrary;
+  likedCount: number;
   crossfade: number;
   onView: (view: MusicView) => void;
   onOpenFolder: (path: string) => void;
@@ -88,6 +94,18 @@ export function Sidebar({
           >
             <Library aria-hidden="true" />
             <span className="mx-side-label">Biblioteca</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            aria-label="Favoritas"
+            aria-current={isNav("liked") ? "page" : undefined}
+            onClick={() => onView({ kind: "liked" })}
+          >
+            <Heart aria-hidden="true" />
+            <span className="mx-side-label">Favoritas</span>
+            {likedCount ? <small className="mx-side-count">{likedCount}</small> : null}
           </button>
         </li>
       </ul>

@@ -15,11 +15,21 @@ import * as playlists from "./playlists";
 type Listener = (library: MediaLibrary) => void;
 const listeners = new Set<Listener>();
 let loaded: Promise<MediaLibrary> | null = null;
+let latest: MediaLibrary | null = null;
+
+/** Última biblioteca conhecida: a tela que volta a aparecer já começa com ela. */
+export const lastLibrary = (): MediaLibrary | null => latest;
+
+function publish(next: MediaLibrary): void {
+  latest = next;
+  loaded = Promise.resolve(next);
+  listeners.forEach((listener) => listener(next));
+}
 
 /** Biblioteca atual (carrega na primeira vez). */
 export function libraryNow(): Promise<MediaLibrary> {
   if (!loaded) {
-    loaded = loadMedia();
+    loaded = loadMedia().then((library) => (latest ??= library));
   }
   return loaded;
 }
@@ -29,7 +39,7 @@ export async function changeLibrary(
   change: (library: MediaLibrary) => MediaLibrary,
 ): Promise<MediaLibrary> {
   const next = await updateMedia(change);
-  listeners.forEach((listener) => listener(next));
+  publish(next);
   return next;
 }
 
@@ -43,8 +53,7 @@ export function subscribeLibrary(listener: Listener): () => void {
 /** Recarrega do disco (outra janela ou a tela de vídeo podem ter gravado). */
 export async function reloadLibrary(): Promise<MediaLibrary> {
   const next = await loadMedia();
-  loaded = Promise.resolve(next);
-  listeners.forEach((listener) => listener(next));
+  publish(next);
   return next;
 }
 

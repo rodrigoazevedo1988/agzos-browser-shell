@@ -62,6 +62,26 @@ export async function readHead(url: string): Promise<Uint8Array | null> {
   return out;
 }
 
+/** Duração pelos metadados do <audio>: a maioria dos MP3 não a traz nas tags. */
+function probeDuration(url: string): Promise<number | undefined> {
+  if (typeof Audio === "undefined") return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const probe = new Audio();
+    const done = () => {
+      clearTimeout(timer);
+      const seconds = probe.duration;
+      probe.onloadedmetadata = probe.onerror = null;
+      probe.removeAttribute("src");
+      probe.load();
+      resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
+    };
+    const timer = setTimeout(done, 4000);
+    probe.preload = "metadata";
+    probe.onloadedmetadata = probe.onerror = done;
+    probe.src = url;
+  });
+}
+
 const tagCache = new Map<string, Promise<TrackTags>>();
 const coverUrls = new Map<string, string>();
 
@@ -97,7 +117,12 @@ export function tagsOf(bridge: MediaBridge, path: string): Promise<TrackTags> {
     try {
       const url = bridge.url(path);
       const head = url ? await readHead(url) : null;
-      return head ? parseTags(head) : {};
+      const tags = head ? parseTags(head) : {};
+      if (url && head && !tags.durationSec) {
+        const seconds = await probeDuration(url);
+        if (seconds) tags.durationSec = seconds;
+      }
+      return tags;
     } catch {
       return {};
     }

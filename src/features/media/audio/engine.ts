@@ -21,6 +21,7 @@ import {
   type PlayQueue,
   type Random,
 } from "./queue";
+import { onMusicClosed } from "./session";
 
 export type Track = {
   path: string;
@@ -270,7 +271,7 @@ export class MusicEngine {
       return;
     }
     if (!this.state.track) {
-      if (this.state.queue.order.length) this.playCurrent();
+      if (this.state.queue.order.length) this.jumpWithin(Math.max(0, this.state.queue.index));
       return;
     }
     void this.play();
@@ -359,6 +360,14 @@ export class MusicEngine {
       queue: { ...this.state.queue, index: -1 },
     });
     this.emitTime();
+  }
+
+  /** Página fechada: para tudo e esvazia a fila (volume, embaralhar e repetir ficam). */
+  shutdown(): void {
+    const { shuffle, repeat } = this.state.queue;
+    this.stop();
+    this.patch({ queue: { ...emptyQueue, shuffle, repeat } });
+    void this.analysis?.context.suspend().catch(() => undefined);
   }
 
   /** Frequências (0..255) para o visualizador; zeros quando não há análise. */
@@ -659,6 +668,7 @@ export class MusicEngine {
     const track = this.state.track;
     if (!track || typeof MediaMetadata === "undefined") {
       navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
       return;
     }
     navigator.mediaSession.playbackState = this.state.playing ? "playing" : "paused";
@@ -684,5 +694,6 @@ export function musicEngine(): MusicEngine | null {
   if (typeof Audio === "undefined") return null;
   instance = new MusicEngine([makeDeck(), makeDeck()]);
   instance.wireSession();
+  onMusicClosed(() => instance?.shutdown());
   return instance;
 }

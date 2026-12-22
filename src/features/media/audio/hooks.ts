@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { MediaLibrary } from "@/features/browser/persistence/snapshot";
 import { emptyMedia } from "@/features/browser/persistence/snapshot";
 import { subscribeTags, tagVersionOf } from "./library";
-import { libraryNow, reloadLibrary, subscribeLibrary } from "./store";
+import { lastLibrary, libraryNow, reloadLibrary, subscribeLibrary } from "./store";
 import type { EngineState, MusicEngine } from "./engine";
 
 const EMPTY_STATE = (): EngineState => ({
@@ -46,7 +46,7 @@ export function useTagVersion(): number {
 
 /** Biblioteca (favoritos, pastas, playlists): carrega, acompanha gravações e foco da janela. */
 export function useLibrary(): MediaLibrary {
-  const [library, setLibrary] = useState<MediaLibrary>(emptyMedia);
+  const [library, setLibrary] = useState<MediaLibrary>(() => lastLibrary() ?? emptyMedia());
   useEffect(() => {
     let alive = true;
     void libraryNow().then((next) => alive && setLibrary(next));
